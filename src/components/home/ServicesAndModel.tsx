@@ -43,7 +43,7 @@ export function CoreServicesSection() {
   return (
     <section
       id="core-services"
-      className="py-14 sm:py-16 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)]"
+      className="py-12 sm:py-14 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)]"
     >
       <Container>
         <SectionHeader
@@ -157,7 +157,7 @@ export function BusinessTransformation() {
   return (
     <section
       id="business-transformation"
-      className="py-14 sm:py-16 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] overflow-hidden"
+      className="py-12 sm:py-14 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] overflow-hidden"
     >
       <Container>
         <SectionHeader

@@ -1,0 +1,30 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  X-XSS-Protection: 0
+
+# Preview / Staging Protection Note:
+# While deploying on temporary *.pages.dev or *.workers.dev staging hosts before purchasing the official
+# production domain, keep search indexing disabled via X-Robots-Tag and preview robots.txt.
+# When attaching the custom verified domain in production (with ALLOW_INDEXING=true),
+# remove or conditionally override X-Robots-Tag for indexable HTML routes and add Content-Security-Policy
+# with `frame-ancestors 'self'` at the Cloudflare edge.
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/brand/*
+  Cache-Control: public, max-age=604800
+
+/icons/*
+  Cache-Control: public, max-age=604800
+
+/index.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+/robots.txt
+  Cache-Control: public, max-age=3600
+
+/sitemap.xml
+  Cache-Control: public, max-age=3600

@@ -84,9 +84,38 @@ export interface BlogArticle {
   relatedSlugs: string[];
 }
 
+export type LocationRegionGroup =
+  | 'Bihar & Regional Coverage'
+  | 'North India'
+  | 'West India'
+  | 'South India'
+  | 'East India'
+  | 'Broader Coverage';
+
+export type LocationCoverageType =
+  | 'headquarters'
+  | 'remote_city'
+  | 'regional_coverage'
+  | 'national_coverage'
+  | 'global_coverage';
+
+export type LocationIndexabilityStatus = 'indexable' | 'directory_anchor';
+
 export interface LocationCoverage {
+  id: string;
   slug: string;
   name: string;
+  aliases?: string[];
+  state: string;
+  country: string;
+  region: LocationRegionGroup;
+  coverageType: LocationCoverageType;
+  isHeadquarters: boolean;
+  serviceDeliveryMode: string;
+  directoryPath: string;
+  seoTitle: string;
+  seoDescription: string;
+  indexabilityStatus: LocationIndexabilityStatus;
   regionType: 'Headquarters Region' | 'State Coverage' | 'National Coverage' | 'Global Coverage';
   headline: string;
   summary: string;
@@ -113,6 +142,7 @@ export interface EnquiryPayload {
   budgetRange: string;
   timeline: string;
   consent: boolean;
+  turnstileToken?: string;
 }
 
 export interface FounderProfile {

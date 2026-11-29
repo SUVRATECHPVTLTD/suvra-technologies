@@ -98,7 +98,7 @@ export function IndustriesPreview() {
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
   return (
-    <section className="py-14 sm:py-16 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
+    <section className="py-12 sm:py-14 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
       <Container>
         <div className="flex flex-wrap items-end justify-between gap-6 mb-8">
           <SectionHeader
@@ -593,7 +593,7 @@ export function TechnologyMarquee() {
   return (
     <section
       ref={sectionRef}
-      className="py-14 sm:py-16 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)] overflow-hidden"
+      className="py-12 sm:py-14 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)] overflow-hidden"
     >
       <Container>
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -836,7 +836,7 @@ export function ProcessTimeline() {
   }, [scrollYProgress]);
 
   return (
-    <section className="py-14 sm:py-16 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
+    <section className="py-12 sm:py-14 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
       <Container>
         <div className="flex flex-wrap items-end justify-between gap-6">
           <SectionHeader
@@ -904,7 +904,7 @@ export function ProcessTimeline() {
             className="md:hidden absolute left-4 top-4 bottom-4 w-0.5 origin-top bg-gradient-to-b from-[#2563EB] to-[#06B6D4]"
           />
 
-          <ol className="space-y-4 md:space-y-5">
+          <ol className="space-y-3.5 md:space-y-4">
             {DEVELOPMENT_PROCESS.map((phase, idx) => {
               const isLeft = idx % 2 === 0;
               const isSelected = activeIndex === idx;
@@ -918,12 +918,12 @@ export function ProcessTimeline() {
                   key={phase.step}
                   className="relative grid grid-cols-1 md:grid-cols-[1fr_56px_1fr] items-start gap-3 md:gap-0 pl-12 md:pl-0"
                 >
-                  <div className="md:col-start-2 md:row-start-1 flex justify-center md:pt-4">
+                  <div className="md:col-start-2 md:row-start-1 flex justify-center md:pt-3.5">
                     <button
                       type="button"
                       onClick={() => setActiveIndex(idx)}
                       aria-label={`Phase ${phase.step}: ${phase.title}`}
-                      className={`absolute left-0 top-4 md:static w-9 h-9 md:w-10 md:h-10 rounded-full border-2 flex items-center justify-center transition-all duration-200 z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                      className={`absolute left-0 top-3.5 md:static w-9 h-9 md:w-10 md:h-10 rounded-full border-2 flex items-center justify-center transition-all duration-200 z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
                         isSelected
                           ? 'border-[#06B6D4] bg-[#2563EB] text-white scale-105 shadow-md'
                           : isCompleted
@@ -941,7 +941,7 @@ export function ProcessTimeline() {
                     viewport={{ once: true, amount: 0.15 }}
                     transition={TRANSITION_STANDARD}
                     onMouseEnter={() => setActiveIndex(idx)}
-                    className={`rounded-xl border p-4 sm:p-5 transition-all duration-200 ${
+                    className={`rounded-xl border p-3.5 sm:p-4 transition-all duration-200 ${
                       isSelected
                         ? 'border-[#2563EB]/65 dark:border-[#06B6D4]/65 bg-[var(--bg-canvas)] shadow-[var(--shadow-card)]'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'

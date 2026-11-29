@@ -263,9 +263,10 @@ export function runDeterministicFaqEngine(rawQuery: string): FaqEngineResponse {
   }
 
   // Match specific service first (including if pricing is asked for a specific service!)
-  const askingPrice = /(cost|price|pricing|budget|kitna|kharcha|charge|rate|fee|quotation|quote|कीमत|खर्च|रेट)/i.test(
-    lower
-  );
+  const askingPrice =
+    /(cost|price|pricing|budget|kitna|kharcha|charge|rate|fee|quotation|quote|dollar|usd|currency|inr|rupee|rupees|कीमत|खर्च|रेट)/i.test(
+      lower
+    );
 
   let matchedServiceSlug: string | null = null;
   let bestKeywordLen = 0;

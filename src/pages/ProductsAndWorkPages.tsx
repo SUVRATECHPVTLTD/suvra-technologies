@@ -69,7 +69,7 @@ export function PortfolioPage() {
     <>
       <SeoHead
         title="Portfolio & Concept Demonstrations"
-        description="Architectural blueprints and concept demonstrations illustrating Suvra Technologies engineering capabilities."
+        description="Explore transparent architectural blueprints and concept demonstrations illustrating Suvra Technologies web, AI, mobile, and cloud engineering."
       />
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
         <Container>
@@ -135,7 +135,7 @@ export function CaseStudiesIndexPage() {
     <>
       <SeoHead
         title="Case Studies & Architectural Blueprints"
-        description="Structured challenge, approach, and implementation blueprints from Suvra Technologies."
+        description="Inspect structured problem, architectural approach, and implementation blueprints from Suvra Technologies across web, SaaS, and AI systems."
       />
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
         <Container>

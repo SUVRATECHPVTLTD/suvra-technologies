@@ -16,7 +16,7 @@ Total verified routes: **55 named/dynamic routes + 1 wildcard 404 route** (`52` 
 | `/founder` | `FounderPage` | Ravi Ranjan profile, verified LinkedIn link, honest SUVRIXA separation note | Conditional |
 | `/team` | `TeamPage` | Leadership-first transparency without fabricated employees | Conditional |
 | `/careers` | `CareersPage` | Honest talent/internship introduction pipeline | Conditional |
-| `/locations` | `LocationsIndexPage` | Headquarters vs. regional/global digital coverage | Conditional |
+| `/locations` | `LocationsIndexPage` | Filterable 22-market geographic coverage directory (HQ vs. 21 remote/regional areas) | Conditional |
 | `/blog` | `BlogIndexPage` | Filterable Technology Insights essays | Conditional |
 | `/faq` | `FaqPage` | Accessible FAQ accordion + `FAQPage` JSON-LD schema | Conditional |
 | `/contact` | `ContactPage` | Direct email, phone, WhatsApp, HQ + quick enquiry wizard | Conditional |
@@ -54,13 +54,15 @@ Each service detail route validates `slug` via `getServiceBySlug()`, renders `Se
 9. `/industries/startups`
 10. `/industries/enterprises`
 
-## 4. Dynamic Location Coverage Pages (`/locations/:slug` — 5 Routes)
+## 4. Dynamic Location Coverage Pages & Anchored Directory (`/locations/:slug` — 5 Routes + 17 City Anchors)
 
-1. `/locations/muzaffarpur` (Headquarters Region: Ramdyalu, Muzaffarpur – 842002)
-2. `/locations/patna` (State Coverage)
-3. `/locations/bihar` (State Coverage)
-4. `/locations/india` (National Coverage)
+1. `/locations/muzaffarpur` (Physical Headquarters: Ramdyalu, Muzaffarpur – 842002)
+2. `/locations/patna` (Bihar Regional & Remote Coverage)
+3. `/locations/bihar` (Statewide Coverage)
+4. `/locations/india` (Pan-India Coverage)
 5. `/locations/international-services` (Global Coverage)
+
+The remaining 17 remote city markets (`Gaya`, `Bhagalpur`, `Darbhanga`, `Purnea`, `Delhi NCR`, `Noida`, `Gurugram`, `Jaipur`, `Mumbai`, `Pune`, `Ahmedabad`, `Bengaluru`, `Hyderabad`, `Chennai`, `Kochi`, `Kolkata`, `Bhubaneswar`) resolve to `/locations#<slug>` anchors on `/locations` rather than spawning boilerplate doorway URLs.
 
 ## 5. Dynamic Case Blueprints (`/case-studies/:slug` — 4 Routes)
 

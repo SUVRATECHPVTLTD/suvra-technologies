@@ -46,6 +46,7 @@
     font-family: var(--font-sans);
     color: var(--text-primary);
     background-color: var(--bg-canvas);
+    scroll-padding-top: 6rem;
   }
 
   h1, h2, h3, h4 {
@@ -127,6 +128,22 @@
   animation-play-state: paused;
 }
 
+@keyframes suvra-call-breathe {
+  0%, 100% {
+    opacity: 0.34;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.07);
+  }
+}
+
+.suvra-call-glow {
+  animation: suvra-call-breathe 2.5s var(--ease-editorial) infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -139,7 +156,8 @@
   .suvra-marquee-track,
   .suvra-dash-flow,
   .suvra-orbit-slow,
-  .suvra-orbit-halo {
+  .suvra-orbit-halo,
+  .suvra-call-glow {
     animation: none !important;
   }
 }

@@ -7,7 +7,7 @@
 | `--bg-canvas` | `#F8FAFC` (Platinum White) | `#071426` (Midnight Navy) | Primary page canvas |
 | `--bg-surface` | `#FFFFFF` | `#0F172A` (Deep Space) | Cards, panels, header, footer |
 | `--bg-elevated` | `#F1F5F9` | `#162238` | Interactive sub-panels, callouts, inputs |
-| `--bg-contrast` | `#071426` | `#040B16` | High-contrast dark sections (`ServicesAndProductsSection`, `ContactCTA`) |
+| `--bg-contrast` | `#071426` | `#040B16` | High-contrast dark sections (`AboutOverviewSection`, `BusinessTransformation`, `ContactCTA`, `FounderExecutiveProfile`) |
 | `--text-primary` | `#071426` | `#F8FAFC` | Headings and primary copy |
 | `--text-secondary` | `#475569` | `#CBD5E1` | Body paragraphs and supporting descriptions |
 | `--text-muted` | `#4E5D73` | `#94A3B8` | Metadata, eyebrows, breadcrumbs, hints (tuned for WCAG 2.2 AA >= 4.5:1 across `#FFFFFF`, `#F8FAFC`, `#F1F5F9`) |
@@ -25,13 +25,13 @@
 - **Display / Headings (`--font-display`)**: `Space Grotesk` (weights `500`, `600`, `700`), `text-wrap: balance`.
 - **Body / UI (`--font-sans`)**: `Inter` (weights `400`, `500`, `600`, `700`).
 - **Technical Labels (`--font-mono`)**: `JetBrains Mono` (weights `400`, `500`) used sparingly for step indices, diagram annotations, and category labels.
-- **Hero Scale**: `clamp(2.35rem, 4.6vw, 3.9rem)` with `1.06` line-height.
+- **Hero Scale**: `clamp(2rem, 3.5vw, 3.35rem)` with `1.08` line-height (maintaining a clean 2-line desktop headline: *Engineering Tomorrow.* / *Empowering Today.*).
 
 ## 3. Spacing, Layout & Touch Targets
 
 - **8-Point Grid & Container**: `max-w-7xl` (`1280px`) with responsive horizontal padding (`px-4 sm:px-6 lg:px-8`).
-- **Section Rhythm**: `py-14 sm:py-20` on inner pages; `py-20 sm:py-24` on primary homepage sections alternating `--bg-canvas`, `--bg-surface`, and `#071426` dark contrast bands.
-- **Interactive Touch Targets**: Navigation buttons, mobile menu triggers (`w-11 h-11`), theme toggle (`min-w-[40px] min-h-[40px]`), hero node selectors (`min-h-[44px]`), and back-to-top button (`w-11 h-11`) enforce accessible click/touch areas across `320px`–`1920px`.
+- **Section Rhythm**: `py-14 sm:py-20` on inner pages; `py-12 sm:py-14` (`CustomSolutionCTA` `py-10 sm:py-12`, `CapabilityStrip` `py-5 sm:py-6`) on primary homepage sections alternating `--bg-canvas`, `--bg-surface`, and `#071426` dark contrast bands.
+- **Interactive Touch Targets**: Navigation buttons, mobile menu triggers (`w-11 h-11`), theme toggle (`min-w-[40px] min-h-[40px]`), hero node selectors (`min-h-[42px] sm:min-h-[44px]`), industry tabs (`min-h-[44px]`), and back-to-top button (`w-11 h-11`) enforce accessible click/touch areas across `320px`–`2560px`.
 
 ## 4. Motion Tokens (`src/config/motion.ts`)
 

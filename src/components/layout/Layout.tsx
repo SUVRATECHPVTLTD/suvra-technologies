@@ -39,12 +39,42 @@ function FloatingControlStack() {
 }
 
 export function Layout() {
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
   const prefersReducedMotion = useReducedMotion();
 
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [pathname]);
+    if (!hash) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
+
+    const targetId = decodeURIComponent(hash.slice(1));
+    let attempts = 0;
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    const tryScroll = () => {
+      if (cancelled) return;
+      const el = document.getElementById(targetId);
+      if (el) {
+        el.scrollIntoView({
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          block: 'start',
+        });
+        return;
+      }
+      if (attempts < 20) {
+        attempts += 1;
+        timerId = window.setTimeout(tryScroll, 50);
+      }
+    };
+
+    timerId = window.setTimeout(tryScroll, 50);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [pathname, hash, prefersReducedMotion]);
 
   return (
     <AssistantProvider>

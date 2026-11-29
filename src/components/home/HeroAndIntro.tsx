@@ -529,7 +529,7 @@ export function HeroSection() {
                 })}
               </div>
 
-              <div className="order-4 relative z-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 sm:p-4 pr-14 sm:pr-4 min-h-[112px]">
+              <div className="order-4 relative z-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 sm:p-4 pr-16 lg:pr-4 min-h-[112px]">
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={activeNode.id}
@@ -624,7 +624,7 @@ export function AboutOverviewSection() {
   return (
     <section
       ref={sectionRef}
-      className="relative py-16 sm:py-20 bg-[#071426] text-[#F8FAFC] border-t border-slate-800 overflow-hidden"
+      className="relative py-12 sm:py-14 bg-[#071426] text-[#F8FAFC] border-t border-slate-800 overflow-hidden"
     >
       <div
         aria-hidden="true"
@@ -740,5 +740,3 @@ export function AboutOverviewSection() {
     </section>
   );
 }
-
-export const CompanyIntroSection = AboutOverviewSection;

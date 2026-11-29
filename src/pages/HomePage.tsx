@@ -28,7 +28,7 @@ export function HomePage() {
     <>
       <SeoHead
         title="Suvra Technologies — Engineering Tomorrow. Empowering Today."
-        description="Suvra Technologies is a Technology & Innovation Company delivering software development, website development, mobile applications, AI automation, and digital transformation."
+        description="Suvra Technologies is a Technology & Innovation Company delivering custom software, websites, mobile apps, AI automation, and cloud engineering."
       />
       <HeroSection />
       <CapabilityStrip />

@@ -30,7 +30,7 @@ export function BlogIndexPage() {
     <>
       <SeoHead
         title="Technology Insights"
-        description="Engineering articles and architectural notes from Suvra Technologies."
+        description="Original engineering articles, Cloudflare architecture notes, and practical AI systems essays authored by Suvra Technologies."
       />
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
         <Container>
@@ -197,7 +197,7 @@ export function FaqPage() {
     <>
       <SeoHead
         title="Frequently Asked Questions"
-        description="Answers to common questions about Suvra Technologies services, process, mobile apps, and ongoing support."
+        description="Clear answers to common questions about Suvra Technologies software services, INR custom quotations, mobile apps, and ongoing support."
         structuredData={{
           '@context': 'https://schema.org',
           '@type': 'FAQPage',
@@ -236,7 +236,7 @@ export function ContactPage() {
     <>
       <SeoHead
         title="Contact Us"
-        description="Reach Suvra Technologies via email, phone, WhatsApp, or visit our Muzaffarpur headquarters details."
+        description="Connect with Suvra Technologies via verified email, phone, Business WhatsApp, or guided project intake from our Muzaffarpur headquarters."
       />
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
         <Container className="space-y-12">

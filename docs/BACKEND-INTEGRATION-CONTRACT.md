@@ -23,6 +23,7 @@ This handoff specification connects the completed React frontend (`src/services/
 ### Public Read Endpoints (Optional CMS Hydration)
 - `GET /api/health` — Worker & D1 readiness check
 - `GET /api/services` & `GET /api/services/:slug` — Maps to `ServiceItem`
+- `GET /api/pricing` — Returns strictly approved/published INR rows (`pricingStatus === 'approved' && isPublished === true`); never leaks draft rows
 - `GET /api/industries` & `GET /api/industries/:slug` — Maps to `IndustryItem`
 - `GET /api/projects` & `GET /api/projects/:slug` — Maps to `ProjectConcept` / authorized case studies
 - `GET /api/articles` & `GET /api/articles/:slug` — Maps to `BlogArticle`
@@ -30,7 +31,7 @@ This handoff specification connects the completed React frontend (`src/services/
 
 ### Public Submission Endpoint
 - `POST /api/enquiries`
-  - **Request Body (`EnquiryPayload` + Turnstile token)**:
+  - **Request Body (`EnquiryPayload`)**:
     ```json
     {
       "fullName": "string (min 2)",
@@ -39,31 +40,32 @@ This handoff specification connects the completed React frontend (`src/services/
       "companyName": "string (optional)",
       "services": ["string (min 1)"],
       "projectDescription": "string (optional; min 15 chars if provided)",
-      "budgetRange": "string",
+      "budgetRange": "string (INR ₹ options)",
       "timeline": "string",
       "consent": true,
-      "turnstileToken": "string (required in production Worker)"
+      "turnstileToken": "string (optional in preview, required in production Worker)"
     }
     ```
   - **Server Requirements**: Verify Turnstile token with `TURNSTILE_SECRET_KEY`, rate-limit by IP/ASN, sanitize/validate payload with Zod, persist record in D1, optionally dispatch notification email/webhook asynchronously via `ctx.waitUntil()`, and return `{ mode: "submitted", referenceCode, timestampIso, notice }`.
 
 ### Public AI Assistant Endpoint (`POST /api/chat`)
 - **Purpose**: Grounded Cloudflare Workers AI endpoint powering **Suvra AI Assistant** when `VITE_ENABLE_ASSISTANT_AI="true"`.
-- **Request Body (`ChatApiRequest`)**:
+- **Request Body (`ChatApiRequest` in `src/types/assistant.ts`)**:
   ```json
   {
-    "sessionId": "uuid-string",
     "message": "string (1..500 chars)",
-    "history": [{ "role": "user | assistant", "content": "string" }],
-    "preferredLanguage": "en | hi | hinglish (optional)",
+    "conversationId": "string",
+    "language": "en | hi | hinglish",
+    "currentPage": "string (pathname)",
+    "limitedConversationContext": [{ "role": "user | assistant", "content": "string" }],
     "turnstileToken": "string (optional / Turnstile enforced at threshold)"
   }
   ```
 - **Server Safeguards**:
-  - Verify current Cloudflare Workers AI free-tier Neuron allowance (`~10,000 Neurons/day`) before selecting `WORKERS_AI_MODEL` in Worker `wrangler.toml`/env.
+  - Verify current Cloudflare Workers AI free-tier Neuron allowance before selecting `WORKERS_AI_MODEL` in Worker `wrangler.toml`/env (not hardcoded in frontend client).
   - Enforce FAQ-first interception for deterministic company/contact/pricing queries before calling `env.AI.run()`.
   - Cap `max_tokens <= 450`, truncate history to last `4` turns, enforce per-IP rate limiting + daily Worker request budget (`500` req/day default), and return `HTTP 429` on exhaustion so the frontend automatically falls back to local `faqEngine.ts`.
-  - Inject only verified Suvra knowledge context + `getPublicServicePricing()` (`isPublished === true` rows only). Never pass secrets or unpublished draft prices into AI system prompts.
+  - Inject only verified Suvra knowledge context + approved/published pricing rows (`isPublished === true && pricingStatus === 'approved'`). Never pass secrets or unpublished draft prices into AI system prompts.
 
 ### Protected Admin Endpoints (`/api/admin/*` via Cloudflare Zero Trust)
 - `GET /api/admin/enquiries`, `PATCH /api/admin/enquiries/:id` (status triage: `new | reviewing | contacted | archived`)

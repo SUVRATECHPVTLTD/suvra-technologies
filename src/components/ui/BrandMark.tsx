@@ -11,14 +11,14 @@ interface BrandMarkProps {
  */
 export function BrandMark({ compact = false }: BrandMarkProps) {
   return (
-    <span className="inline-flex items-center gap-2.5 shrink-0 select-none">
+    <span className="inline-flex items-center gap-1.5 min-[375px]:gap-2 sm:gap-2.5 shrink-0 select-none">
       <img
         src={BRAND_ASSETS.symbolLightBg}
         alt="Suvra Technologies ST Emblem"
         width={682}
         height={654}
         className={`dark:hidden w-auto object-contain shrink-0 transition-all duration-200 ${
-          compact ? 'h-8' : 'h-9'
+          compact ? 'h-6 min-[375px]:h-7 sm:h-8' : 'h-6 min-[375px]:h-7 sm:h-9'
         }`}
       />
       <img
@@ -27,12 +27,14 @@ export function BrandMark({ compact = false }: BrandMarkProps) {
         width={682}
         height={654}
         className={`hidden dark:block w-auto object-contain shrink-0 transition-all duration-200 ${
-          compact ? 'h-8' : 'h-9'
+          compact ? 'h-6 min-[375px]:h-7 sm:h-8' : 'h-6 min-[375px]:h-7 sm:h-9'
         }`}
       />
       <span
         className={`font-display font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap transition-all duration-200 ${
-          compact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'
+          compact
+            ? 'text-[11.5px] min-[375px]:text-[13px] sm:text-base'
+            : 'text-[12px] min-[375px]:text-[13.5px] sm:text-lg'
         }`}
       >
         Suvra Technologies

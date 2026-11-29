@@ -1,5 +1,9 @@
 import { ExternalLink, Mail, MapPin, Phone } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import {
+  FOOTER_COMPANY_LINKS,
+  FOOTER_RESOURCE_LINKS,
+} from '../../config/navigation';
 import { SITE_CONFIG } from '../../config/site';
 import { INDUSTRIES_DATA } from '../../data/industries';
 import { SERVICES_DATA } from '../../data/services';
@@ -14,7 +18,7 @@ export function Footer() {
       <Container>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 pb-12 border-b border-[var(--border-subtle)]">
           <div className="lg:col-span-4 space-y-4">
-            <Link to="/" className="inline-block py-1" aria-label="Suvra Technologies Home">
+            <Link to="/" className="inline-block py-1" aria-label="Suvra Technologies — Home">
               <BrandHorizontalLockup className="h-14 sm:h-16" />
             </Link>
             <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-sm">
@@ -76,23 +80,26 @@ export function Footer() {
             <div>
               <h2 className="font-mono text-xs font-medium text-[var(--text-muted)] mb-4">Company</h2>
               <ul className="space-y-2 text-xs sm:text-sm text-[var(--text-secondary)]">
-                <li><Link to="/about" className="hover:text-[var(--text-primary)] transition-colors">About Us</Link></li>
-                <li><Link to="/founder" className="hover:text-[var(--text-primary)] transition-colors">Founder</Link></li>
-                <li><Link to="/team" className="hover:text-[var(--text-primary)] transition-colors">Team</Link></li>
-                <li><Link to="/products" className="hover:text-[var(--text-primary)] transition-colors">Products</Link></li>
-                <li><Link to="/careers" className="hover:text-[var(--text-primary)] transition-colors">Careers</Link></li>
-                <li><Link to="/locations" className="hover:text-[var(--text-primary)] transition-colors">Locations</Link></li>
+                {FOOTER_COMPANY_LINKS.map((item) => (
+                  <li key={item.to}>
+                    <Link to={item.to} className="hover:text-[var(--text-primary)] transition-colors">
+                      {item.label}
+                    </Link>
+                  </li>
+                ))}
               </ul>
             </div>
 
             <div>
               <h2 className="font-mono text-xs font-medium text-[var(--text-muted)] mb-4">Resources</h2>
               <ul className="space-y-2 text-xs sm:text-sm text-[var(--text-secondary)]">
-                <li><Link to="/portfolio" className="hover:text-[var(--text-primary)] transition-colors">Portfolio</Link></li>
-                <li><Link to="/case-studies" className="hover:text-[var(--text-primary)] transition-colors">Case Studies</Link></li>
-                <li><Link to="/blog" className="hover:text-[var(--text-primary)] transition-colors">Insights</Link></li>
-                <li><Link to="/faq" className="hover:text-[var(--text-primary)] transition-colors">FAQ</Link></li>
-                <li><Link to="/contact" className="hover:text-[var(--text-primary)] transition-colors">Contact</Link></li>
+                {FOOTER_RESOURCE_LINKS.map((item) => (
+                  <li key={item.to}>
+                    <Link to={item.to} className="hover:text-[var(--text-primary)] transition-colors">
+                      {item.label}
+                    </Link>
+                  </li>
+                ))}
                 <li>
                   <a
                     href={SITE_CONFIG.founderLinkedIn}

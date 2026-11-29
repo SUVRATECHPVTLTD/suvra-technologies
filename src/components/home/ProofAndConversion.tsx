@@ -19,7 +19,7 @@ import { RevealOnScroll } from '../ui/MotionPrimitives';
 
 export function ProductsPreview() {
   return (
-    <section className="py-14 sm:py-16 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
+    <section className="py-12 sm:py-14 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
       <Container>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
           <RevealOnScroll direction="right" distance={14} className="lg:col-span-5 lg:sticky lg:top-24">
@@ -97,7 +97,7 @@ export function PortfolioPreview() {
       : CONCEPT_PROJECTS.filter((item) => item.category === filter);
 
   return (
-    <section className="py-14 sm:py-16 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)]">
+    <section className="py-12 sm:py-14 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)]">
       <Container>
         <div className="flex flex-wrap items-end justify-between gap-6 mb-7">
           <SectionHeader
@@ -170,7 +170,7 @@ export function PortfolioPreview() {
 
 export function FounderSection() {
   return (
-    <section className="py-14 sm:py-16 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
+    <section className="py-12 sm:py-14 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
       <Container>
         <FounderExecutiveProfile variant="home" />
       </Container>
@@ -182,7 +182,7 @@ export function BlogPreview() {
   const [leadArticle, ...otherArticles] = BLOG_ARTICLES;
 
   return (
-    <section className="py-14 sm:py-16 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)]">
+    <section className="py-12 sm:py-14 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)]">
       <Container>
         <div className="flex flex-wrap items-end justify-between gap-6 mb-8">
           <SectionHeader
@@ -280,7 +280,7 @@ export function BlogPreview() {
 
 export function FaqSection() {
   return (
-    <section className="py-14 sm:py-16 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
+    <section className="py-12 sm:py-14 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)]">
       <Container>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
           <div className="lg:col-span-5">
@@ -309,7 +309,7 @@ export function FaqSection() {
 
 export function ContactCTA() {
   return (
-    <section className="py-14 sm:py-16 bg-[#071426] text-[#F8FAFC] border-t border-slate-800">
+    <section className="py-12 sm:py-14 bg-[#071426] text-[#F8FAFC] border-t border-slate-800">
       <Container>
         <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-br from-[#0F172A] via-[#071426] to-[#102542] p-7 sm:p-10 lg:p-12 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-7">
           <div

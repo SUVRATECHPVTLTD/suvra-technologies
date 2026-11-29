@@ -37,19 +37,23 @@ See `.env.example` for template keys:
 ## Documentation Index
 
 - [`AGENTS.md`](./AGENTS.md) — Engineering standards, brand asset rules, and content truthfulness guardrails for future contributors.
-- [`docs/FRONTEND-ARCHITECTURE.md`](./docs/FRONTEND-ARCHITECTURE.md) — Component topology, state management, chunk splitting, and Cloudflare compatibility.
-- [`docs/ROUTE-INVENTORY.md`](./docs/ROUTE-INVENTORY.md) — Complete public route map (52 indexable routes + 3 legal drafts + custom 404).
+- [`docs/FRONTEND-ARCHITECTURE.md`](./docs/FRONTEND-ARCHITECTURE.md) — Component topology, state management, chunk splitting, `_headers`, and Cloudflare compatibility.
+- [`docs/ROUTE-INVENTORY.md`](./docs/ROUTE-INVENTORY.md) — Complete public route map (52 indexable routes including 5 location pages + 17 city directory anchors on `/locations`, 3 legal drafts, custom 404).
+- [`docs/ENTERPRISE-NAVIGATION-IMPLEMENTATION-REPORT.md`](./docs/ENTERPRISE-NAVIGATION-IMPLEMENTATION-REPORT.md) — Enterprise floating capsule header, hover-intent mega menus, animated Call Us CTA, and 22-market location coverage verification.
 - [`docs/DESIGN-SYSTEM.md`](./docs/DESIGN-SYSTEM.md) — Typography, light/dark color tokens, WCAG 2.2 AA contrast, and motion specifications.
 - [`docs/BRAND-ASSET-USAGE.md`](./docs/BRAND-ASSET-USAGE.md) — Integration rules for the immutable Option 4 ST monogram and raster derivatives.
-- [`docs/SERVICE-PRICING-CONFIGURATION.md`](./docs/SERVICE-PRICING-CONFIGURATION.md) — Independent INR pricing schema, deliverables configuration, and Price Approval Policy.
+- [`docs/SERVICE-PRICING-CONFIGURATION.md`](./docs/SERVICE-PRICING-CONFIGURATION.md) — Independent INR pricing schema, deliverables configuration, and bundle confidentiality policy.
 - [`docs/SUVRA-AI-ASSISTANT-ARCHITECTURE.md`](./docs/SUVRA-AI-ASSISTANT-ARCHITECTURE.md) — Suvra AI Assistant design, English/Hindi/Hinglish FAQ engine, free-tier limits, and security guardrails.
-- [`docs/BACKEND-INTEGRATION-CONTRACT.md`](./docs/BACKEND-INTEGRATION-CONTRACT.md) — Future API endpoints (`POST /api/enquiries`, `POST /api/chat`), D1/Drizzle entities, R2 media, Turnstile, and Cloudflare Zero Trust handoff.
-- [`docs/FRONTEND-QA-REPORT.md`](./docs/FRONTEND-QA-REPORT.md) — Initial QA audit status.
-- [`docs/FRONTEND-FINAL-REPORT.md`](./docs/FRONTEND-FINAL-REPORT.md) — Final frontend audit, Core Services, Business Transformation & Suvra AI Assistant report (`PASS`, `FIXED`, `PENDING`, `NOT TESTED`).
+- [`docs/BACKEND-INTEGRATION-CONTRACT.md`](./docs/BACKEND-INTEGRATION-CONTRACT.md) — Future API endpoints (`POST /api/enquiries`, `POST /api/chat`, `GET /api/pricing`), D1/Drizzle entities, R2 media, Turnstile, and Cloudflare Zero Trust handoff.
+- [`docs/FRONTEND-SECURITY-AUDIT.md`](./docs/FRONTEND-SECURITY-AUDIT.md) — Phase 3 frontend security review, bundle confidentiality patch, XSS/prompt-injection checks, and Cloudflare edge headers.
+- [`docs/PERFORMANCE-SEO-ACCESSIBILITY-REPORT.md`](./docs/PERFORMANCE-SEO-ACCESSIBILITY-REPORT.md) — Production chunk weights, Web Vitals runtime checks, SEO `noindex` safety, and WCAG 2.2 AA audit.
+- [`docs/PRODUCTION-DEPLOYMENT-CHECKLIST.md`](./docs/PRODUCTION-DEPLOYMENT-CHECKLIST.md) — Domain purchase, Cloudflare Pages/Workers deployment, Search Console, and backend launch readiness steps.
+- [`docs/PHASE-3-FRONTEND-READINESS-REPORT.md`](./docs/PHASE-3-FRONTEND-READINESS-REPORT.md) — Master Phase 3 engineering readiness report separating verified checks, fixed blockers, and pending items.
+- [`docs/FRONTEND-QA-REPORT.md`](./docs/FRONTEND-QA-REPORT.md) & [`docs/FRONTEND-FINAL-REPORT.md`](./docs/FRONTEND-FINAL-REPORT.md) — Earlier Phase 1–2 QA and release audit records.
 
 ## Known Limitations (Frontend Phase)
 
 1. **Backend Deferred**: Cloudflare Workers, Hono, D1, Drizzle ORM, R2, Turnstile, and Zero Trust are intentionally unprovisioned in this phase. Project enquiries operate in validated frontend preview mode with Email (`mailto:`) and WhatsApp handoff drafts without storing personal data in `localStorage`.
 2. **Draft Legal Pages**: `/privacy-policy`, `/terms-and-conditions`, and `/cookie-policy` are explicitly marked as legal drafts pending formal review.
 3. **Founder & Leadership Presentation**: The Founder & CEO profile intentionally uses a professional, photo-free, typography-based executive presentation. A personal photograph is not required, and missing founder photography must not be treated as an outstanding implementation requirement.
-4. **External Checks**: Live external reference websites (`webfloratechnologies.com`, `redntechnologies.com`), Homepage Prototype V1, and Lighthouse CLI Core Web Vitals audits were not accessible in this sandboxed environment.
+4. **Domain & Third-Party Audits Pending**: Official production domain purchase, Google Search Console verification, and external Lighthouse CLI / `axe-core` CLI scans remain `PENDING` / `NOT TESTED` inside this container.

@@ -5,6 +5,7 @@ import {
   CONCEPT_PROJECTS,
   GENERAL_FAQS,
   LOCATIONS_DATA,
+  LOCATION_DIRECTORY_ENTRIES,
   PRODUCT_DIRECTIONS,
 } from '../data/company';
 import { INDUSTRIES_DATA, getIndustryBySlug } from '../data/industries';
@@ -82,6 +83,10 @@ export const suvraApi = {
 
   getLocations(): ApiResult<LocationCoverage[]> {
     return { ok: true, source: 'local-fixture', data: LOCATIONS_DATA };
+  },
+
+  getLocationDirectory(): ApiResult<LocationCoverage[]> {
+    return { ok: true, source: 'local-fixture', data: LOCATION_DIRECTORY_ENTRIES };
   },
 
   getCareers(): ApiResult<CareerRole[]> {

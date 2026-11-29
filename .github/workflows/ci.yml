@@ -1,0 +1,46 @@
+name: Frontend Verification CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, Build & Confidentiality Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Production Vite build
+        run: npm run build
+
+      - name: Verify no unpublished draft pricing leaked in JS bundle
+        run: |
+          if grep -rnE "internal_draft|startingPrice:\s*[0-9]" dist/assets/*.js; then
+            echo "ERROR: Confidential draft pricing metadata found in production JS bundle!"
+            exit 1
+          fi
+          if grep -rnE "Portrait Placeholder|Verified photo pending|Hybrid Technology Company" dist/assets/*.js; then
+            echo "ERROR: Forbidden copy pattern found in production JS bundle!"
+            exit 1
+          fi
+          echo "Bundle confidentiality and brand integrity checks passed."

@@ -1,0 +1,35 @@
+# Production Deployment Checklist — Suvra Technologies
+
+Complete these steps in order when transitioning from preview/staging to the verified production domain.
+
+## 1. Pre-Launch Legal & Commercial Gate (`PENDING`)
+- [ ] Replace draft text on `/privacy-policy`, `/terms-and-conditions`, and `/cookie-policy` with lawyer-reviewed policies and remove `(Draft)` indicators.
+- [ ] Verify whether any service pricing should remain `Custom Pricing` or be approved for publication inside the future D1 Admin Console (`pricingStatus: 'approved'` & `isPublished: true`, exclusively `INR ₹`).
+- [ ] Confirm official company email (`ofclsuvratech@gmail.com`), phone/WhatsApp (`+91 7281921311`), and headquarters address (`Ramdyalu, Muzaffarpur, Bihar, India – 842002`) remain accurate.
+
+## 2. Domain & Cloudflare Pages Static Deployment (`PENDING`)
+- [ ] Purchase and configure the official custom domain in Cloudflare DNS.
+- [ ] Connect the GitHub repository (`SUVRATECHPVTLTD/suvra-technologies`) to Cloudflare Pages:
+  - Build command: `npm run build`
+  - Build output directory: `dist`
+  - Node.js version: `22`
+- [ ] Set build environment variables for **Production** (only when ready for search indexing):
+  - `SITE_URL=https://<official-domain>`
+  - `VITE_SITE_URL=https://<official-domain>`
+  - `ALLOW_INDEXING=true`
+  - `VITE_ALLOW_INDEXING=true`
+  - `GOOGLE_SITE_VERIFICATION=<token-from-gsc>` (optional)
+  - `VITE_ENABLE_ASSISTANT_AI=false` (keep `false` until Cloudflare Workers `/api/chat` is deployed)
+- [ ] Keep **Preview** branch deployments strictly set with `ALLOW_INDEXING=false` and `VITE_ALLOW_INDEXING=false` (or blank `SITE_URL`) so `*.pages.dev` previews stay `noindex, nofollow`.
+- [ ] Review `public/_headers` before production launch: remove any preview `X-Robots-Tag: noindex` rule on custom domain HTML responses and add a strict `Content-Security-Policy` including `frame-ancestors 'self'`.
+
+## 3. Search Console & Post-Deploy Verification (`PENDING`)
+- [ ] Verify `<meta name="robots" content="index, follow" />` on production HTML and `noindex, nofollow` on `*.pages.dev` preview URLs.
+- [ ] Verify `https://<official-domain>/robots.txt`, `https://<official-domain>/sitemap.xml`, and direct nested route refresh (`https://<official-domain>/services/website-development` returns HTTP 200 via `public/_redirects`).
+- [ ] Submit `sitemap.xml` in Google Search Console.
+- [ ] Run external `lighthouse` (Performance, Accessibility, Best Practices, SEO) and `@axe-core/cli` scans against the live staging and production URLs.
+
+## 4. Future Backend & AI Activation (`PENDING — Deferred Phase`)
+- [ ] Provision Cloudflare Workers + Hono API (`GET /api/health`, `GET /api/pricing`, `POST /api/enquiries`, `POST /api/chat`) + Cloudflare D1 (Drizzle ORM) + Cloudflare R2 + Cloudflare Turnstile + Cloudflare Zero Trust Admin Console.
+- [ ] Set `VITE_API_BASE_URL` and `VITE_TURNSTILE_SITE_KEY` on Cloudflare Pages after backend CORS and Turnstile secret validation are tested end-to-end.
+- [ ] Enable `VITE_ENABLE_ASSISTANT_AI="true"` only after `POST /api/chat` free-tier Neuron allowances, daily rate limits, and `429` fallback to local `faqEngine.ts` are verified.

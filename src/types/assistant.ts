@@ -31,6 +31,7 @@ export interface ChatApiRequest {
   language: AssistantLanguage;
   currentPage: string;
   limitedConversationContext: ChatContextTurn[];
+  turnstileToken?: string;
 }
 
 export interface ChatApiResponse {

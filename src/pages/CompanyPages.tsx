@@ -1,4 +1,5 @@
-import { ArrowRight, CheckCircle2, ExternalLink, Mail, MapPin } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, Building2, CheckCircle2, ExternalLink, Globe2, Mail, MapPin, PhoneCall } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { ServiceCard } from '../components/cards/DomainCards';
 import { FounderExecutiveProfile } from '../components/company/FounderExecutiveProfile';
@@ -12,10 +13,13 @@ import {
   CAREERS_ROLES,
   FOUNDER_EXECUTIVE_PROFILE,
   FOUNDER_LEADERSHIP_DATA,
-  LOCATIONS_DATA,
+  LOCATION_DIRECTORY_ENTRIES,
+  LOCATION_REGIONS,
   getLocationBySlug,
+  getLocationsByRegion,
 } from '../data/company';
 import { getServiceBySlug } from '../data/services';
+import type { LocationRegionGroup } from '../types/cms';
 import { NotFoundPage } from './ResourcesAndContactPages';
 
 export function AboutPage() {
@@ -44,7 +48,7 @@ export function AboutPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div id="vision-mission" className="scroll-mt-28 grid grid-cols-1 md:grid-cols-3 gap-6">
             {[
               {
                 title: 'Vision',
@@ -73,7 +77,10 @@ export function AboutPage() {
             ))}
           </div>
 
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 sm:p-10">
+          <div
+            id="engineering-quality"
+            className="scroll-mt-28 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 sm:p-10"
+          >
             <h2 className="font-display text-2xl font-bold text-[var(--text-primary)]">
               Engineering &amp; Infrastructure Philosophy
             </h2>
@@ -132,7 +139,7 @@ export function FounderPage() {
     <>
       <SeoHead
         title={`Founder — ${profile.name}`}
-        description={`Executive profile of ${profile.name}, ${profile.designation} of ${profile.company}.`}
+        description={`Executive profile of ${profile.name}, ${profile.designation} of ${profile.company}, headquartered in Muzaffarpur, Bihar serving India and global markets.`}
       />
 
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
@@ -342,7 +349,7 @@ export function TeamPage() {
     <>
       <SeoHead
         title="Team & Leadership"
-        description="Leadership-first, photo-free corporate structure of Suvra Technologies without fabricated employee rosters."
+        description="Leadership-first, photo-free corporate structure of Suvra Technologies led by Founder & CEO Ravi Ranjan without fabricated team rosters."
       />
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
         <Container className="space-y-10">
@@ -429,7 +436,7 @@ export function CareersPage() {
     <>
       <SeoHead
         title="Careers"
-        description="Careers, internships, and engineering collaboration opportunities at Suvra Technologies."
+        description="Explore honest engineering collaboration, internship introductions, and talent pipeline opportunities with Suvra Technologies."
       />
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
         <Container className="space-y-10">
@@ -480,48 +487,249 @@ export function CareersPage() {
 }
 
 export function LocationsIndexPage() {
+  const [selectedRegion, setSelectedRegion] = useState<'all' | LocationRegionGroup>('all');
+
+  const visibleRegions =
+    selectedRegion === 'all' ? LOCATION_REGIONS : [selectedRegion];
+
   return (
     <>
       <SeoHead
         title="Service Locations"
-        description="Service coverage areas for Suvra Technologies across Muzaffarpur, Patna, Bihar, India, and International Markets."
+        description="Verified headquarters in Muzaffarpur, Bihar and transparent digital service coverage across 22 Indian cities, regional hubs, and international markets."
       />
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
-        <Container>
-          <Breadcrumbs items={[{ label: 'Locations' }]} />
-          <SectionHeader
-            as="h1"
-            align="left"
-            eyebrow="Geographic Coverage"
-            title="Headquartered in Muzaffarpur. Delivering across India and globally."
-            description="Our physical headquarters is in Ramdyalu, Muzaffarpur, Bihar. Other listed regions represent digital service coverage areas rather than branch offices."
-          />
+        <Container className="space-y-12">
+          <div>
+            <Breadcrumbs items={[{ label: 'Locations' }]} />
+            <SectionHeader
+              as="h1"
+              align="left"
+              eyebrow="Geographic Coverage Directory"
+              title="Headquartered in Muzaffarpur. Delivering across India and globally."
+              description="Our sole physical headquarters is in Ramdyalu, Muzaffarpur, Bihar (842002). All other cities and regions listed below represent remote digital service coverage areas served transparently from our central engineering base."
+            />
+          </div>
 
-          <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {LOCATIONS_DATA.map((loc) => (
+          {/* Verified Headquarters Anchor Banner */}
+          <div className="rounded-2xl border border-[#2563EB]/35 bg-[#071426] text-white p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="space-y-2 max-w-2xl">
+              <div className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-[0.14em] text-[#06B6D4]">
+                <Building2 className="w-4 h-4" aria-hidden="true" />
+                <span>Verified Physical Headquarters</span>
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                Ramdyalu, Muzaffarpur, Bihar, India – 842002
+              </h2>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Every regional, national, and international engagement is architected and coordinated from our Muzaffarpur headquarters with clear contracts, transparent pricing in INR (₹), and zero fictitious satellite office claims.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
               <Link
-                key={loc.slug}
-                to={`/locations/${loc.slug}`}
-                className="group rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 flex flex-col justify-between hover:border-[#2563EB]/60 transition-colors"
+                to="/locations/muzaffarpur"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-[#071426] bg-[#06B6D4] hover:bg-cyan-300 rounded-lg transition-colors whitespace-nowrap"
               >
-                <div>
-                  <div className="flex items-center gap-2 text-xs text-[#2563EB] dark:text-[#06B6D4]">
-                    <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="font-mono">{loc.regionType}</span>
+                <span>Muzaffarpur HQ Overview</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+              <a
+                href={SITE_CONFIG.phoneHref}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-white border border-slate-600 hover:border-slate-400 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <PhoneCall className="w-4 h-4 text-[#06B6D4]" aria-hidden="true" />
+                <span>{SITE_CONFIG.phoneDisplay}</span>
+              </a>
+            </div>
+          </div>
+
+          {/* Interactive Region Filter Tabs */}
+          <div
+            role="tablist"
+            aria-label="Filter service locations by region"
+            className="flex flex-wrap items-center gap-2"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedRegion === 'all'}
+              onClick={() => setSelectedRegion('all')}
+              className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                selectedRegion === 'all'
+                  ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              All Coverage ({LOCATION_DIRECTORY_ENTRIES.length})
+            </button>
+            {LOCATION_REGIONS.map((region) => {
+              const count = getLocationsByRegion(region).length;
+              const active = selectedRegion === region;
+              return (
+                <button
+                  key={region}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSelectedRegion(region)}
+                  className={`px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    active
+                      ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                  }`}
+                >
+                  {region} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Regional Coverage Directory Groups */}
+          <div className="space-y-12">
+            {visibleRegions.map((region) => {
+              const entries = getLocationsByRegion(region);
+              return (
+                <div key={region} className="space-y-5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+                    <h2 className="font-display text-2xl font-bold text-[var(--text-primary)]">
+                      {region}
+                    </h2>
+                    <span className="font-mono text-xs text-[var(--text-muted)]">
+                      {entries.length} {entries.length === 1 ? 'market' : 'markets'}
+                    </span>
                   </div>
-                  <h2 className="mt-2.5 font-display text-xl font-bold text-[var(--text-primary)] group-hover:text-[#2563EB] dark:group-hover:text-[#06B6D4]">
-                    {loc.name}
-                  </h2>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {entries.map((loc) => {
+                      const hasDetailRoute = loc.indexabilityStatus === 'indexable';
+                      const recommended = loc.recommendedServices
+                        .slice(0, 2)
+                        .map((slug) => getServiceBySlug(slug)?.name)
+                        .filter((name): name is string => Boolean(name));
+
+                      return (
+                        <article
+                          key={loc.id}
+                          id={loc.slug}
+                          className={`scroll-mt-28 rounded-2xl border p-6 flex flex-col justify-between transition-colors ${
+                            loc.isHeadquarters
+                              ? 'border-[#2563EB]/55 bg-[var(--bg-surface)] shadow-[var(--shadow-card)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#2563EB]/45'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-md ${
+                                  loc.isHeadquarters
+                                    ? 'bg-[#2563EB]/12 dark:bg-[#06B6D4]/15 text-[#2563EB] dark:text-[#06B6D4]'
+                                    : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+                                }`}
+                              >
+                                {loc.coverageType === 'global_coverage' ? (
+                                  <Globe2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                ) : (
+                                  <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                                )}
+                                <span>{loc.isHeadquarters ? 'Headquarters' : 'Remote Service Coverage'}</span>
+                              </span>
+                              <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                {loc.state === loc.country ? loc.country : `${loc.state}, ${loc.country}`}
+                              </span>
+                            </div>
+
+                            <h3 className="mt-3.5 font-display text-xl font-bold text-[var(--text-primary)]">
+                              {loc.name}
+                              {loc.aliases?.length ? (
+                                <span className="ml-1.5 text-sm font-normal text-[var(--text-muted)]">
+                                  ({loc.aliases[0]})
+                                </span>
+                              ) : null}
+                            </h3>
+
+                            <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
+                              {loc.summary}
+                            </p>
+
+                            {recommended.length > 0 && (
+                              <div className="mt-4 pt-3 border-t border-[var(--border-subtle)]">
+                                <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                                  Common Focus Areas
+                                </p>
+                                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                                  {recommended.join(' · ')}
+                                </p>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="mt-5 pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                            {hasDetailRoute ? (
+                              <Link
+                                to={loc.directoryPath}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] dark:text-[#06B6D4] hover:underline"
+                              >
+                                <span>View Regional Overview</span>
+                                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                              </Link>
+                            ) : (
+                              <Link
+                                to="/start-a-project"
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] dark:text-[#06B6D4] hover:underline"
+                              >
+                                <span>Discuss a Project</span>
+                                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                              </Link>
+                            )}
+                            <span className="text-[11px] text-[var(--text-muted)]">
+                              {loc.isHeadquarters ? 'PIN 842002' : 'Digital Delivery'}
+                            </span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Remote Consultation & Delivery Process */}
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 sm:p-10">
+            <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#2563EB] dark:text-[#06B6D4]">
+              Delivery Transparency
+            </p>
+            <h2 className="mt-2 font-display text-2xl font-bold text-[var(--text-primary)]">
+              How Our Remote &amp; Regional Collaboration Works
+            </h2>
+            <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+              {[
+                {
+                  step: '01 · Discovery & Architecture Brief',
+                  detail:
+                    'Video or phone consultation from our Muzaffarpur headquarters to clarify requirements, technical stack, and INR quotation range.',
+                },
+                {
+                  step: '02 · Iterative Staging Builds',
+                  detail:
+                    'Transparent Cloudflare preview URLs and milestone demos so distributed stakeholders across any Indian city or time zone inspect real progress.',
+                },
+                {
+                  step: '03 · Clean Handover & Stewardship',
+                  detail:
+                    'Full source repository handover, deployment runbooks, and optional ongoing maintenance across regional, national, and international deployments.',
+                },
+              ].map((item) => (
+                <div key={item.step} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-5">
+                  <p className="font-mono text-xs font-semibold text-[#2563EB] dark:text-[#06B6D4]">
+                    {item.step}
+                  </p>
                   <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">
-                    {loc.summary}
+                    {item.detail}
                   </p>
                 </div>
-                <span className="mt-5 inline-flex items-center gap-1.5 text-xs font-medium text-[#2563EB] dark:text-[#06B6D4]">
-                  <span>View Regional Overview</span>
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </span>
-              </Link>
-            ))}
+              ))}
+            </div>
           </div>
         </Container>
       </section>
