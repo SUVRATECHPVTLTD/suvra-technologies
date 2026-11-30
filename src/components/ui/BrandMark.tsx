@@ -37,7 +37,7 @@ export function BrandMark({ compact = false }: BrandMarkProps) {
             : 'text-[12px] min-[375px]:text-[13.5px] sm:text-lg'
         }`}
       >
-        Suvra Technologies
+        <span className="text-[#0E7490] dark:text-[#06B6D4]">Suvra</span> Technologies
       </span>
     </span>
   );

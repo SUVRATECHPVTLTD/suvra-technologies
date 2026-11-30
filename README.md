@@ -38,7 +38,7 @@ See `.env.example` for template keys:
 
 - [`AGENTS.md`](./AGENTS.md) — Engineering standards, brand asset rules, and content truthfulness guardrails for future contributors.
 - [`docs/FRONTEND-ARCHITECTURE.md`](./docs/FRONTEND-ARCHITECTURE.md) — Component topology, state management, chunk splitting, `_headers`, and Cloudflare compatibility.
-- [`docs/ROUTE-INVENTORY.md`](./docs/ROUTE-INVENTORY.md) — Complete public route map (52 indexable routes including 5 location pages + 17 city directory anchors on `/locations`, 3 legal drafts, custom 404).
+- [`docs/ROUTE-INVENTORY.md`](./docs/ROUTE-INVENTORY.md) — Complete public route map (`58` runtime routes: `53` indexable routes including `/sitemap`, `5` dedicated location pages + `17` city directory anchors on `/locations`, `4` legal drafts including `/refund-policy`, custom 404).
 - [`docs/ENTERPRISE-NAVIGATION-IMPLEMENTATION-REPORT.md`](./docs/ENTERPRISE-NAVIGATION-IMPLEMENTATION-REPORT.md) — Enterprise floating capsule header, hover-intent mega menus, animated Call Us CTA, and 22-market location coverage verification.
 - [`docs/DESIGN-SYSTEM.md`](./docs/DESIGN-SYSTEM.md) — Typography, light/dark color tokens, WCAG 2.2 AA contrast, and motion specifications.
 - [`docs/BRAND-ASSET-USAGE.md`](./docs/BRAND-ASSET-USAGE.md) — Integration rules for the immutable Option 4 ST monogram and raster derivatives.
@@ -48,12 +48,34 @@ See `.env.example` for template keys:
 - [`docs/FRONTEND-SECURITY-AUDIT.md`](./docs/FRONTEND-SECURITY-AUDIT.md) — Phase 3 frontend security review, bundle confidentiality patch, XSS/prompt-injection checks, and Cloudflare edge headers.
 - [`docs/PERFORMANCE-SEO-ACCESSIBILITY-REPORT.md`](./docs/PERFORMANCE-SEO-ACCESSIBILITY-REPORT.md) — Production chunk weights, Web Vitals runtime checks, SEO `noindex` safety, and WCAG 2.2 AA audit.
 - [`docs/PRODUCTION-DEPLOYMENT-CHECKLIST.md`](./docs/PRODUCTION-DEPLOYMENT-CHECKLIST.md) — Domain purchase, Cloudflare Pages/Workers deployment, Search Console, and backend launch readiness steps.
-- [`docs/PHASE-3-FRONTEND-READINESS-REPORT.md`](./docs/PHASE-3-FRONTEND-READINESS-REPORT.md) — Master Phase 3 engineering readiness report separating verified checks, fixed blockers, and pending items.
+- [`docs/FINAL-FRONTEND-RELEASE-GATE.md`](./docs/FINAL-FRONTEND-RELEASE-GATE.md) — **Phase 4 release gate**: verification statuses (`PASS`/`FIXED`/`WARNING`/`NOT TESTED`/`BLOCKER`), exact bundle sizes, 9-route lab metrics, and reproducible external audit commands.
+- [`docs/FRONTEND-DESIGN-FREEZE.md`](./docs/FRONTEND-DESIGN-FREEZE.md) — **Phase 4 design freeze**: locked brand identity, header/mega-nav, 15-section homepage, 56 routes, photo-free founder policy, INR-only rules, and motion freeze.
+- [`docs/BACKEND-MASTER-ARCHITECTURE.md`](./docs/BACKEND-MASTER-ARCHITECTURE.md) — **Backend Phase Plan**: Cloudflare-first (Pages, Workers + Hono, D1, R2, Turnstile, Zero Trust, Workers AI) + OCI hybrid topology.
+- [`docs/API-ENDPOINT-INVENTORY.md`](./docs/API-ENDPOINT-INVENTORY.md) — **Backend Phase Plan**: Static-vs-dynamic endpoint evaluation and Hono/Zod public + admin contracts.
+- [`docs/DATABASE-SCHEMA-PLAN.md`](./docs/DATABASE-SCHEMA-PLAN.md) — **Backend Phase Plan**: Normalized Cloudflare D1 + Drizzle ORM schema, indexes, PII classification, and retention rules.
+- [`docs/CLOUDFLARE-INFRASTRUCTURE-PLAN.md`](./docs/CLOUDFLARE-INFRASTRUCTURE-PLAN.md) — **Backend Phase Plan**: Cloudflare services topology, DNS/TLS, R2 buckets, Zero Trust, and OCI off-site encrypted backup + Tunnel plan.
+- [`docs/ADMIN-DASHBOARD-SPECIFICATION.md`](./docs/ADMIN-DASHBOARD-SPECIFICATION.md) — **Backend Phase Plan**: Phase 1 MVP vs Phase 2 admin modules, RBAC matrix, and INR price approval gates.
+- [`docs/SECURITY-AND-ACCESS-CONTROL-PLAN.md`](./docs/SECURITY-AND-ACCESS-CONTROL-PLAN.md) — **Backend Phase Plan**: Zero Trust JWT validation, Turnstile, R2 upload limits, CORS/CSP, and secret rotation.
+- [`docs/FREE-TIER-COST-CONTROL.md`](./docs/FREE-TIER-COST-CONTROL.md) — **Backend Phase Plan**: Verified Cloudflare & OCI free-tier allowances, AI neuron/request circuit breakers, and zero-surprise-bill rules.
+- [`docs/BACKEND-IMPLEMENTATION-ROADMAP.md`](./docs/BACKEND-IMPLEMENTATION-ROADMAP.md) — **Backend Phase Plan**: Sequenced Milestones 0–4 starting with foundation D1/Worker enquiry & pricing backend.
+- [`docs/PHASE-4.1-FOOTER-LEGAL-SEO-REPORT.md`](./docs/PHASE-4.1-FOOTER-LEGAL-SEO-REPORT.md) — **Phase 4.1 Report**: 5-column Corporate Footer, Legal Trust Center (`/privacy-policy`, `/terms-and-conditions`, `/refund-policy`, `/cookie-policy`), HTML/XML Sitemap, and QA results.
+- [`docs/LEGAL-COMPLIANCE-RESEARCH.md`](./docs/LEGAL-COMPLIANCE-RESEARCH.md) — **Phase 4.2 Legal Research**: Primary Indian & Bihar regulatory verification (IT Act Sec. 43A/72A & SPDI Rules active to May 2027, DPDP Act 2023 & Rules 2025 phased timeline, Consumer Protection Act 2019, Copyright Act Sec. 17, GST SAC & Bihar establishment transition).
+- [`docs/COMMERCIAL-POLICY-DECISIONS.md`](./docs/COMMERCIAL-POLICY-DECISIONS.md) — **Phase 4.2 Commercial Matrix**: Separates owner-confirmed baseline rules (including milestone-based refund principle), recommended defaults pending sign-off, and unconfirmed entity/tax/court decisions.
+- [`docs/CLIENT-CONTRACT-FRAMEWORK.md`](./docs/CLIENT-CONTRACT-FRAMEWORK.md) — **Phase 4.2 Internal Templates**: Structured MSA, SOW, NDA, SLA, Proposal, Change Request, Acceptance, DPA, and Maintenance frameworks (stored strictly in `/docs/`, excluded from `dist/`).
+- [`docs/PRIVACY-AND-DATA-GOVERNANCE-PLAN.md`](./docs/PRIVACY-AND-DATA-GOVERNANCE-PLAN.md) — **Phase 4.2 Governance & SOP**: Active processing inventory (`suvra-theme` only), retention/deletion rules, AI/international boundaries, and 10-category Customer Assistance & Grievance SOP.
+- [`docs/BACKEND-COMPLIANCE-GATES.md`](./docs/BACKEND-COMPLIANCE-GATES.md) — **Phase 4.2 Release Gates**: Mandatory compliance, consent, PCI-DSS isolation, and DPDP prerequisites before enabling D1 enquiries, Workers AI, analytics, checkout, or R2/OCI.
+- [`docs/LEGAL-POLICY-FINALIZATION-REPORT.md`](./docs/LEGAL-POLICY-FINALIZATION-REPORT.md) — **Phase 4.2 Final Report**: Comprehensive legal/commercial/UI finalization summary, GitHub public-repo exposure review, QA verification, and outstanding owner/counsel decisions.
+- [`docs/IMPLEMENTATION-CHECKPOINT.md`](./docs/IMPLEMENTATION-CHECKPOINT.md) — **Phase 4.2 Recovery Checkpoint**: Verified requirement matrix, modified files inventory, post-resume test results, and pending owner/counsel approvals.
+- [`docs/LEGAL-POLICY-PUBLICATION-CHECKLIST.md`](./docs/LEGAL-POLICY-PUBLICATION-CHECKLIST.md) — Legal review & publication gate required before marking draft policies effective or indexable.
+- [`docs/SEO-GEO-AEO-STRATEGY.md`](./docs/SEO-GEO-AEO-STRATEGY.md) — Technical SEO, GEO/AEO structure, and honest SPA prerendering / Cloudflare `HTMLRewriter` roadmap.
+- [`docs/SITEMAP-ARCHITECTURE.md`](./docs/SITEMAP-ARCHITECTURE.md) — Single-source route derivation (`src/config/seoRoutes.ts`), clean XML schema, and `robots.txt` rules.
+- [`docs/CONTENT-DISCOVERY-ROADMAP.md`](./docs/CONTENT-DISCOVERY-ROADMAP.md) — Post-domain organic discovery, technical content, and regional governance roadmap.
+- [`docs/PHASE-3-FRONTEND-READINESS-REPORT.md`](./docs/PHASE-3-FRONTEND-READINESS-REPORT.md) — Earlier Phase 3 engineering readiness report.
 - [`docs/FRONTEND-QA-REPORT.md`](./docs/FRONTEND-QA-REPORT.md) & [`docs/FRONTEND-FINAL-REPORT.md`](./docs/FRONTEND-FINAL-REPORT.md) — Earlier Phase 1–2 QA and release audit records.
 
 ## Known Limitations (Frontend Phase)
 
 1. **Backend Deferred**: Cloudflare Workers, Hono, D1, Drizzle ORM, R2, Turnstile, and Zero Trust are intentionally unprovisioned in this phase. Project enquiries operate in validated frontend preview mode with Email (`mailto:`) and WhatsApp handoff drafts without storing personal data in `localStorage`.
-2. **Draft Legal Pages**: `/privacy-policy`, `/terms-and-conditions`, and `/cookie-policy` are explicitly marked as legal drafts pending formal review.
+2. **Draft Legal Pages**: `/privacy-policy` (`SUVRA-POL-PRIVACY`), `/terms-and-conditions` (`SUVRA-POL-TERMS`), `/refund-policy` (`SUVRA-POL-REFUND`), and `/cookie-policy` (`SUVRA-POL-COOKIE`) remain at `v0.2.0-draft` (`pending_review`, `noindex, nofollow`, `effectiveDate: null`) pending formal legal counsel review and founder sign-off.
 3. **Founder & Leadership Presentation**: The Founder & CEO profile intentionally uses a professional, photo-free, typography-based executive presentation. A personal photograph is not required, and missing founder photography must not be treated as an outstanding implementation requirement.
 4. **Domain & Third-Party Audits Pending**: Official production domain purchase, Google Search Console verification, and external Lighthouse CLI / `axe-core` CLI scans remain `PENDING` / `NOT TESTED` inside this container.

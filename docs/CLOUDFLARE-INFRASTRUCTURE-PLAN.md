@@ -1,0 +1,67 @@
+# Cloudflare Infrastructure & OCI Hybrid Plan — Suvra Technologies
+
+**Status**: `PLANNING SPECIFICATION — NOT YET PROVISIONED`  
+**Strategy**: Cloudflare-First Edge Platform + Selective Oracle Cloud Infrastructure (OCI) Off-Site Backup & Tunnel Compute
+
+---
+
+## 1. Environment Separation Topology
+
+| Environment | Frontend Host | API Worker | Database & Storage | Search Indexing |
+|---|---|---|---|---|
+| **Local Dev** | Vite `http://localhost:3000` | `wrangler dev` local / mock fixtures | Local D1 SQLite emulator | `noindex, nofollow` + `Disallow: /` |
+| **Preview / Staging** | `*.pages.dev` (`ALLOW_INDEXING="false"`) | `suvra-api-staging` Worker | `suvra-d1-staging`, `suvra-r2-staging` | `noindex, nofollow` + `Disallow: /` |
+| **Production** | Custom Domain on Cloudflare Pages (`ALLOW_INDEXING="true"`) | `api.<domain>` custom route (`suvra-api-prod`) | `suvra-d1-prod`, `suvra-r2-prod` | `index, follow` + production `sitemap.xml` |
+
+---
+
+## 2. Cloudflare Services Blueprint
+
+### 2.1 Cloudflare Pages (`dist/`)
+- **Build Configuration**: `npm run build` outputting `dist/`, Node.js `22`.
+- **SPA Routing & Headers**: Driven by `public/_redirects` (`/* /index.html 200`) and `public/_headers` (immutable caching for `/assets/*` and `/brand/*`).
+- **Pre-Launch Header Adjustment**: Remove preview `X-Robots-Tag: noindex, nofollow` and enforce production `Content-Security-Policy` on the custom production domain only.
+- **Future SEO Edge Enhancement (`HTMLRewriter` / Prerendering)**: Because static `dist/_redirects` serves the root HTML shell to non-JS bots, Phase 2 can optionally attach a Pages Function or Worker using `HTMLRewriter` (or build-time SSG prerendering for the `52` indexable routes) so social unfurlers (`og:title`, `og:description`) receive route-specific meta tags without JS execution.
+
+### 2.2 Cloudflare Workers + Hono (`suvra-api`)
+- **Structure**:
+  - `src/worker/index.ts` (Hono router + CORS + error boundary)
+  - `src/worker/routes/{health,pricing,enquiries,chat,admin}.ts`
+  - `src/worker/middleware/{turnstile,rateLimit,zeroTrustAuth}.ts`
+- **CPU & Concurrency**: Free tier allows `10 ms` CPU time per invocation (`100,000` requests/day). Keep route logic lean: validate with Zod, run indexed D1 queries, and offload email/webhook dispatches via `ctx.waitUntil()`.
+
+### 2.3 Cloudflare D1 + Drizzle ORM
+- **Instances**: Separate `suvra-d1-staging` and `suvra-d1-prod` databases (account limit `10` DBs, `500 MB` max per DB on Free plan).
+- **Operational Guard**: Keep `services`, `industries`, and `locations` static in Vite so page views consume zero D1 row reads.
+
+### 2.4 Cloudflare R2 Object Storage
+- **Two Strict Buckets (Standard Storage Tier only — never Infrequent Access on Free tier)**:
+  1. `suvra-public-media`: Strictly verified, authorized case study screenshots or blog visuals (`GET` via custom public R2 domain or Worker cache with immutable headers).
+  2. `suvra-private-attachments`: Optional client project brief files / PDFs uploaded via time-boxed presigned URLs (`120s` PUT TTL, accessible only via short-lived `60s` admin GET URLs behind Zero Trust).
+- **Lifecycle Rule**: Auto-expire incomplete multipart uploads after `1` day; purge orphaned temp uploads after `7` days.
+
+### 2.5 Cloudflare Turnstile & WAF
+- **Turnstile Widget**: Invisible or managed mode embedded on `/start-a-project` and `/contact` (`VITE_TURNSTILE_SITE_KEY`), verified server-side via `TURNSTILE_SECRET_KEY`.
+- **Hostname Pinning**: Restrict widget allowed hostnames strictly to `localhost`, `*.pages.dev` preview hostname, and `<official-domain>` (`10` hostnames max per widget, `20` widgets free).
+
+### 2.6 Cloudflare Zero Trust (Access)
+- **Protected Surfaces**: `admin.<domain>/*` and `api.<domain>/api/admin/*`.
+- **Policy**: Enforce identity authentication (Google Workspace / GitHub / One-Time Email PIN) restricted exclusively to explicit owner/editor allowlisted email addresses (`<= 50` free seats).
+- **Verification**: API Worker independently validates `CF-Access-Jwt-Assertion` signature and `aud` claim (`CLOUDFLARE_ACCESS_AUD`) — never trusting headers unverified.
+
+### 2.7 Cloudflare DNS, TLS & Workers AI
+- **DNS / TLS**: Full (Strict) SSL/TLS mode, HSTS enabled once custom domain DNS propagation succeeds, Universal SSL active, Always Use HTTPS enabled.
+- **Workers AI (`env.AI`)**: Configured via `wrangler.toml` `[ai]` binding (`binding = "AI"`). Model ID resolved server-side from Worker environment (`WORKERS_AI_MODEL`) after confirming free-tier Neuron compatibility at deploy time.
+
+---
+
+## 3. Selective Oracle Cloud Infrastructure (OCI) Layer
+
+OCI Always Free resources (provisioned strictly inside the tenancy's **home region**) serve two targeted roles without introducing premature operational sprawl:
+
+1. **Off-Site Encrypted Backup Vault (Phase 1 / 2)**:
+   - **OCI Object Storage (`10 GB` Always Free Standard Tier)**: Receives daily encrypted D1 JSON/SQL snapshots (`AES-GCM` / `age` client-side encrypted inside Worker Cron before upload) and R2 asset manifests.
+   - **Restore Verification Cadence**: Monthly automated or manual restore drill into a local/staging SQLite DB to verify decryption keys, schema compatibility, and row integrity.
+2. **Future Heavy Compute / Background Workers (Phase 3+ Only If Needed)**:
+   - **Compute (`VM.Standard.A1.Flex`)**: Up to `2` Ampere A1 OCPUs + `12 GB` RAM Always Free (note: OCI monitors idle compute instances; deploy only once genuine steady workload exists, such as document OCR, PDF proposal rendering, or scheduled data pipelines).
+   - **Zero Public Ingress Rule**: Any OCI VM sits inside a private VCN subnet with zero open public inbound ports (`0.0.0.0/0` blocked), exposed exclusively outbound via **`cloudflared` (Cloudflare Tunnel)** gated behind Cloudflare Zero Trust service tokens.

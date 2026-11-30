@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { resolveSiteOrigin } from '../../config/site';
 
 export interface BreadcrumbItem {
   label: string;
@@ -7,6 +9,46 @@ export interface BreadcrumbItem {
 }
 
 export function Breadcrumbs({ items }: { items: BreadcrumbItem[] }) {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    const scriptId = 'suvra-breadcrumb-jsonld';
+    const existing = document.getElementById(scriptId);
+    if (existing) existing.remove();
+
+    const origin = resolveSiteOrigin();
+    const resolveHref = (path: string) => (origin ? `${origin}${path}` : path);
+
+    const listItems = [
+      {
+        '@type': 'ListItem',
+        position: 1,
+        name: 'Home',
+        item: resolveHref('/'),
+      },
+      ...items.map((item, idx) => ({
+        '@type': 'ListItem',
+        position: idx + 2,
+        name: item.label,
+        item: resolveHref(item.to || pathname),
+      })),
+    ];
+
+    const script = document.createElement('script');
+    script.id = scriptId;
+    script.type = 'application/ld+json';
+    script.textContent = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: listItems,
+    });
+    document.head.appendChild(script);
+
+    return () => {
+      document.getElementById(scriptId)?.remove();
+    };
+  }, [items, pathname]);
+
   return (
     <nav aria-label="Breadcrumb" className="mb-6">
       <ol className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm text-[var(--text-muted)]">

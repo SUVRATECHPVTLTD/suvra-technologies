@@ -70,8 +70,20 @@ const ContactPage = lazy(() =>
 const StartProjectPage = lazy(() =>
   import('./pages/ResourcesAndContactPages').then((m) => ({ default: m.StartProjectPage }))
 );
-const LegalPage = lazy(() =>
-  import('./pages/ResourcesAndContactPages').then((m) => ({ default: m.LegalPage }))
+const PrivacyPolicyPage = lazy(() =>
+  import('./pages/LegalTrustPages').then((m) => ({ default: m.PrivacyPolicyPage }))
+);
+const TermsConditionsPage = lazy(() =>
+  import('./pages/LegalTrustPages').then((m) => ({ default: m.TermsConditionsPage }))
+);
+const RefundPolicyPage = lazy(() =>
+  import('./pages/LegalTrustPages').then((m) => ({ default: m.RefundPolicyPage }))
+);
+const CookiePolicyPage = lazy(() =>
+  import('./pages/LegalTrustPages').then((m) => ({ default: m.CookiePolicyPage }))
+);
+const SitemapPage = lazy(() =>
+  import('./pages/SitemapPage').then((m) => ({ default: m.SitemapPage }))
 );
 const NotFoundPage = lazy(() =>
   import('./pages/ResourcesAndContactPages').then((m) => ({ default: m.NotFoundPage }))
@@ -122,9 +134,11 @@ export default function App() {
                   <Route path="/contact" element={<ContactPage />} />
                   <Route path="/start-a-project" element={<StartProjectPage />} />
 
-                  <Route path="/privacy-policy" element={<LegalPage kind="privacy" />} />
-                  <Route path="/terms-and-conditions" element={<LegalPage kind="terms" />} />
-                  <Route path="/cookie-policy" element={<LegalPage kind="cookies" />} />
+                  <Route path="/sitemap" element={<SitemapPage />} />
+                  <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+                  <Route path="/terms-and-conditions" element={<TermsConditionsPage />} />
+                  <Route path="/refund-policy" element={<RefundPolicyPage />} />
+                  <Route path="/cookie-policy" element={<CookiePolicyPage />} />
 
                   <Route path="*" element={<NotFoundPage />} />
                 </Route>

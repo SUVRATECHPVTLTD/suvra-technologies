@@ -144,6 +144,14 @@
   will-change: transform, opacity;
 }
 
+html[data-page-hidden="true"] .suvra-marquee-track,
+html[data-page-hidden="true"] .suvra-dash-flow,
+html[data-page-hidden="true"] .suvra-orbit-slow,
+html[data-page-hidden="true"] .suvra-orbit-halo,
+html[data-page-hidden="true"] .suvra-call-glow {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

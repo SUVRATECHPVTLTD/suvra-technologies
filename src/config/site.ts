@@ -1,4 +1,19 @@
-import { isNonIndexablePreviewOrigin } from './seoRoutes';
+export function isNonIndexablePreviewOrigin(origin: string): boolean {
+  if (!origin) return true;
+  try {
+    const hostname = new URL(origin).hostname.toLowerCase();
+    return (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.run.app') ||
+      hostname.endsWith('.pages.dev') ||
+      hostname.endsWith('.workers.dev') ||
+      hostname.endsWith('.invalid')
+    );
+  } catch {
+    return true;
+  }
+}
 
 export const BRAND_ASSETS = {
   symbolLightBg: '/brand/logos/symbol-light-background.png',

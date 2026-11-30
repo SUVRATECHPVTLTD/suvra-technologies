@@ -16,12 +16,14 @@ const CHROMIUM_EXEC =
     : undefined);
 
 const SAVE_SCREENSHOTS = process.env.SAVE_AUDIT_SCREENSHOTS === '1';
-const OUT_DIR = path.resolve('.tmp-audit/nav');
+const OUT_DIR = path.resolve(
+  '/.aistudio/artifacts/brain/4d3a5041-a127-447b-95fb-75fb3c78c9d5/phase-4.2-evidence'
+);
 if (SAVE_SCREENSHOTS) {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 }
 
-const ALL_56_ROUTES = [
+const ALL_58_ROUTES = [
   '/',
   '/services',
   '/industries',
@@ -37,6 +39,7 @@ const ALL_56_ROUTES = [
   '/faq',
   '/contact',
   '/start-a-project',
+  '/sitemap',
   '/services/website-development',
   '/services/mobile-app-development',
   '/services/custom-software-development',
@@ -76,6 +79,7 @@ const ALL_56_ROUTES = [
   '/blog/accessible-dual-theme-design-systems',
   '/privacy-policy',
   '/terms-and-conditions',
+  '/refund-policy',
   '/cookie-policy',
   '/invalid-route-check',
 ];
@@ -129,18 +133,34 @@ async function run() {
       if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
     });
 
-    // Inject CLS observer before first navigation
+    results.routeMetrics9 = [];
+    results.seoMetadataAudit = { totalChecked: 0, duplicateTitles: [], emptyDescriptions: [] };
+    results.pageHiddenPause = 'PENDING';
+    results.nestedReload = 'PENDING';
+    results.breadcrumbJsonLd = 'PENDING';
+
+    // Inject CLS + LCP observers before navigation
     await page.addInitScript(() => {
       window.__suvraCls = 0;
+      window.__suvraLcp = null;
       try {
-        const observer = new PerformanceObserver((list) => {
+        const clsObs = new PerformanceObserver((list) => {
           for (const entry of list.getEntries()) {
             if (!entry.hadRecentInput) {
               window.__suvraCls += entry.value;
             }
           }
         });
-        observer.observe({ type: 'layout-shift', buffered: true });
+        clsObs.observe({ type: 'layout-shift', buffered: true });
+      } catch {}
+      try {
+        const lcpObs = new PerformanceObserver((list) => {
+          const entries = list.getEntries();
+          if (entries.length > 0) {
+            window.__suvraLcp = Math.round(entries[entries.length - 1].startTime);
+          }
+        });
+        lcpObs.observe({ type: 'largest-contentful-paint', buffered: true });
       } catch {}
     });
 
@@ -157,10 +177,27 @@ async function run() {
         domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
         loadMs: nav ? Math.round(nav.loadEventEnd) : null,
         fcpMs: fcp ? Math.round(fcp.startTime) : null,
+        lcpMs: window.__suvraLcp,
         cls: Number((window.__suvraCls || 0).toFixed(4)),
       };
     });
     results.performance = perfMetrics;
+
+    // Verify page-hidden animation pause attribute & CSS rule
+    const pageHiddenCheck = await page.evaluate(() => {
+      const initial = document.documentElement.dataset.pageHidden;
+      document.documentElement.dataset.pageHidden = 'true';
+      const marquee = document.querySelector('.suvra-marquee-track');
+      const pausedPlayState = marquee ? window.getComputedStyle(marquee).animationPlayState : null;
+      document.documentElement.dataset.pageHidden = initial || 'false';
+      return { initial, pausedPlayState };
+    });
+    assert(pageHiddenCheck.initial === 'false', `Expected data-page-hidden="false" on visible page, got "${pageHiddenCheck.initial}"`);
+    assert(
+      !pageHiddenCheck.pausedPlayState || pageHiddenCheck.pausedPlayState === 'paused',
+      `Expected marquee animationPlayState="paused" when hidden, got "${pageHiddenCheck.pausedPlayState}"`
+    );
+    results.pageHiddenPause = 'PASS';
 
     // SEO & Landmark sanity on Home
     const seoA11yHome = await page.evaluate(() => {
@@ -425,7 +462,7 @@ async function run() {
     }
 
     // Move pointer away outside header -> menu closes cleanly after grace period
-    await page.mouse.move(100, 420);
+    await page.mouse.move(100, 420, { steps: 5 });
     await page.locator('#header-company-menu').waitFor({ state: 'hidden', timeout: 1200 });
 
     // Keyboard open + Escape close restores focus cleanly to trigger button
@@ -478,7 +515,8 @@ async function run() {
     await page.waitForTimeout(240);
     assert(await page.getByRole('heading', { name: 'Cloudflare Workers' }).isVisible(), 'Cloudflare Workers card missing after filter');
     await page.getByRole('button', { name: /All\s+13/i }).click();
-    await page.waitForTimeout(240);
+    await page.getByRole('heading', { name: 'Oracle Cloud (OCI)' }).waitFor({ state: 'visible', timeout: 2500 });
+    await page.waitForTimeout(150);
 
     const ociSpanCheck = await page.evaluate(() => {
       const h3 = Array.from(document.querySelectorAll('h3')).find((el) => el.textContent?.trim() === 'Oracle Cloud (OCI)');
@@ -614,9 +652,52 @@ async function run() {
       await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-founder-light.png') });
     }
 
-    // Footer + Dark mode Hero & Founder captures
+    // Footer 5-column architecture, Brand wordmark color, Contact Strip & Legal Bottom Bar checks + Light/Dark captures
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(450);
+    const footerAudit = await page.evaluate(() => {
+      const footer = document.querySelector('footer');
+      if (!footer) return null;
+      const headings = Array.from(footer.querySelectorAll('h2')).map((el) => el.textContent?.trim());
+      const bottomLinks = Array.from(
+        footer.querySelectorAll('nav[aria-label="Legal and Sitemap Navigation"] a')
+      ).map((a) => ({ label: a.textContent?.trim(), href: a.getAttribute('href') }));
+      const suvraWord = Array.from(footer.querySelectorAll('span')).find(
+        (s) => s.textContent?.trim() === 'Suvra'
+      );
+      const suvraColor = suvraWord ? window.getComputedStyle(suvraWord).color : null;
+      const contactStrip = footer.querySelector('[aria-label="Direct Corporate Contact"]')?.innerText || '';
+      const footerImg = footer.querySelector('img');
+      return {
+        headings,
+        bottomLinks,
+        suvraColor,
+        hasPhone: contactStrip.includes('+91 7281921311'),
+        hasEmail: contactStrip.includes('ofclsuvratech@gmail.com'),
+        hasHq: contactStrip.includes('Ramdyalu, Muzaffarpur'),
+        hasDraftSuffixInFooter: footer.innerText.includes('(Draft)'),
+        brandImgLoaded: Boolean(footerImg && footerImg.complete && footerImg.naturalWidth > 0),
+      };
+    });
+    assert(footerAudit, 'Footer missing');
+    assert(
+      footerAudit.headings.join('|') === 'Services|Industries|Company & Resources|Locations',
+      `Unexpected footer link column headings: ${JSON.stringify(footerAudit.headings)}`
+    );
+    assert(footerAudit.brandImgLoaded, 'Footer Option 4 ST symbol image failed to load');
+    assert(footerAudit.suvraColor === 'rgb(14, 116, 144)', `Light-mode Footer Suvra cyan mismatch: ${footerAudit.suvraColor}`);
+    assert(
+      footerAudit.hasPhone && footerAudit.hasEmail && footerAudit.hasHq,
+      'Footer Contact Strip missing phone, email, or headquarters'
+    );
+    assert(!footerAudit.hasDraftSuffixInFooter, 'Forbidden "(Draft)" suffix found in footer UI');
+    assert(
+      footerAudit.bottomLinks.map((l) => l.href).join('|') ===
+        '/privacy-policy|/terms-and-conditions|/refund-policy|/cookie-policy|/sitemap',
+      `Unexpected footer legal bar links: ${JSON.stringify(footerAudit.bottomLinks)}`
+    );
+    results.interactions.corporateFooterLight = 'PASS';
+
     if (SAVE_SCREENSHOTS) {
       await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-footer-light.png') });
     }
@@ -627,13 +708,27 @@ async function run() {
     await page.waitForTimeout(350);
     results.darkThemeApplied = await page.evaluate(() => document.documentElement.classList.contains('dark'));
     assert(results.darkThemeApplied, 'Dark mode toggle failed');
+    const darkFooterCyan = await page.evaluate(() => {
+      const suvraWord = Array.from(document.querySelectorAll('footer span')).find(
+        (s) => s.textContent?.trim() === 'Suvra'
+      );
+      return suvraWord ? window.getComputedStyle(suvraWord).color : null;
+    });
+    assert(darkFooterCyan === 'rgb(6, 182, 212)', `Dark-mode Footer Suvra cyan mismatch: ${darkFooterCyan}`);
+    results.interactions.corporateFooterDark = 'PASS';
+
     if (SAVE_SCREENSHOTS) {
       await page.screenshot({ path: path.join(OUT_DIR, 'desktop-header-dark.png') });
       await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-hero-dark.png') });
       await founderHeadingHome.scrollIntoViewIfNeeded();
       await page.waitForTimeout(350);
       await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-founder-dark.png') });
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await page.waitForTimeout(350);
+      await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-footer-dark.png') });
     }
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(150);
     await page.getByRole('button', { name: /Switch to light mode/i }).first().click();
     await page.waitForTimeout(200);
 
@@ -690,20 +785,100 @@ async function run() {
     assert(await page.getByText('Select the services you need').isVisible(), 'Start New Enquiry reset failed');
     results.enquiryForm.reset = 'PASS';
 
-    // All 56 Routes check + Back/Forward browser history
-    for (const route of ALL_56_ROUTES) {
+    // All 58 Routes check + unique SEO titles/descriptions + BreadcrumbList JSON-LD + Legal & Sitemap audits + Back/Forward
+    const seenIndexableTitles = new Map();
+    const noindexRoutes = new Set([
+      '/privacy-policy',
+      '/terms-and-conditions',
+      '/refund-policy',
+      '/cookie-policy',
+      '/invalid-route-check',
+    ]);
+    const representative9Set = new Set([
+      '/',
+      '/services',
+      '/services/website-development',
+      '/services/mobile-app-development',
+      '/services/ai-business-automation',
+      '/portfolio',
+      '/locations',
+      '/contact',
+      '/start-a-project',
+    ]);
+
+    for (const route of ALL_58_ROUTES) {
       await page.goto(`${BASE_URL}${route}`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(160);
-      const h1Count = await page.locator('h1').count();
-      const h1Text = (await page.locator('h1').first().textContent())?.trim() || '';
-      assert(h1Count === 1 && h1Text.length > 0, `Expected exactly 1 H1 on ${route}, got count=${h1Count} ("${h1Text}")`);
+      const routeAudit = await page.evaluate(() => {
+        const h1Nodes = document.querySelectorAll('h1');
+        const nav = performance.getEntriesByType('navigation')[0];
+        const fcp = performance.getEntriesByName('first-contentful-paint')[0];
+        const desc = document.querySelector('meta[name="description"]')?.getAttribute('content') || '';
+        const breadcrumbLd = document.querySelector('#suvra-breadcrumb-jsonld')?.textContent || '';
+        const text = document.body.innerText;
+        return {
+          h1Count: h1Nodes.length,
+          h1Text: h1Nodes[0]?.textContent?.trim() || '',
+          title: document.title.trim(),
+          descriptionLength: desc.length,
+          breadcrumbLd,
+          domNodes: document.querySelectorAll('*').length,
+          horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          ttfbMs: nav ? Math.round(nav.responseStart - nav.requestStart) : null,
+          domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
+          loadMs: nav ? Math.round(nav.loadEventEnd) : null,
+          fcpMs: fcp ? Math.round(fcp.startTime) : null,
+          lcpMs: window.__suvraLcp,
+          cls: Number((window.__suvraCls || 0).toFixed(4)),
+          brokenImages: Array.from(document.querySelectorAll('img')).filter(
+            (img) => window.getComputedStyle(img).display !== 'none' && img.naturalWidth === 0
+          ).length,
+          hasDraftLeak: ['15,000', '60,000', '75,000', '25,000', 'internal_draft'].some((p) => text.includes(p)) || /\$\d/.test(text),
+        };
+      });
 
-      const brokenRouteImgs = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('img')).filter(
-          (img) => window.getComputedStyle(img).display !== 'none' && img.naturalWidth === 0
-        ).length
+      assert(
+        routeAudit.h1Count === 1 && routeAudit.h1Text.length > 0,
+        `Expected exactly 1 H1 on ${route}, got count=${routeAudit.h1Count} ("${routeAudit.h1Text}")`
       );
-      assert(brokenRouteImgs === 0, `Broken images on route ${route}`);
+      assert(routeAudit.title.length > 10, `Missing/short document.title on ${route}: "${routeAudit.title}"`);
+      assert(routeAudit.brokenImages === 0, `Broken images on route ${route}`);
+      assert(!routeAudit.horizontalOverflow, `Horizontal overflow detected at 1440px on ${route}`);
+      assert(!routeAudit.hasDraftLeak, `Draft pricing or USD leak detected on ${route}`);
+
+      if (!noindexRoutes.has(route)) {
+        results.seoMetadataAudit.totalChecked += 1;
+        if (seenIndexableTitles.has(routeAudit.title)) {
+          results.seoMetadataAudit.duplicateTitles.push({ route, duplicateOf: seenIndexableTitles.get(routeAudit.title), title: routeAudit.title });
+        } else {
+          seenIndexableTitles.set(routeAudit.title, route);
+        }
+        if (routeAudit.descriptionLength < 40) {
+          results.seoMetadataAudit.emptyDescriptions.push({ route, length: routeAudit.descriptionLength });
+        }
+      }
+
+      if (route === '/services/website-development' || route === '/locations') {
+        const parsed = routeAudit.breadcrumbLd ? JSON.parse(routeAudit.breadcrumbLd) : null;
+        assert(
+          parsed && parsed['@type'] === 'BreadcrumbList' && Array.isArray(parsed.itemListElement) && parsed.itemListElement.length >= 2,
+          `Missing or invalid BreadcrumbList JSON-LD on ${route}`
+        );
+        results.breadcrumbJsonLd = 'PASS';
+      }
+
+      if (representative9Set.has(route)) {
+        results.routeMetrics9.push({
+          route,
+          ttfbMs: routeAudit.ttfbMs,
+          domContentLoadedMs: routeAudit.domContentLoadedMs,
+          loadMs: routeAudit.loadMs,
+          fcpMs: routeAudit.fcpMs,
+          lcpMs: routeAudit.lcpMs,
+          cls: routeAudit.cls,
+          domNodes: routeAudit.domNodes,
+        });
+      }
 
       if (route === '/about' || route === '/founder' || route === '/team') {
         const routeText = await page.evaluate(() => document.body.innerText);
@@ -728,16 +903,111 @@ async function run() {
       if (route === '/contact' && SAVE_SCREENSHOTS) {
         await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-contact-page.png') });
       }
+      if (route === '/privacy-policy') {
+        assert((await page.locator('article section[id]').count()) === 23, 'Privacy Policy missing 23 sections');
+        assert((await page.locator('a[href^="mailto:ofclsuvratech@gmail.com?subject="]').count()) === 6, 'Privacy Policy missing 6 structured mailto request actions');
+        const privBody = await page.evaluate(() => document.body.innerText);
+        for (const jargon of ['noindex', 'robots.txt', 'Drizzle', 'Vite', 'Option 4']) {
+          assert(!privBody.includes(jargon), `Technical/SEO jargon "${jargon}" leaked in customer Privacy Policy UI`);
+        }
+        if (SAVE_SCREENSHOTS) {
+          await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-privacy-policy-light.png') });
+        }
+      }
+      if (route === '/terms-and-conditions') {
+        assert((await page.locator('article section[id]').count()) === 32, 'Terms & Conditions missing 32 sections');
+        const termsBody = await page.evaluate(() => document.body.innerText);
+        for (const jargon of ['noindex', 'robots.txt', 'Drizzle', 'Vite', 'Option 4']) {
+          assert(!termsBody.includes(jargon), `Technical/SEO jargon "${jargon}" leaked in customer Terms UI`);
+        }
+        if (SAVE_SCREENSHOTS) {
+          await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-terms-light.png') });
+        }
+      }
+      if (route === '/refund-policy') {
+        assert((await page.locator('article section[id]').count()) === 16, 'Refund Policy missing 16 sections');
+        assert((await page.locator('a[href^="mailto:ofclsuvratech@gmail.com?subject="]').count()) === 4, 'Refund Policy missing 4 structured mailto assistance actions');
+        assert(await page.getByText(/Never share OTPs, UPI PINs, banking passwords, CVV codes/i).isVisible(), 'Refund Policy security warning missing');
+        const refBody = await page.evaluate(() => document.body.innerText);
+        for (const jargon of ['noindex', 'robots.txt', 'Drizzle', 'Vite', 'Option 4']) {
+          assert(!refBody.includes(jargon), `Technical/SEO jargon "${jargon}" leaked in customer Refund Policy UI`);
+        }
+        if (SAVE_SCREENSHOTS) {
+          await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-refund-policy-light.png') });
+        }
+      }
+      if (route === '/cookie-policy') {
+        assert((await page.locator('article section[id]').count()) === 9, 'Cookie Policy missing 9 sections');
+        assert(await page.getByText('suvra-theme').first().isVisible(), 'Cookie Policy missing suvra-theme disclosure');
+        const ckBody = await page.evaluate(() => document.body.innerText);
+        for (const jargon of ['noindex', 'robots.txt', 'Drizzle', 'Vite', 'Option 4']) {
+          assert(!ckBody.includes(jargon), `Technical/SEO jargon "${jargon}" leaked in customer Cookie Policy UI`);
+        }
+        // Verify interactive Light/Dark toggle inside Cookie Policy works cleanly
+        const cookieDarkBtn = page.locator('section[aria-labelledby="cookie-theme-control-heading"] button', { hasText: 'Dark' });
+        const cookieLightBtn = page.locator('section[aria-labelledby="cookie-theme-control-heading"] button', { hasText: 'Light' });
+        await cookieDarkBtn.click();
+        await page.waitForTimeout(180);
+        assert(await page.evaluate(() => document.documentElement.classList.contains('dark')), 'Cookie Policy Dark toggle failed');
+        if (SAVE_SCREENSHOTS) {
+          await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-cookie-policy-dark.png') });
+        }
+        await cookieLightBtn.click();
+        await page.waitForTimeout(180);
+        assert(!(await page.evaluate(() => document.documentElement.classList.contains('dark'))), 'Cookie Policy Light restore failed');
+        if (SAVE_SCREENSHOTS) {
+          await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-cookie-policy-light.png') });
+        }
+      }
+      if (route === '/sitemap') {
+        assert((await page.locator('main section[aria-labelledby^="sitemap-group-"]').count()) === 7, 'HTML Sitemap missing 7 category groups');
+        assert(await page.locator('a[href="/sitemap.xml"]').isVisible(), 'HTML Sitemap missing XML Sitemap link');
+        const smBody = await page.evaluate(() => document.body.innerText);
+        for (const jargon of ['noindex', 'Drizzle', 'Option 4']) {
+          assert(!smBody.includes(jargon), `Technical/SEO jargon "${jargon}" leaked in HTML Sitemap UI`);
+        }
+        await page.locator('#sitemap-filter').fill('Muzaffarpur');
+        assert(await page.getByRole('link', { name: 'Muzaffarpur', exact: true }).isVisible(), 'Sitemap keyword filter failed');
+        await page.locator('#sitemap-filter').fill('');
+        if (SAVE_SCREENSHOTS) {
+          await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-sitemap-light.png') });
+        }
+      }
       if (route === '/invalid-route-check') {
-        assert(h1Text.toLowerCase().includes('page not found'), `Expected 404 H1, got "${h1Text}"`);
+        assert(routeAudit.h1Text.toLowerCase().includes('page not found'), `Expected 404 H1, got "${routeAudit.h1Text}"`);
         if (SAVE_SCREENSHOTS) {
           await page.screenshot({ path: path.join(OUT_DIR, 'desktop-1440-404.png') });
         }
       }
 
       results.routesChecked += 1;
-      results.routeH1Audit.push({ route, h1: h1Text });
+      results.routeH1Audit.push({ route, h1: routeAudit.h1Text });
     }
+
+    // XML Sitemap & robots.txt structural verification
+    const xmlRes = await page.request.get(`${BASE_URL}/sitemap.xml`);
+    assert(xmlRes.status() === 200, `Expected 200 for /sitemap.xml, got ${xmlRes.status()}`);
+    const xmlBody = await xmlRes.text();
+    const locMatches = Array.from(xmlBody.matchAll(/<loc>(.*?)<\/loc>/g)).map((m) => m[1]);
+    assert(xmlBody.startsWith('<?xml version="1.0" encoding="UTF-8"?>'), 'Invalid XML header in /sitemap.xml');
+    assert(locMatches.length === 53, `Expected 53 indexable URLs in /sitemap.xml, got ${locMatches.length}`);
+    assert(new Set(locMatches).size === locMatches.length, 'Duplicate <loc> entries found in /sitemap.xml');
+    assert(!xmlBody.includes('<changefreq>') && !xmlBody.includes('<priority>'), 'Deprecated changefreq/priority bloat present in /sitemap.xml');
+    for (const hiddenRoute of ['/privacy-policy', '/terms-and-conditions', '/refund-policy', '/cookie-policy', '#']) {
+      assert(!locMatches.some((u) => u.includes(hiddenRoute)), `Unpublished/fragment route leaked into /sitemap.xml: ${hiddenRoute}`);
+    }
+    const robotsRes = await page.request.get(`${BASE_URL}/robots.txt`);
+    assert(robotsRes.status() === 200, `Expected 200 for /robots.txt, got ${robotsRes.status()}`);
+    results.seoMetadataAudit.xmlUrls = locMatches.length;
+
+    assert(
+      results.seoMetadataAudit.duplicateTitles.length === 0,
+      `Duplicate indexable titles found: ${JSON.stringify(results.seoMetadataAudit.duplicateTitles)}`
+    );
+    assert(
+      results.seoMetadataAudit.emptyDescriptions.length === 0,
+      `Missing/short meta descriptions found: ${JSON.stringify(results.seoMetadataAudit.emptyDescriptions)}`
+    );
 
     // Hash anchor jumps: /about#vision-mission, /about#engineering-quality, /locations#bengaluru
     await page.goto(`${BASE_URL}/about#vision-mission`, { waitUntil: 'networkidle' });
@@ -749,9 +1019,12 @@ async function run() {
     assert(bengaluruTop >= 0 && bengaluruTop < 260, `Locations #bengaluru anchor did not scroll into view (top=${bengaluruTop})`);
     results.interactions.hashAnchors = 'PASS';
 
-    // Back / Forward navigation test across nested routes
+    // Direct nested route reload + Back / Forward navigation test
     await page.goto(`${BASE_URL}/services`, { waitUntil: 'networkidle' });
     await page.goto(`${BASE_URL}/services/website-development`, { waitUntil: 'networkidle' });
+    await page.reload({ waitUntil: 'networkidle' });
+    assert((await page.locator('h1').first().textContent())?.includes('Website Development'), 'Direct nested route reload failed');
+    results.nestedReload = 'PASS';
     await page.goBack({ waitUntil: 'networkidle' });
     assert(page.url().endsWith('/services'), `Browser Back failed: ${page.url()}`);
     await page.goForward({ waitUntil: 'networkidle' });
@@ -901,11 +1174,13 @@ async function run() {
         const footerClearance = await vpPage.evaluate(() => {
           const backToTop = document.querySelector('button[aria-label="Back to top"]')?.getBoundingClientRect();
           const termsLink = document.querySelector('footer a[href="/terms-and-conditions"]')?.getBoundingClientRect();
-          return { backToTop, termsLink };
+          const sitemapLink = document.querySelector('footer a[href="/sitemap"]')?.getBoundingClientRect();
+          return { backToTop, termsLink, sitemapLink };
         });
-        assert(!boxesOverlap(footerClearance.backToTop, footerClearance.termsLink), 'BackToTop overlaps footer link at 360x800');
+        assert(!boxesOverlap(footerClearance.backToTop, footerClearance.termsLink), 'BackToTop overlaps Terms link at 360x800');
+        assert(!boxesOverlap(footerClearance.backToTop, footerClearance.sitemapLink), 'BackToTop overlaps Sitemap link at 360x800');
         if (SAVE_SCREENSHOTS) {
-          await vpPage.screenshot({ path: path.join(OUT_DIR, 'mobile-360-footer.png') });
+          await vpPage.screenshot({ path: path.join(OUT_DIR, 'mobile-360-footer-light.png') });
         }
       }
 

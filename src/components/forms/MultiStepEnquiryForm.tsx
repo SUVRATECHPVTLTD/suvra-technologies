@@ -112,7 +112,7 @@ export function MultiStepEnquiryForm({ preselectedService }: { preselectedServic
   };
 
   const handleSubmit = async () => {
-    if (!validateStep(4)) return;
+    if (submitting || !validateStep(4)) return;
     setSubmitting(true);
     setSubmitError(null);
 

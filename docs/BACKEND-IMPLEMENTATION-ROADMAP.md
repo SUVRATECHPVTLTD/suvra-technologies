@@ -1,0 +1,68 @@
+# Backend Implementation Roadmap — Suvra Technologies
+
+**Status**: `APPROVED PHASED ROADMAP — READY FOR EXECUTION UPON FOUNDER AUTHORIZATION`  
+**Prerequisite**: Phase 4 Frontend Release Gate passed & Design Freeze signed (`docs/FRONTEND-DESIGN-FREEZE.md`).
+
+---
+
+## Milestone 0 — Pre-Provisioning Checklist (`Owner Gate`)
+
+- [ ] Purchase official custom domain and delegate DNS to Cloudflare.
+- [ ] Review and replace `(Draft)` copy on `/privacy-policy`, `/terms-and-conditions`, and `/cookie-policy`.
+- [ ] Sign off on Phase 4 Frontend Design Freeze.
+- [ ] Sync latest clean frontend repository to GitHub (`SUVRATECHPVTLTD/suvra-technologies`).
+
+---
+
+## Milestone 1 — Foundation Backend & Lead Capture (`Recommended First Backend Build`)
+
+**Goal**: Replace preview-mode enquiry drafting with real persistent D1 storage, anti-bot protection, and dynamic INR pricing boundary while keeping AI in zero-cost FAQ mode.
+
+1. **Worker & Database Bootstrap**:
+   - Initialize Hono Worker project (`workers/suvra-api`) with `wrangler.toml` (separate `staging` and `production` environments).
+   - Provision `suvra-d1-staging` and `suvra-d1-prod`; implement Drizzle schema for Milestone 1 tables (`enquiries`, `pricing_configs`, `assistant_config`, `assistant_usage_logs`, `audit_logs`).
+   - Seed `pricing_configs` with all `14` services strictly set to `starting_price = NULL`, `pricing_status = 'unpublished'`, `is_published = 0`, `currency = 'INR'`.
+2. **Core API Endpoints**:
+   - `GET /api/health` (D1 `SELECT 1` readiness)
+   - `GET /api/pricing` (returns strictly approved/published INR rows; unapproved rows remain `"Custom Pricing"`)
+   - `POST /api/enquiries` (+ optional `POST /api/contact` alias): Zod validation, Cloudflare Turnstile server check, IP rate limit, `Idempotency-Key` guard, D1 insert, async notification via `ctx.waitUntil()`.
+3. **Frontend Cutover & Verification**:
+   - Add Turnstile widget integration to `MultiStepEnquiryForm.tsx` when `VITE_TURNSTILE_SITE_KEY` is configured.
+   - Connect `VITE_API_BASE_URL` on staging `*.pages.dev` preview first; verify end-to-end submission, duplicate-guard, `429` error UX, and `GET /api/pricing` confidentiality (`0` unpublished draft leaks).
+   - Flip production `ALLOW_INDEXING="true"` + custom `SITE_URL` once production smoke tests pass; submit `sitemap.xml` to Google Search Console and run external `lighthouse` + `@axe-core/cli`.
+
+---
+
+## Milestone 2 — Zero Trust Admin Console & Pricing Governance
+
+**Goal**: Enable founder/team triage and explicit commercial INR pricing approval without touching code.
+
+1. Configure **Cloudflare Zero Trust Access** policy protecting `admin.<domain>` and `/api/admin/*` (`<= 50` free seats).
+2. Implement Hono `CF-Access-Jwt-Assertion` cryptographic JWT verification + RBAC (`owner` vs `editor`) + `audit_logs` middleware.
+3. Build minimal authenticated Admin Workspace modules:
+   - **Enquiries Inbox** (status triage & internal notes)
+   - **INR Pricing Manager** (`owner`-only approval toggle `pricingStatus = 'approved'` + `isPublished = true`)
+   - **Audit Log Viewer**
+4. Verify RBAC separation (`editor` blocked from publishing prices or exporting PII) and test immediate propagation to `GET /api/pricing`.
+
+---
+
+## Milestone 3 — Guardrailed Workers AI Assistant (`VITE_ENABLE_ASSISTANT_AI`)
+
+**Goal**: Activate `POST /api/chat` strictly within Cloudflare Workers AI's `10,000` Neurons/day free allowance.
+
+1. Verify currently eligible free-tier text generation model in Cloudflare Workers AI docs and bind `WORKERS_AI_MODEL` server-side.
+2. Implement `POST /api/chat` with FAQ-first interception, prompt-injection deflection, `4`-turn context cap, `max_tokens <= 450`, IP/session rate limiting, and atomic D1 `assistant_usage_logs` daily cap (`500` requests/day default).
+3. Add Admin Assistant Kill-Switch & Daily Budget Monitor UI (`GET/PATCH /api/admin/assistant`).
+4. Load-test `429` exhaustion verifying seamless frontend fallback to local `faqEngine.ts`, then enable `VITE_ENABLE_ASSISTANT_AI="true"`.
+
+---
+
+## Milestone 4 — R2 Media CMS, Case Studies & OCI Automated Off-Site Backups
+
+**Goal**: Add client-authorized media/CMS publishing and resilient encrypted off-site backups.
+
+1. Provision Cloudflare R2 (`suvra-public-media` & `suvra-private-attachments` on Standard tier) + `/api/admin/media/presign` (`<= 5 MB`, safe MIME allowlist).
+2. Enable Phase 2 D1 CMS tables (`case_studies` with `client_authorized = 1` gate, `articles`, `ai_knowledge_entries`) and optional `HTMLRewriter` / SSG meta injection for non-JS social crawlers.
+3. Configure daily Cloudflare Worker Cron exporting encrypted D1 snapshots to **OCI Object Storage (`10 GB` Always Free)** + monthly restore verification drill.
+4. *(Future Optional)* Provision OCI `VM.Standard.A1.Flex` behind `cloudflared` Tunnel only when real heavy async workloads justify compute hosting.

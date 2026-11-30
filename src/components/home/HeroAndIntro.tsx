@@ -10,6 +10,7 @@ import {
   svgPathDrawVariants,
 } from '../../config/motion';
 import { SITE_CONFIG } from '../../config/site';
+import { usePageVisible } from '../../hooks/usePageVisible';
 import { Container } from '../ui/Container';
 import { RevealOnScroll, TextMaskReveal } from '../ui/MotionPrimitives';
 
@@ -117,9 +118,10 @@ export function HeroSection() {
     HERO_SOLUTION_NODES.find((node) => node.id === activeNodeId) ?? HERO_SOLUTION_NODES[0];
   const visualRef = useRef<HTMLDivElement>(null);
   const isVisualInView = useInView(visualRef, { amount: 0.2 });
+  const isPageVisible = usePageVisible();
   const prefersReducedMotion = useReducedMotion();
 
-  const shouldAnimate = Boolean(isVisualInView && !prefersReducedMotion);
+  const shouldAnimate = Boolean(isVisualInView && isPageVisible && !prefersReducedMotion);
 
   return (
     <section className="relative overflow-hidden pt-7 pb-12 sm:pt-10 sm:pb-14 lg:pt-12 lg:pb-16 bg-[var(--bg-canvas)]">
@@ -618,8 +620,9 @@ export function CapabilityStrip() {
 export function AboutOverviewSection() {
   const sectionRef = useRef<HTMLElement>(null);
   const isInView = useInView(sectionRef, { amount: 0.2 });
+  const isPageVisible = usePageVisible();
   const prefersReducedMotion = useReducedMotion();
-  const shouldAnimate = Boolean(isInView && !prefersReducedMotion);
+  const shouldAnimate = Boolean(isInView && isPageVisible && !prefersReducedMotion);
 
   return (
     <section

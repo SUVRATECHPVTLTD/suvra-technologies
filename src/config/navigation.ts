@@ -189,6 +189,36 @@ export const DIRECT_NAV_ITEMS: DirectNavItem[] = [
   { label: 'Contact', to: '/contact' },
 ];
 
+export const FOOTER_COMPANY_RESOURCE_LINKS: DirectNavItem[] = [
+  { label: 'About Us', to: '/about' },
+  { label: 'Founder & Leadership', to: '/founder' },
+  { label: 'Products & Innovation', to: '/products' },
+  { label: 'Portfolio', to: '/portfolio' },
+  { label: 'Case Studies', to: '/case-studies' },
+  { label: 'Technology Blog', to: '/blog' },
+  { label: 'FAQs', to: '/faq' },
+  { label: 'Careers', to: '/careers' },
+];
+
+export const FOOTER_LOCATION_LINKS: DirectNavItem[] = [
+  { label: 'Muzaffarpur (HQ)', to: '/locations/muzaffarpur' },
+  { label: 'Patna', to: '/locations/patna' },
+  { label: 'Delhi NCR', to: '/locations#delhi-ncr' },
+  { label: 'Bengaluru', to: '/locations#bengaluru' },
+  { label: 'Mumbai', to: '/locations#mumbai' },
+  { label: 'Across Bihar', to: '/locations/bihar' },
+  { label: 'Across India', to: '/locations/india' },
+  { label: 'International Services', to: '/locations/international-services' },
+];
+
+export const FOOTER_LEGAL_LINKS: DirectNavItem[] = [
+  { label: 'Privacy Policy', to: '/privacy-policy' },
+  { label: 'Terms & Conditions', to: '/terms-and-conditions' },
+  { label: 'Refund Policy', to: '/refund-policy' },
+  { label: 'Cookie Policy', to: '/cookie-policy' },
+  { label: 'Sitemap', to: '/sitemap' },
+];
+
 export const FOOTER_COMPANY_LINKS: DirectNavItem[] = [
   { label: 'About Us', to: '/about' },
   { label: 'Founder', to: '/founder' },

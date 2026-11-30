@@ -1,0 +1,120 @@
+# Database Schema Plan — Cloudflare D1 & Drizzle ORM
+
+**Target Engine**: Cloudflare D1 (Distributed SQLite) + Drizzle ORM (`drizzle-orm/sqlite-core`)  
+**Scope**: Normalized schema strictly sized for verified Phase 1–2 requirements (no speculative unused tables or fake testimonial/partner schemas).
+
+---
+
+## 1. Entity Overview & Phase Mapping
+
+| Table | Phase | Purpose | PII / Confidentiality Level |
+|---|---|---|---|
+| `enquiries` | Phase 1 (Core) | Customer enquiries from `/start-a-project` & `/contact` | **High PII** (name, email, phone, project details) |
+| `pricing_configs` | Phase 1 (Core) | Commercial INR service pricing & approval gate | **Commercial Confidential** until approved & published |
+| `assistant_config` | Phase 1 (Core) | Singleton kill-switch, token limits, daily budgets & copy | Low (internal config) |
+| `assistant_usage_logs` | Phase 1 (Core) | Daily request/Neuron rollups (`YYYY-MM-DD` bucket) | Zero PII (aggregate counts only) |
+| `audit_logs` | Phase 1 (Core) | Immutable trail of all admin reads/mutations | Low (admin email + action ID) |
+| `case_studies` | Phase 2 (CMS) | Concept blueprints & explicitly client-authorized case studies | Low (requires `client_authorized = 1` flag) |
+| `articles` | Phase 2 (CMS) | Technical blog posts & architectural notes | Public editorial |
+| `media_assets` | Phase 2 (R2) | R2 object key inventory, MIME type, size, alt text | Low / Scoped attachments |
+| `ai_knowledge_entries` | Phase 2 (AI) | Curated grounded FAQ snippets for Workers AI | Public knowledge |
+
+> **Design Decision**: `founder_profile` is **omitted as a standalone DB table** unless leadership later opts into CMS editing; even then, `optional_media_enabled` must remain `0` (`false`) per the permanent photo-free Founder & Leadership freeze. `services`, `industries`, and `locations` remain static TypeScript modules (`src/data/*`) in Phase 1 to conserve D1 reads (`5M/day` free limit).
+
+---
+
+## 2. Drizzle Schema Specification (`SQLite / D1`)
+
+### 2.1 `enquiries`
+- **Columns**:
+  - `id`: `TEXT PRIMARY KEY` (UUID v4)
+  - `reference_code`: `TEXT NOT NULL UNIQUE` (e.g., `SUV-2026-8F3K2`)
+  - `source_channel`: `TEXT NOT NULL DEFAULT 'start_project'` (`'start_project' | 'contact_page' | 'contact_quick'`)
+  - `full_name`: `TEXT NOT NULL`
+  - `email`: `TEXT NOT NULL`
+  - `phone`: `TEXT` (nullable)
+  - `company_name`: `TEXT` (nullable)
+  - `services_json`: `TEXT NOT NULL` (JSON string array of selected service IDs/names)
+  - `project_description`: `TEXT` (nullable)
+  - `budget_range`: `TEXT NOT NULL` (INR range label)
+  - `timeline`: `TEXT NOT NULL`
+  - `consent_accepted`: `INTEGER NOT NULL DEFAULT 1` (`1` = true)
+  - `status`: `TEXT NOT NULL DEFAULT 'new'` (`'new' | 'reviewing' | 'contacted' | 'archived'`)
+  - `internal_notes`: `TEXT` (admin-only notes)
+  - `ip_hash`: `TEXT` (one-way SHA-256 daily-salted hash for anti-spam correlation; **raw client IP is never stored long-term**)
+  - `notification_sent`: `INTEGER NOT NULL DEFAULT 0`
+  - `created_at`: `TEXT NOT NULL` (ISO-8601 UTC)
+  - `updated_at`: `TEXT NOT NULL` (ISO-8601 UTC)
+- **Indexes**:
+  - `idx_enquiries_status_created ON enquiries(status, created_at DESC)`
+  - `idx_enquiries_email ON enquiries(email)`
+- **Retention**: Review and purge archived spam/stale enquiries every `12–24 months` per finalized Privacy Policy.
+
+### 2.2 `pricing_configs`
+- **Columns**:
+  - `service_id`: `TEXT PRIMARY KEY` (matches `SERVICE_SLUGS`, e.g., `'website-development'`)
+  - `pricing_type`: `TEXT NOT NULL` (`'starting_price' | 'fixed_project' | 'monthly_retainer' | 'annual_maintenance' | 'custom_quotation' | 'unpublished'`)
+  - `starting_price`: `INTEGER` (nullable; whole rupees INR)
+  - `currency`: `TEXT NOT NULL DEFAULT 'INR' CHECK (currency = 'INR')`
+  - `billing_interval`: `TEXT NOT NULL DEFAULT 'one_time'` (`'one_time' | 'monthly' | 'annual' | 'custom'`)
+  - `pricing_status`: `TEXT NOT NULL DEFAULT 'unpublished'` (`'unpublished' | 'internal_draft' | 'approved'`)
+  - `estimated_duration`: `TEXT` (nullable)
+  - `included_deliverables_json`: `TEXT NOT NULL` (JSON array of strings)
+  - `exclusions_json`: `TEXT NOT NULL` (JSON array of strings)
+  - `is_published`: `INTEGER NOT NULL DEFAULT 0` (`0` = false, `1` = true)
+  - `updated_by`: `TEXT NOT NULL` (admin email from Zero Trust JWT)
+  - `updated_at`: `TEXT NOT NULL`
+- **Indexes**:
+  - `idx_pricing_public_lookup ON pricing_configs(pricing_status, is_published)`
+
+### 2.3 `assistant_config` (Singleton Row `id = 'default'`)
+- **Columns**:
+  - `id`: `TEXT PRIMARY KEY DEFAULT 'default'`
+  - `enabled`: `INTEGER NOT NULL DEFAULT 1`
+  - `ai_backend_enabled`: `INTEGER NOT NULL DEFAULT 0` (kill-switch defaults OFF)
+  - `max_input_chars`: `INTEGER NOT NULL DEFAULT 500`
+  - `max_output_tokens`: `INTEGER NOT NULL DEFAULT 450`
+  - `max_session_ai_requests`: `INTEGER NOT NULL DEFAULT 10`
+  - `daily_ai_budget_requests`: `INTEGER NOT NULL DEFAULT 500`
+  - `welcome_message`: `TEXT NOT NULL`
+  - `fallback_message`: `TEXT NOT NULL`
+  - `updated_by`: `TEXT NOT NULL`
+  - `updated_at`: `TEXT NOT NULL`
+
+### 2.4 `assistant_usage_logs`
+- **Columns**:
+  - `day_bucket`: `TEXT PRIMARY KEY` (`YYYY-MM-DD` UTC; aligns with Cloudflare Workers AI 00:00 UTC reset)
+  - `ai_request_count`: `INTEGER NOT NULL DEFAULT 0`
+  - `faq_intercept_count`: `INTEGER NOT NULL DEFAULT 0`
+  - `quota_rejected_count`: `INTEGER NOT NULL DEFAULT 0`
+  - `neurons_estimated`: `INTEGER NOT NULL DEFAULT 0`
+  - `updated_at`: `TEXT NOT NULL`
+- **PII Guard**: Stores **zero** chat transcripts or user prompts; only atomic aggregate daily counters for cost protection.
+
+### 2.5 `audit_logs`
+- **Columns**:
+  - `id`: `TEXT PRIMARY KEY` (UUID v4)
+  - `actor_email`: `TEXT NOT NULL`
+  - `actor_role`: `TEXT NOT NULL` (`'owner' | 'editor'`)
+  - `action`: `TEXT NOT NULL` (e.g., `'PRICING_PUBLISHED'`, `'ENQUIRY_STATUS_UPDATED'`, `'AI_KILL_SWITCH_TOGGLED'`)
+  - `target_table`: `TEXT NOT NULL`
+  - `target_id`: `TEXT NOT NULL`
+  - `summary_json`: `TEXT` (redacted diff summary; never raw PII)
+  - `created_at`: `TEXT NOT NULL`
+- **Indexes**:
+  - `idx_audit_logs_created ON audit_logs(created_at DESC)`
+  - `idx_audit_logs_actor ON audit_logs(actor_email, created_at DESC)`
+
+### 2.6 Phase 2 Tables (`case_studies`, `articles`, `media_assets`, `ai_knowledge_entries`)
+- **`case_studies`**: `id PK`, `slug UNIQUE`, `title`, `category`, `label`, `is_concept INTEGER DEFAULT 1`, `client_authorized INTEGER DEFAULT 0`, `summary`, `challenge`, `approach`, `implementation_json`, `intended_outcomes_json`, `stack_json`, `cover_asset_id FK -> media_assets.id`, `is_published INTEGER DEFAULT 0`, `published_at`, `updated_at`. *(Constraint: Non-concept client work cannot be returned publicly unless `client_authorized = 1 AND is_published = 1`.)*
+- **`articles`**: `id PK`, `slug UNIQUE`, `title`, `category`, `read_time`, `summary`, `sections_json`, `related_slugs_json`, `is_published INTEGER DEFAULT 0`, `published_at`, `updated_at`.
+- **`media_assets`**: `id PK`, `r2_key UNIQUE`, `bucket_scope` (`'public_cms' | 'private_attachment'`), `mime_type`, `byte_size INTEGER`, `alt_text`, `uploaded_by`, `created_at`.
+- **`ai_knowledge_entries`**: `id PK`, `topic_key UNIQUE`, `language` (`'en' | 'hi' | 'hinglish'`), `question_patterns_json`, `verified_answer`, `route_href`, `is_active INTEGER DEFAULT 1`, `updated_by`, `updated_at`.
+
+---
+
+## 3. Data Integrity & Backup Rules
+
+- **Migrations**: Versioned sequentially via `drizzle-kit generate` under `/migrations/` and applied to staging D1 before production D1.
+- **Zero-Data-Loss Updates**: No destructive `DROP TABLE` migrations in production; archive columns or mark deprecated instead.
+- **Automated Daily Export**: Triggered via Cloudflare Worker Cron -> compressed JSON/SQL dump encrypted with AES-GCM/age before upload to OCI Object Storage (`< 10 GB` Always Free vault).

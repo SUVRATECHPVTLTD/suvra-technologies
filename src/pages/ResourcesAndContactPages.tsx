@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { BlogCard } from '../components/cards/DomainCards';
 import { MultiStepEnquiryForm } from '../components/forms/MultiStepEnquiryForm';
 import { ContactCTA } from '../components/home/ProofAndConversion';
+import { LegalPolicyLayout } from '../components/legal/LegalPolicyLayout';
 import { BrandSymbol } from '../components/ui/BrandMark';
 import { Breadcrumbs } from '../components/ui/Breadcrumbs';
 import { Container, SectionHeader } from '../components/ui/Container';
@@ -12,6 +13,7 @@ import { AnimatedHeading } from '../components/ui/MotionPrimitives';
 import { SeoHead } from '../components/ui/SeoHead';
 import { SITE_CONFIG } from '../config/site';
 import { BLOG_ARTICLES, GENERAL_FAQS, getArticleBySlug } from '../data/company';
+import { getLegalPolicyBySlug } from '../data/legalPolicies';
 import type { BlogArticle } from '../types/cms';
 
 const BLOG_CATEGORIES: Array<'All' | BlogArticle['category']> = [
@@ -344,82 +346,15 @@ export function StartProjectPage() {
   );
 }
 
-export function LegalPage({ kind }: { kind: 'privacy' | 'terms' | 'cookies' }) {
-  const meta = {
-    privacy: {
-      title: 'Privacy Policy (Draft)',
-      desc: 'Draft privacy practices for Suvra Technologies pending formal legal review.',
-      sections: [
-        {
-          heading: '1. Draft Status Notice',
-          text: 'This Privacy Policy is a structured template draft prepared for Suvra Technologies and requires formal legal review prior to commercial publication.',
-        },
-        {
-          heading: '2. Enquiry & Communication Data',
-          text: 'During this frontend preview phase, project enquiry inputs remain in client memory for email or WhatsApp drafting and are not persisted in browser local storage or remote databases.',
-        },
-        {
-          heading: '3. Contact for Privacy Questions',
-          text: `Questions regarding data handling can be directed to ${SITE_CONFIG.email} or ${SITE_CONFIG.headquarters}.`,
-        },
-      ],
-    },
-    terms: {
-      title: 'Terms & Conditions (Draft)',
-      desc: 'Draft terms of website usage for Suvra Technologies pending legal review.',
-      sections: [
-        {
-          heading: '1. Draft Status Notice',
-          text: 'These Terms & Conditions represent a provisional website draft pending formal legal review and jurisdiction specification prior to full commercial operations.',
-        },
-        {
-          heading: '2. Informational Scope',
-          text: 'Service descriptions, conceptual diagrams, and architectural blueprints on this site are informational and do not constitute a binding service agreement until mutually executed in writing.',
-        },
-      ],
-    },
-    cookies: {
-      title: 'Cookie Policy (Draft)',
-      desc: 'Draft cookie and browser storage notice for Suvra Technologies.',
-      sections: [
-        {
-          heading: '1. Draft Status Notice',
-          text: 'This Cookie Policy is a provisional draft requiring legal review before production indexing.',
-        },
-        {
-          heading: '2. Essential Preferences Only',
-          text: 'This website stores only your optional Light/Dark theme preference in browser storage (key: suvra-theme). No third-party advertising trackers or personal enquiry data are stored in local storage.',
-        },
-      ],
-    },
-  }[kind];
+export function LegalPage({ kind }: { kind: 'privacy' | 'terms' | 'refund' | 'cookies' }) {
+  const slugMap = {
+    privacy: 'privacy-policy',
+    terms: 'terms-and-conditions',
+    refund: 'refund-policy',
+    cookies: 'cookie-policy',
+  } as const;
 
-  return (
-    <>
-      <SeoHead title={meta.title} description={meta.desc} noIndex />
-      <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
-        <Container className="max-w-3xl">
-          <Breadcrumbs items={[{ label: meta.title }]} />
-          <div className="rounded-xl border border-amber-400/50 bg-amber-50/70 dark:bg-amber-950/30 p-4 mb-8 text-xs sm:text-sm text-amber-950 dark:text-amber-200">
-            <strong>Legal Draft Notice:</strong> This policy text is a placeholder draft requiring formal legal review prior to commercial publication.
-          </div>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-[var(--text-primary)]">
-            {meta.title}
-          </h1>
-          <div className="mt-8 space-y-6">
-            {meta.sections.map((sec) => (
-              <div key={sec.heading} className="border-t border-[var(--border-subtle)] pt-5">
-                <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-                  {sec.heading}
-                </h2>
-                <p className="mt-2 text-sm text-[var(--text-secondary)] leading-relaxed">{sec.text}</p>
-              </div>
-            ))}
-          </div>
-        </Container>
-      </section>
-    </>
-  );
+  return <LegalPolicyLayout policy={getLegalPolicyBySlug(slugMap[kind])} />;
 }
 
 export function NotFoundPage() {
@@ -438,7 +373,7 @@ export function NotFoundPage() {
             Page not found
           </h1>
           <p className="mt-4 text-base text-[var(--text-secondary)] leading-relaxed">
-            The route you requested does not exist or may have moved. Use the links below to return home or explore our services.
+            The route you requested does not exist or may have moved. Use the links below to return home or explore our directory.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link
@@ -453,6 +388,12 @@ export function NotFoundPage() {
               className="px-5 py-3 text-sm font-medium text-[var(--text-primary)] border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] rounded-lg transition-colors"
             >
               Browse Services
+            </Link>
+            <Link
+              to="/sitemap"
+              className="px-5 py-3 text-sm font-medium text-[var(--text-primary)] border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] rounded-lg transition-colors"
+            >
+              View Sitemap
             </Link>
           </div>
         </Container>

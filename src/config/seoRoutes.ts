@@ -1,125 +1,82 @@
+import {
+  BLOG_ARTICLES,
+  CONCEPT_PROJECTS,
+  LOCATIONS_DATA,
+} from '../data/company.ts';
+import { INDUSTRIES_DATA } from '../data/industries.ts';
+import { getIndexableLegalPolicies, LEGAL_POLICY_LIST } from '../data/legalPolicies.ts';
+import { SERVICES_DATA } from '../data/services.ts';
+import { isNonIndexablePreviewOrigin } from './site.ts';
+
+export { isNonIndexablePreviewOrigin };
+
 export interface SitemapRouteEntry {
   path: string;
-  changefreq: 'weekly' | 'monthly';
-  priority: string;
+  /** Optional genuine ISO-8601 date (`YYYY-MM-DD`). Omitted unless content modification tracking exists. */
+  lastModified?: string;
 }
 
 export const CORE_PUBLIC_ROUTES: SitemapRouteEntry[] = [
-  { path: '/', changefreq: 'weekly', priority: '1.0' },
-  { path: '/services', changefreq: 'weekly', priority: '0.9' },
-  { path: '/industries', changefreq: 'monthly', priority: '0.8' },
-  { path: '/products', changefreq: 'monthly', priority: '0.8' },
-  { path: '/portfolio', changefreq: 'monthly', priority: '0.8' },
-  { path: '/case-studies', changefreq: 'monthly', priority: '0.7' },
-  { path: '/about', changefreq: 'monthly', priority: '0.7' },
-  { path: '/founder', changefreq: 'monthly', priority: '0.7' },
-  { path: '/team', changefreq: 'monthly', priority: '0.6' },
-  { path: '/careers', changefreq: 'monthly', priority: '0.6' },
-  { path: '/locations', changefreq: 'monthly', priority: '0.7' },
-  { path: '/blog', changefreq: 'weekly', priority: '0.8' },
-  { path: '/faq', changefreq: 'monthly', priority: '0.7' },
-  { path: '/contact', changefreq: 'monthly', priority: '0.8' },
-  { path: '/start-a-project', changefreq: 'monthly', priority: '0.9' },
+  { path: '/' },
+  { path: '/services' },
+  { path: '/industries' },
+  { path: '/products' },
+  { path: '/portfolio' },
+  { path: '/case-studies' },
+  { path: '/about' },
+  { path: '/founder' },
+  { path: '/team' },
+  { path: '/careers' },
+  { path: '/locations' },
+  { path: '/blog' },
+  { path: '/faq' },
+  { path: '/contact' },
+  { path: '/start-a-project' },
+  { path: '/sitemap' },
 ];
 
-export const SERVICE_SLUGS = [
-  'website-development',
-  'mobile-app-development',
-  'custom-software-development',
-  'ecommerce-development',
-  'ai-business-automation',
-  'ai-chatbots-agents',
-  'crm-erp-solutions',
-  'ui-ux-design-branding',
-  'digital-marketing',
-  'seo-local-seo',
-  'cloud-devops',
-  'it-consulting',
-  'api-development-integrations',
-  'website-maintenance-support',
-] as const;
+export const SERVICE_SLUGS = SERVICES_DATA.map((service) => service.slug);
+export const INDUSTRY_SLUGS = INDUSTRIES_DATA.map((industry) => industry.slug);
+export const LOCATION_SLUGS = LOCATIONS_DATA.map((location) => location.slug);
+export const CASE_STUDY_SLUGS = CONCEPT_PROJECTS.map((project) => project.slug);
+export const BLOG_SLUGS = BLOG_ARTICLES.map((article) => article.slug);
+export const LEGAL_ROUTES = LEGAL_POLICY_LIST.map((policy) => policy.route);
 
-export const INDUSTRY_SLUGS = [
-  'education-edtech',
-  'healthcare',
-  'retail-ecommerce',
-  'real-estate',
-  'finance-fintech',
-  'logistics-supply-chain',
-  'manufacturing',
-  'hospitality',
-  'startups',
-  'enterprises',
-] as const;
-
-export const LOCATION_SLUGS = [
-  'muzaffarpur',
-  'patna',
-  'bihar',
-  'india',
-  'international-services',
-] as const;
-
-export const CASE_STUDY_SLUGS = [
-  'cloudflare-edge-saas-blueprint',
-  'grounded-intake-automation-concept',
-  'regional-commerce-mobile-concept',
-  'enterprise-corporate-web-system',
-] as const;
-
-export const BLOG_SLUGS = [
-  'why-cloudflare-first-architecture-suits-growing-enterprises',
-  'designing-backend-ready-frontends',
-  'practical-guardrails-for-business-ai-automation',
-  'accessible-dual-theme-design-systems',
-] as const;
-
-export function getAllSitemapRoutes(): SitemapRouteEntry[] {
-  return [
-    ...CORE_PUBLIC_ROUTES,
-    ...SERVICE_SLUGS.map((slug) => ({
-      path: `/services/${slug}`,
-      changefreq: 'monthly' as const,
-      priority: '0.8',
-    })),
-    ...INDUSTRY_SLUGS.map((slug) => ({
-      path: `/industries/${slug}`,
-      changefreq: 'monthly' as const,
-      priority: '0.7',
-    })),
-    ...LOCATION_SLUGS.map((slug) => ({
-      path: `/locations/${slug}`,
-      changefreq: 'monthly' as const,
-      priority: '0.7',
-    })),
-    ...CASE_STUDY_SLUGS.map((slug) => ({
-      path: `/case-studies/${slug}`,
-      changefreq: 'monthly' as const,
-      priority: '0.6',
-    })),
-    ...BLOG_SLUGS.map((slug) => ({
-      path: `/blog/${slug}`,
-      changefreq: 'monthly' as const,
-      priority: '0.7',
-    })),
-  ];
+function normalizeRoutePath(routePath: string): string {
+  const withoutHash = routePath.split('#')[0].split('?')[0].trim();
+  if (!withoutHash || withoutHash === '/') return '/';
+  return withoutHash.replace(/\/+$/, '');
 }
 
-export function isNonIndexablePreviewOrigin(origin: string): boolean {
-  if (!origin) return true;
-  try {
-    const hostname = new URL(origin).hostname.toLowerCase();
-    return (
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname.endsWith('.run.app') ||
-      hostname.endsWith('.pages.dev') ||
-      hostname.endsWith('.workers.dev') ||
-      hostname.endsWith('.invalid')
-    );
-  } catch {
-    return true;
+export function getAllSitemapRoutes(): SitemapRouteEntry[] {
+  const rawEntries: SitemapRouteEntry[] = [
+    ...CORE_PUBLIC_ROUTES,
+    ...SERVICE_SLUGS.map((slug) => ({ path: `/services/${slug}` })),
+    ...INDUSTRY_SLUGS.map((slug) => ({ path: `/industries/${slug}` })),
+    ...LOCATION_SLUGS.map((slug) => ({ path: `/locations/${slug}` })),
+    ...CASE_STUDY_SLUGS.map((slug) => ({ path: `/case-studies/${slug}` })),
+    ...BLOG_SLUGS.map((slug) => ({ path: `/blog/${slug}` })),
+    ...getIndexableLegalPolicies().map((policy) => ({
+      path: policy.route,
+      ...(policy.lastModifiedIso ? { lastModified: policy.lastModifiedIso } : {}),
+    })),
+  ];
+
+  const deduped = new Map<string, SitemapRouteEntry>();
+  for (const entry of rawEntries) {
+    const cleanPath = normalizeRoutePath(entry.path);
+    if (!deduped.has(cleanPath)) {
+      deduped.set(cleanPath, { ...entry, path: cleanPath });
+    }
   }
+
+  return Array.from(deduped.values());
+}
+
+export function getAllKnownPublicRoutes(): string[] {
+  const indexable = getAllSitemapRoutes().map((entry) => entry.path);
+  const combined = new Set([...indexable, ...LEGAL_ROUTES]);
+  return Array.from(combined);
 }
 
 export function buildRobotsTxt(siteOrigin: string, allowIndexing: boolean): string {
@@ -135,13 +92,13 @@ export function buildRobotsTxt(siteOrigin: string, allowIndexing: boolean): stri
     ].join('\n');
   }
 
+  // Note: Legal draft routes use page-level <meta name="robots" content="noindex, nofollow" />
+  // so crawlers are not blocked by robots.txt from reading the noindex directive, and automatically
+  // index cleanly once marked approved/published.
   return [
     '# Production crawl directives for Suvra Technologies',
     'User-agent: *',
     'Allow: /',
-    'Disallow: /privacy-policy',
-    'Disallow: /terms-and-conditions',
-    'Disallow: /cookie-policy',
     '',
     `Sitemap: ${cleanOrigin}/sitemap.xml`,
     '',
@@ -160,15 +117,60 @@ function escapeXml(value: string): string {
 export function buildSitemapXml(siteOrigin: string, isPreview: boolean): string {
   const cleanOrigin = siteOrigin.replace(/\/$/, '');
   const urls = getAllSitemapRoutes()
-    .map(
-      (entry) =>
-        `  <url>\n    <loc>${escapeXml(`${cleanOrigin}${entry.path}`)}</loc>\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`
-    )
+    .map((entry) => {
+      const fullLoc = entry.path === '/' ? `${cleanOrigin}/` : `${cleanOrigin}${entry.path}`;
+      const lastmodLine = entry.lastModified
+        ? `\n    <lastmod>${escapeXml(entry.lastModified)}</lastmod>`
+        : '';
+      return `  <url>\n    <loc>${escapeXml(fullLoc)}</loc>${lastmodLine}\n  </url>`;
+    })
     .join('\n');
 
   const comment = isPreview
     ? '<!-- Dynamic preview/staging sitemap generated without a production domain. Indexing remains disabled via robots.txt and noindex. -->'
-    : '<!-- Dynamic production sitemap generated from src/config/seoRoutes.ts -->';
+    : '<!-- Authoritative production sitemap derived from src/config/seoRoutes.ts -->';
 
   return `<?xml version="1.0" encoding="UTF-8"?>\n${comment}\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
+}
+
+export function validateSitemapRoutes(): {
+  ok: boolean;
+  errors: string[];
+  indexableCount: number;
+  legalRouteCount: number;
+} {
+  const errors: string[] = [];
+  const routes = getAllSitemapRoutes();
+  const seen = new Set<string>();
+
+  for (const entry of routes) {
+    if (seen.has(entry.path)) {
+      errors.push(`Duplicate sitemap route detected: ${entry.path}`);
+    }
+    seen.add(entry.path);
+    if (entry.path.includes('#')) {
+      errors.push(`Fragment route forbidden in sitemap.xml: ${entry.path}`);
+    }
+    if (entry.path.startsWith('/admin') || entry.path.startsWith('/api')) {
+      errors.push(`Private/internal route forbidden in sitemap.xml: ${entry.path}`);
+    }
+  }
+
+  for (const policy of LEGAL_POLICY_LIST) {
+    const inSitemap = seen.has(policy.route);
+    const shouldBeInSitemap =
+      policy.isIndexable && (policy.reviewStatus === 'approved' || policy.reviewStatus === 'published');
+    if (inSitemap !== shouldBeInSitemap) {
+      errors.push(
+        `Legal route parity mismatch for ${policy.route}: inSitemap=${inSitemap}, shouldBeInSitemap=${shouldBeInSitemap}`
+      );
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    indexableCount: routes.length,
+    legalRouteCount: LEGAL_POLICY_LIST.length,
+  };
 }

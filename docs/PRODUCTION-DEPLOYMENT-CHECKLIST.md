@@ -3,7 +3,7 @@
 Complete these steps in order when transitioning from preview/staging to the verified production domain.
 
 ## 1. Pre-Launch Legal & Commercial Gate (`PENDING`)
-- [ ] Replace draft text on `/privacy-policy`, `/terms-and-conditions`, and `/cookie-policy` with lawyer-reviewed policies and remove `(Draft)` indicators.
+- [ ] Complete legal counsel and founder sign-off across `/privacy-policy`, `/terms-and-conditions`, `/refund-policy`, and `/cookie-policy`, then follow `docs/LEGAL-POLICY-PUBLICATION-CHECKLIST.md` to mark approved documents `published` (`isIndexable: true`, valid `effectiveDate`).
 - [ ] Verify whether any service pricing should remain `Custom Pricing` or be approved for publication inside the future D1 Admin Console (`pricingStatus: 'approved'` & `isPublished: true`, exclusively `INR ₹`).
 - [ ] Confirm official company email (`ofclsuvratech@gmail.com`), phone/WhatsApp (`+91 7281921311`), and headquarters address (`Ramdyalu, Muzaffarpur, Bihar, India – 842002`) remain accurate.
 

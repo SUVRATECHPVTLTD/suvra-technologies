@@ -1,8 +1,8 @@
 # Route Inventory — Suvra Technologies
 
-Total verified routes: **55 named/dynamic routes + 1 wildcard 404 route** (`52` public routes indexed in `public/sitemap.xml` + `3` noindex legal draft routes).
+Total verified routes: **57 named/dynamic routes + 1 wildcard 404 route (`58` runtime routes)** (`53` indexable routes in `dist/sitemap.xml` + `4` non-indexed legal drafts + `1` wildcard 404).
 
-## 1. Core Public Pages (15 Routes)
+## 1. Core Public Pages (16 Routes)
 
 | Route | Component | Page Purpose | Indexing Policy |
 |---|---|---|---|
@@ -21,6 +21,7 @@ Total verified routes: **55 named/dynamic routes + 1 wildcard 404 route** (`52` 
 | `/faq` | `FaqPage` | Accessible FAQ accordion + `FAQPage` JSON-LD schema | Conditional |
 | `/contact` | `ContactPage` | Direct email, phone, WhatsApp, HQ + quick enquiry wizard | Conditional |
 | `/start-a-project` | `StartProjectPage` | Guided 4-step project scoping wizard (`?service=` prefill supported) | Conditional |
+| `/sitemap` | `SitemapPage` | Categorized HTML Sitemap directory with instant filter & XML link | Conditional |
 
 ## 2. Dynamic Service Detail Pages (`/services/:slug` — 14 Routes)
 
@@ -80,11 +81,12 @@ The remaining 17 remote city markets (`Gaya`, `Bhagalpur`, `Darbhanga`, `Purnea`
 
 Each article renders `og:type="article"`, reading progress indicator, and `Article` JSON-LD structured data.
 
-## 7. Legal Drafts & Fallback Routes (4 Routes)
+## 7. Legal Trust Center Drafts & Fallback Routes (5 Routes)
 
 | Route | Component | Policy |
 |---|---|---|
-| `/privacy-policy` | `LegalPage kind="privacy"` | `noindex, nofollow` + explicit Legal Draft notice banner |
-| `/terms-and-conditions` | `LegalPage kind="terms"` | `noindex, nofollow` + explicit Legal Draft notice banner |
-| `/cookie-policy` | `LegalPage kind="cookies"` | `noindex, nofollow` + explicit Legal Draft notice banner |
-| `*` | `NotFoundPage` | `noindex, nofollow` custom HTTP 404 recovery page with `BrandSymbol` |
+| `/privacy-policy` | `PrivacyPolicyPage` (`LegalPolicyLayout`) | `noindex, nofollow` (`SUVRA-POL-PRIVACY` `v0.2.0-draft`) · 23 sections + 6 `mailto:` Privacy Request actions (`pending_review`) |
+| `/terms-and-conditions` | `TermsConditionsPage` (`LegalPolicyLayout`) | `noindex, nofollow` (`SUVRA-POL-TERMS` `v0.2.0-draft`) · 32 sections (`pending_review`) |
+| `/refund-policy` | `RefundPolicyPage` (`LegalPolicyLayout`) | `noindex, nofollow` (`SUVRA-POL-REFUND` `v0.2.0-draft`) · 16 sections + 4 `mailto:` Refund Assistance actions (`pending_review`) |
+| `/cookie-policy` | `CookiePolicyPage` (`LegalPolicyLayout`) | `noindex, nofollow` (`SUVRA-POL-COOKIE` `v0.2.0-draft`) · 9 sections + interactive `suvra-theme` toggle (`pending_review`) |
+| `*` | `NotFoundPage` | `noindex, nofollow` custom HTTP 404 recovery page with `BrandSymbol` & `/sitemap` link |

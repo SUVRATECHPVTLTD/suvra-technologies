@@ -33,6 +33,7 @@ import {
 } from '../../data/company';
 import { INDUSTRIES_DATA } from '../../data/industries';
 import { getServiceBySlug } from '../../data/services';
+import { usePageVisible } from '../../hooks/usePageVisible';
 import { Container, SectionHeader } from '../ui/Container';
 
 const ECOSYSTEM_CENTER = 250;
@@ -88,8 +89,9 @@ export function IndustriesPreview() {
   const [activeSlug, setActiveSlug] = useState(INDUSTRIES_DATA[0].slug);
   const ecosystemRef = useRef<HTMLDivElement>(null);
   const isEcosystemInView = useInView(ecosystemRef, { amount: 0.2 });
+  const isPageVisible = usePageVisible();
   const prefersReducedMotion = useReducedMotion();
-  const shouldAnimate = Boolean(isEcosystemInView && !prefersReducedMotion);
+  const shouldAnimate = Boolean(isEcosystemInView && isPageVisible && !prefersReducedMotion);
 
   const activeNode =
     RADIAL_INDUSTRY_NODES.find((item) => item.slug === activeSlug) ?? RADIAL_INDUSTRY_NODES[0];
@@ -568,6 +570,7 @@ export function TechnologyMarquee() {
   const [marqueePaused, setMarqueePaused] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
   const isSectionInView = useInView(sectionRef, { amount: 0.1 });
+  const isPageVisible = usePageVisible();
   const prefersReducedMotion = useReducedMotion();
 
   const visibleTech =
@@ -649,7 +652,7 @@ export function TechnologyMarquee() {
           <div className="suvra-marquee-container overflow-hidden">
             <div
               className="suvra-marquee-track flex items-center gap-4 pr-4"
-              data-paused={marqueePaused || !isSectionInView ? 'true' : undefined}
+              data-paused={marqueePaused || !isSectionInView || !isPageVisible ? 'true' : undefined}
             >
               {[0, 1].map((cloneIdx) => (
                 <div

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { TRANSITION_STANDARD } from '../../config/motion';
+import { usePageVisible } from '../../hooks/usePageVisible';
 import { AssistantLauncher } from '../chatbot/AssistantLauncher';
 import { AssistantPanel } from '../chatbot/AssistantPanel';
 import { AssistantProvider, useAssistant } from '../chatbot/AssistantProvider';
@@ -41,6 +42,11 @@ function FloatingControlStack() {
 export function Layout() {
   const { pathname, hash } = useLocation();
   const prefersReducedMotion = useReducedMotion();
+  const isPageVisible = usePageVisible();
+
+  useEffect(() => {
+    document.documentElement.dataset.pageHidden = isPageVisible ? 'false' : 'true';
+  }, [isPageVisible]);
 
   useEffect(() => {
     if (!hash) {

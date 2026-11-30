@@ -27,7 +27,7 @@ In the current frontend phase (`VITE_ENABLE_ASSISTANT_AI="false"`), all queries 
 ## 3. Future Cloudflare Workers AI Contract (`src/services/assistantClient.ts`, `src/types/assistant.ts`)
 
 - **Feature Gate**: Controlled via `ASSISTANT_REMOTE_AI_ENABLED` (`VITE_ENABLE_ASSISTANT_AI === 'true' && Boolean(VITE_API_BASE_URL)`). Defaults strictly to `false`.
-- **Endpoint**: `POST ${VITE_API_BASE_URL}/api/chat` accepting `ChatApiRequest` (`sessionId`, `message`, `history` capped at last 4 turns, optional `turnstileToken`) and returning `ChatApiResponse`.
+- **Endpoint**: `POST ${VITE_API_BASE_URL}/api/chat` accepting `ChatApiRequest` (`message`, `conversationId`, `language`, `currentPage`, `limitedConversationContext` capped at last 4 turns, optional `turnstileToken`) and returning `ChatApiResponse`.
 - **Server-Side Model Selection**: `modelId` is intentionally unassigned in the frontend config and must be bound inside the Cloudflare Worker `env` after verifying current Cloudflare Workers AI free-tier Neuron allocation eligibility (10,000 Neurons/day target).
 
 ## 4. Free-Tier Cost Controls & Security Guardrails
