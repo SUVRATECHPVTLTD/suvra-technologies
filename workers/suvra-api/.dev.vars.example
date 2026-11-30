@@ -1,0 +1,14 @@
+# Local Wrangler environment overrides (copy to `.dev.vars` locally; NEVER commit `.dev.vars`).
+# Leave secrets empty during B01 unless testing local verification flows.
+
+APP_ENV="local"
+APP_NAME="suvra-api"
+APP_VERSION="0.1.0-b01"
+ALLOWED_ORIGINS="http://localhost:3000,http://127.0.0.1:3000"
+ENABLE_ASSISTANT_AI="false"
+MAX_BODY_BYTES="65536"
+
+# Deferred secrets (to be provisioned via `wrangler secret put` in later backend phases):
+# TURNSTILE_SECRET_KEY=""
+# CLOUDFLARE_ACCESS_AUD=""
+# CLOUDFLARE_ACCESS_TEAM_DOMAIN=""

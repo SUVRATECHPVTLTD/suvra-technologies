@@ -470,7 +470,7 @@ export const LEGAL_POLICIES: Record<LegalPolicySlug, LegalPolicyDocument> = {
         heading: 'Website Intellectual Property and Agreed Client Ownership',
         paragraphs: [
           'The Suvra Technologies name, geometric ST brand emblem, website layout, and proprietary showcase graphics belong to Suvra Technologies or its licensors.',
-          'For client work, under Indian copyright principles (including Section 17 of the Copyright Act, 1957), commissioned software ownership requires explicit written assignment. Ownership of bespoke client deliverables therefore transfers strictly in accordance with the written SOW upon agreed payment settlement.',
+          'For client work, under Indian copyright principles (including Sections 17, 18, and 19 of the Copyright Act, 1957, covering first ownership and the mandatory written, signed mode of assignment), commissioned software ownership does not pass automatically without an explicit written assignment. Ownership of bespoke client deliverables therefore transfers strictly in accordance with the written SOW upon agreed payment settlement.',
         ],
       },
       {

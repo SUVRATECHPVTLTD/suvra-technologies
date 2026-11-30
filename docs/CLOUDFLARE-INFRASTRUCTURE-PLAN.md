@@ -23,11 +23,12 @@
 - **Pre-Launch Header Adjustment**: Remove preview `X-Robots-Tag: noindex, nofollow` and enforce production `Content-Security-Policy` on the custom production domain only.
 - **Future SEO Edge Enhancement (`HTMLRewriter` / Prerendering)**: Because static `dist/_redirects` serves the root HTML shell to non-JS bots, Phase 2 can optionally attach a Pages Function or Worker using `HTMLRewriter` (or build-time SSG prerendering for the `52` indexable routes) so social unfurlers (`og:title`, `og:description`) receive route-specific meta tags without JS execution.
 
-### 2.2 Cloudflare Workers + Hono (`suvra-api`)
-- **Structure**:
-  - `src/worker/index.ts` (Hono router + CORS + error boundary)
-  - `src/worker/routes/{health,pricing,enquiries,chat,admin}.ts`
-  - `src/worker/middleware/{turnstile,rateLimit,zeroTrustAuth}.ts`
+### 2.2 Cloudflare Workers + Hono (`workers/suvra-api`)
+- **Structure (Isolated Backend Package)**:
+  - `workers/suvra-api/wrangler.jsonc` (`local`, `staging`, `production` environments)
+  - `workers/suvra-api/src/index.ts` & `src/app.ts` (Hono app factory, requestId, security headers, CORS, body limit, error boundary)
+  - `workers/suvra-api/src/routes/{health,version,...}.ts` (B01 liveness/version; future B02+ `enquiries`, `pricing`, `chat`, `admin`)
+  - `workers/suvra-api/src/middleware/*` (security headers, CORS, body limit, PII-safe logger, plus future Turnstile, rate limit, Zero Trust auth)
 - **CPU & Concurrency**: Free tier allows `10 ms` CPU time per invocation (`100,000` requests/day). Keep route logic lean: validate with Zod, run indexed D1 queries, and offload email/webhook dispatches via `ctx.waitUntil()`.
 
 ### 2.3 Cloudflare D1 + Drizzle ORM
@@ -51,7 +52,7 @@
 
 ### 2.7 Cloudflare DNS, TLS & Workers AI
 - **DNS / TLS**: Full (Strict) SSL/TLS mode, HSTS enabled once custom domain DNS propagation succeeds, Universal SSL active, Always Use HTTPS enabled.
-- **Workers AI (`env.AI`)**: Configured via `wrangler.toml` `[ai]` binding (`binding = "AI"`). Model ID resolved server-side from Worker environment (`WORKERS_AI_MODEL`) after confirming free-tier Neuron compatibility at deploy time.
+- **Workers AI (`env.AI`)**: Configured in Phase B05+ via `workers/suvra-api/wrangler.jsonc` `"ai": { "binding": "AI" }`. Model ID resolved server-side from Worker environment (`WORKERS_AI_MODEL`) after confirming free-tier Neuron compatibility at deploy time.
 
 ---
 

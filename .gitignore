@@ -8,3 +8,19 @@ coverage/
 !.env.example
 .tmp-*
 .tmp-audit/
+
+# Cloudflare Workers / Wrangler local state & secrets
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+workers/**/.wrangler/
+workers/**/node_modules/
+workers/**/dist/
+workers/**/dist-check/
+workers/**/coverage/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+

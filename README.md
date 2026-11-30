@@ -23,6 +23,12 @@ npm run lint     # Runs TypeScript strict check (tsc --noEmit)
 npm run build    # Builds production bundle into dist/
 npm run preview  # Previews production build locally
 node scripts/verify-browser.mjs  # Headless Chromium viewport, route & interaction audit
+
+# Isolated Cloudflare Workers + Hono backend foundation (Phase B01, local port 8787)
+bun install --cwd workers/suvra-api
+bun run --cwd workers/suvra-api typecheck
+bun run --cwd workers/suvra-api test
+bun run --cwd workers/suvra-api dev    # Local Worker on http://127.0.0.1:8787
 ```
 
 ### Environment Variables
@@ -57,7 +63,10 @@ See `.env.example` for template keys:
 - [`docs/ADMIN-DASHBOARD-SPECIFICATION.md`](./docs/ADMIN-DASHBOARD-SPECIFICATION.md) — **Backend Phase Plan**: Phase 1 MVP vs Phase 2 admin modules, RBAC matrix, and INR price approval gates.
 - [`docs/SECURITY-AND-ACCESS-CONTROL-PLAN.md`](./docs/SECURITY-AND-ACCESS-CONTROL-PLAN.md) — **Backend Phase Plan**: Zero Trust JWT validation, Turnstile, R2 upload limits, CORS/CSP, and secret rotation.
 - [`docs/FREE-TIER-COST-CONTROL.md`](./docs/FREE-TIER-COST-CONTROL.md) — **Backend Phase Plan**: Verified Cloudflare & OCI free-tier allowances, AI neuron/request circuit breakers, and zero-surprise-bill rules.
-- [`docs/BACKEND-IMPLEMENTATION-ROADMAP.md`](./docs/BACKEND-IMPLEMENTATION-ROADMAP.md) — **Backend Phase Plan**: Sequenced Milestones 0–4 starting with foundation D1/Worker enquiry & pricing backend.
+- [`docs/BACKEND-IMPLEMENTATION-ROADMAP.md`](./docs/BACKEND-IMPLEMENTATION-ROADMAP.md) — **Backend Phase Plan**: Sequenced Milestones 0–4 starting with B01 Worker foundation and D1/enquiry milestones.
+- [`docs/B01-BACKEND-FOUNDATION-REPORT.md`](./docs/B01-BACKEND-FOUNDATION-REPORT.md) — **Phase B01 Report**: Isolated `workers/suvra-api/` Cloudflare Workers + Hono foundation, security middleware, tests, and deferred boundaries.
+- [`docs/BACKEND-API-CONVENTIONS.md`](./docs/BACKEND-API-CONVENTIONS.md), [`docs/BACKEND-ENVIRONMENT-CONFIGURATION.md`](./docs/BACKEND-ENVIRONMENT-CONFIGURATION.md), & [`docs/BACKEND-LOCAL-DEVELOPMENT-GUIDE.md`](./docs/BACKEND-LOCAL-DEVELOPMENT-GUIDE.md) — **Phase B01 Engineering Docs**: Envelope/error specs, env fail-closed rules, and local `wrangler dev` guide.
+- [`docs/B01-BACKEND-IMPLEMENTATION-CHECKPOINT.md`](./docs/B01-BACKEND-IMPLEMENTATION-CHECKPOINT.md) — **Phase B01 Checkpoint**: Verified baseline reconciliation and execution records.
 - [`docs/PHASE-4.1-FOOTER-LEGAL-SEO-REPORT.md`](./docs/PHASE-4.1-FOOTER-LEGAL-SEO-REPORT.md) — **Phase 4.1 Report**: 5-column Corporate Footer, Legal Trust Center (`/privacy-policy`, `/terms-and-conditions`, `/refund-policy`, `/cookie-policy`), HTML/XML Sitemap, and QA results.
 - [`docs/LEGAL-COMPLIANCE-RESEARCH.md`](./docs/LEGAL-COMPLIANCE-RESEARCH.md) — **Phase 4.2 Legal Research**: Primary Indian & Bihar regulatory verification (IT Act Sec. 43A/72A & SPDI Rules active to May 2027, DPDP Act 2023 & Rules 2025 phased timeline, Consumer Protection Act 2019, Copyright Act Sec. 17, GST SAC & Bihar establishment transition).
 - [`docs/COMMERCIAL-POLICY-DECISIONS.md`](./docs/COMMERCIAL-POLICY-DECISIONS.md) — **Phase 4.2 Commercial Matrix**: Separates owner-confirmed baseline rules (including milestone-based refund principle), recommended defaults pending sign-off, and unconfirmed entity/tax/court decisions.

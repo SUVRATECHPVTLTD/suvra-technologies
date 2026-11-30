@@ -1,0 +1,49 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "suvra-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "vars": {
+    "APP_ENV": "local",
+    "APP_NAME": "suvra-api",
+    "APP_VERSION": "0.1.0-b01",
+    "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
+    "ENABLE_ASSISTANT_AI": "false",
+    "MAX_BODY_BYTES": "65536"
+  },
+  "env": {
+    "staging": {
+      "name": "suvra-api-staging",
+      "vars": {
+        "APP_ENV": "staging",
+        "APP_NAME": "suvra-api",
+        "APP_VERSION": "0.1.0-b01",
+        "ALLOWED_ORIGINS": "",
+        "ENABLE_ASSISTANT_AI": "false",
+        "MAX_BODY_BYTES": "65536"
+      }
+    },
+    "production": {
+      "name": "suvra-api-prod",
+      "vars": {
+        "APP_ENV": "production",
+        "APP_NAME": "suvra-api",
+        "APP_VERSION": "0.1.0-b01",
+        "ALLOWED_ORIGINS": "",
+        "ENABLE_ASSISTANT_AI": "false",
+        "MAX_BODY_BYTES": "65536"
+      }
+    }
+  }
+  // Future Bindings (Deferred to B03/B04/B05 — NOT provisioned in B01):
+  // "d1_databases": [{ "binding": "DB", "database_name": "suvra-d1-staging", "database_id": "<PROVISION_IN_B03>" }],
+  // "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "suvra-public-media" }],
+  // "ai": { "binding": "AI" }
+  // Secrets (configured solely via `wrangler secret put` or local untracked `.dev.vars`):
+  // TURNSTILE_SECRET_KEY, CLOUDFLARE_ACCESS_AUD, CLOUDFLARE_ACCESS_TEAM_DOMAIN
+}

@@ -12,7 +12,7 @@
 | Requirement / Deliverable | Status | Primary Evidence / Notes |
 |---|---|---|
 | Privacy Policy (`SUVRA-POL-PRIVACY` `v0.2.0-draft`, 23 sections + 6 `mailto:` actions) | `COMPLETED` | Implemented in `src/data/legalPolicies.ts`; zero technical jargon; `noindex, nofollow` & `effectiveDate: null` preserved pending counsel review. |
-| Terms & Conditions (`SUVRA-POL-TERMS` `v0.2.0-draft`, 32 sections) | `COMPLETED` | Implemented in `src/data/legalPolicies.ts` covering written IP assignment (*Copyright Act* Sec. 17), SOW precedence, NDA/showcase consent, AI limits, non-excludable Indian statutory rights, and neutral Indian governing law. |
+| Terms & Conditions (`SUVRA-POL-TERMS` `v0.2.0-draft`, 32 sections) | `COMPLETED` | Implemented in `src/data/legalPolicies.ts` covering written IP assignment (*Copyright Act* Sec. 17–19), SOW precedence, NDA/showcase consent, AI limits, non-excludable Indian statutory rights, and neutral Indian governing law. |
 | Milestone-Based Refund & Cancellation Policy (`SUVRA-POL-REFUND` `v0.2.0-draft`, 16 sections + 4 `mailto:` actions) | `COMPLETED` | Grounded in owner-approved milestone principle across 10 real scenarios, INR billing, pre-checkout transparency, and OTP/CVV/PIN security warning. |
 | Cookie & Browser Storage Policy (`SUVRA-POL-COOKIE` `v0.2.0-draft`, 9 sections + theme toggle) | `COMPLETED` | Distinguishes `suvra-theme` `localStorage` from cookies, documents in-memory enquiry/FAQ behavior, and preserves pre-tracking consent gate. |
 | Legal Trust UI & HTML Sitemap Jargon Removal | `COMPLETED` | `src/components/legal/LegalPolicyLayout.tsx` & `src/pages/SitemapPage.tsx` remove internal SEO/stack labels (`noindex`, `robots`, `Drizzle`, `Vite`, `Option 4`, `sessionStorage`). |

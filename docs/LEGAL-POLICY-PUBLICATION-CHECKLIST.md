@@ -45,7 +45,7 @@ Every policy object centrally enforces governance fields (kept in TypeScript gov
 
 ### Terms & Conditions (`SUVRA-POL-TERMS`)
 - [ ] Have Indian commercial counsel finalize Limitation of Liability caps, indemnity triggers, and exclusive court jurisdiction / arbitration seat.
-- [ ] Verify written Copyright Act Sec. 17 IP assignment terms match internal MSA/SOW/Contractor deeds (`CLIENT-CONTRACT-FRAMEWORK.md`).
+- [ ] Verify written Copyright Act Sec. 17–19 IP assignment terms (identifying work, rights, duration, territory, and signed transfer) match internal MSA/SOW/Contractor deeds (`CLIENT-CONTRACT-FRAMEWORK.md`).
 - [ ] Ensure non-excludable Indian statutory & consumer protections remain preserved without overbroad void disclaimers.
 - [ ] Align exclusive INR (`₹`) invoicing and tax clauses with GST registration status (`LEGAL-COMPLIANCE-RESEARCH.md`).
 

@@ -17,7 +17,7 @@
 2. **Scope & Order of Precedence**: Master governance under MSA; project-specific deliverables, milestones, fees, and timelines defined in written **SOWs**. If conflict arises regarding specific deliverables or fees, the executed **SOW** governs.
 3. **Fees, INR Billing & Taxes**: All domestic pricing denominated in **INR (`₹`)** (`en-IN`). Tax invoices follow applicable GST/SAC rules once registered. Late-payment suspension rights (`[e.g., 15 days notice after due date]`).
 4. **Change Control Process**: No material scope expansion takes effect without a signed **Change Request**.
-5. **Intellectual Property Ownership (*Copyright Act, 1957* Sec. 17 Compliance)**:
+5. **Intellectual Property Ownership (*Copyright Act, 1957* Sec. 17–19 Compliance)**:
    - *Client Custom Deliverables*: Expressly assigned in writing to Client upon full receipt of settled fees for the relevant milestone/final deliverable.
    - *Service Provider Core Tools (`Pre-Existing IP`)*: Reusable libraries, UI foundations, deployment scripts, and internal architecture remain Suvra Technologies' property; Client receives a non-exclusive, perpetual, royalty-free license solely to operate the delivered system.
    - *Third-Party / Open-Source Licenses*: Disclosed clearly; governed by respective vendor/OSS terms.

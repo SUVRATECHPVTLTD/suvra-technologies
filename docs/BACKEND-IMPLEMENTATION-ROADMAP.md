@@ -5,12 +5,12 @@
 
 ---
 
-## Milestone 0 — Pre-Provisioning Checklist (`Owner Gate`)
+## Milestone 0 — Pre-Provisioning & Local Readiness Checklist (`Owner Gate`)
 
-- [ ] Purchase official custom domain and delegate DNS to Cloudflare.
-- [ ] Review and replace `(Draft)` copy on `/privacy-policy`, `/terms-and-conditions`, and `/cookie-policy`.
+- [ ] Review and replace draft copy on `/privacy-policy`, `/terms-and-conditions`, `/refund-policy`, and `/cookie-policy` (`docs/LEGAL-POLICY-PUBLICATION-CHECKLIST.md`) prior to public commercial launch.
 - [ ] Sign off on Phase 4 Frontend Design Freeze.
-- [ ] Sync latest clean frontend repository to GitHub (`SUVRATECHPVTLTD/suvra-technologies`).
+- [ ] Sync latest clean frontend & B01 backend workspace to GitHub (`SUVRATECHPVTLTD/suvra-technologies`).
+- *(Note: Local & staging Worker development proceeds without waiting on custom domain purchase; custom domain purchase and DNS delegation are gated at Milestone 1 Production Cutover below.)*
 
 ---
 
@@ -19,17 +19,17 @@
 **Goal**: Replace preview-mode enquiry drafting with real persistent D1 storage, anti-bot protection, and dynamic INR pricing boundary while keeping AI in zero-cost FAQ mode.
 
 1. **Worker & Database Bootstrap**:
-   - Initialize Hono Worker project (`workers/suvra-api`) with `wrangler.toml` (separate `staging` and `production` environments).
-   - Provision `suvra-d1-staging` and `suvra-d1-prod`; implement Drizzle schema for Milestone 1 tables (`enquiries`, `pricing_configs`, `assistant_config`, `assistant_usage_logs`, `audit_logs`).
+   - **Phase B01 (Completed Locally)**: Initialize isolated Hono + TypeScript + Zod Worker foundation (`workers/suvra-api/`) with `wrangler.jsonc` (`local`, `staging`, `production` environments), security middleware, PII-safe logging, `/api/health` liveness, and `/api/version` without cloud provisioning.
+   - **Phase B02–B03 (Next)**: Provision `suvra-d1-staging` and `suvra-d1-prod`; implement Drizzle schema for Milestone 1 tables (`enquiries`, `pricing_configs`, `assistant_config`, `assistant_usage_logs`, `audit_logs`).
    - Seed `pricing_configs` with all `14` services strictly set to `starting_price = NULL`, `pricing_status = 'unpublished'`, `is_published = 0`, `currency = 'INR'`.
 2. **Core API Endpoints**:
-   - `GET /api/health` (D1 `SELECT 1` readiness)
+   - `GET /api/health` (B01 liveness `{ status: "ok" }` -> B03+ extended readiness with D1 `SELECT 1` probe) and `GET /api/version`
    - `GET /api/pricing` (returns strictly approved/published INR rows; unapproved rows remain `"Custom Pricing"`)
    - `POST /api/enquiries` (+ optional `POST /api/contact` alias): Zod validation, Cloudflare Turnstile server check, IP rate limit, `Idempotency-Key` guard, D1 insert, async notification via `ctx.waitUntil()`.
-3. **Frontend Cutover & Verification**:
+3. **Frontend Staging & Production Deployment Gate**:
    - Add Turnstile widget integration to `MultiStepEnquiryForm.tsx` when `VITE_TURNSTILE_SITE_KEY` is configured.
    - Connect `VITE_API_BASE_URL` on staging `*.pages.dev` preview first; verify end-to-end submission, duplicate-guard, `429` error UX, and `GET /api/pricing` confidentiality (`0` unpublished draft leaks).
-   - Flip production `ALLOW_INDEXING="true"` + custom `SITE_URL` once production smoke tests pass; submit `sitemap.xml` to Google Search Console and run external `lighthouse` + `@axe-core/cli`.
+   - **Production Cutover Gate**: Purchase official custom domain, delegate DNS to Cloudflare, configure custom API route & TLS Full (Strict), flip production `ALLOW_INDEXING="true"` + custom `SITE_URL` once production smoke tests pass, submit `sitemap.xml` to Google Search Console, and run external `lighthouse` + `@axe-core/cli`.
 
 ---
 

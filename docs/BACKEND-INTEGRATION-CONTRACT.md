@@ -23,7 +23,7 @@ This handoff specification connects the completed React frontend (`src/services/
 ## 3. Planned API Endpoints
 
 ### Public Read Endpoints (Dynamic Boundary vs. Static Build-Time)
-- `GET /api/health` — Worker & D1 readiness check (`Phase 1`)
+- `GET /api/health` & `GET /api/version` — **Implemented locally in B01** (`workers/suvra-api/`): liveness probe (`{ success: true, data: { status: "ok" } }`) and sanitized service version (`docs/BACKEND-API-CONVENTIONS.md`); D1 readiness (`SELECT 1`) added in Phase B03 once D1 is provisioned
 - `GET /api/pricing` — **Mandatory Phase 1 dynamic boundary**: returns strictly approved/published INR rows (`pricingStatus === 'approved' && isPublished === true`); never leaks draft rows
 - `GET /api/services`, `GET /api/services/:slug`, `GET /api/industries`, `GET /api/industries/:slug`, `GET /api/locations`, `GET /api/faqs` — Kept static in Vite build initially to conserve D1 reads; optional Phase 2 D1 override where needed
 - `GET /api/projects` & `GET /api/projects/:slug` — Maps to `ProjectConcept` / authorized case studies (`client_authorized = 1` gate in Phase 2)
@@ -62,7 +62,7 @@ This handoff specification connects the completed React frontend (`src/services/
   }
   ```
 - **Server Safeguards**:
-  - Verify current Cloudflare Workers AI free-tier Neuron allowance (`10,000` Neurons/day) before selecting `WORKERS_AI_MODEL` in Worker `wrangler.toml`/env (not hardcoded in frontend client).
+  - Verify current Cloudflare Workers AI free-tier Neuron allowance (`10,000` Neurons/day) before selecting `WORKERS_AI_MODEL` in Worker `workers/suvra-api/wrangler.jsonc` / env (not hardcoded in frontend client).
   - Enforce FAQ-first interception for deterministic company/contact/pricing queries before calling `env.AI.run()`.
   - Cap `max_tokens <= 450`, truncate history to last `4` turns, enforce per-IP rate limiting + daily Worker request budget (`500` req/day default), and return `HTTP 429` on exhaustion so the frontend automatically falls back to local `faqEngine.ts`.
   - Inject only verified Suvra knowledge context + approved/published pricing rows (`isPublished === true && pricingStatus === 'approved'`). Never pass secrets or unpublished draft prices into AI system prompts.
@@ -87,4 +87,4 @@ This handoff specification connects the completed React frontend (`src/services/
 ## 5. Required Environment Variables (Future Backend Phase)
 
 - Frontend: `VITE_SITE_URL`, `VITE_ALLOW_INDEXING`, `VITE_API_BASE_URL`, `VITE_TURNSTILE_SITE_KEY`, `VITE_ENABLE_ASSISTANT_AI` (defaults `"false"`)
-- Worker Secrets & Bindings (`wrangler.toml` / `wrangler secret put`): `AI` (Workers AI binding), `WORKERS_AI_MODEL`, `TURNSTILE_SECRET_KEY`, `CLOUDFLARE_ACCESS_AUD`, `NOTIFICATION_WEBHOOK_URL` / mail provider key, `OCI_BACKUP_ENDPOINT`
+- Worker Secrets & Bindings (`workers/suvra-api/wrangler.jsonc` / `wrangler secret put`): `AI` (Workers AI binding), `WORKERS_AI_MODEL`, `TURNSTILE_SECRET_KEY`, `CLOUDFLARE_ACCESS_AUD`, `NOTIFICATION_WEBHOOK_URL` / mail provider key, `OCI_BACKUP_ENDPOINT`

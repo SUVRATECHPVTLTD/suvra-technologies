@@ -59,5 +59,5 @@
 
 1. **Signed DPA & Access Isolation**: Execute the internal Data Processing Agreement addendum (`CLIENT-CONTRACT-FRAMEWORK.md`) whenever R2/OCI holds Client end-user personal data.
 2. **Zero Public Buckets for Private Files**: Enforce private R2 buckets, presigned short-TTL URLs, strict MIME/byte limits, and server-side Zero Trust RBAC checks (`/admin/*`).
-3. **Encrypted Cross-Region Backups & Breach Runbook**: Encrypt OCI/D1 backup dumps at rest; document internal incident escalation (`<= 6h` internal containment -> `<= 72h` statutory DPBI/CERT-In assessment threshold review with legal counsel).
+3. **Encrypted Cross-Region Backups & Breach Runbook**: Encrypt OCI/D1 backup dumps at rest; document two distinct Indian incident reporting tracks: (a) **CERT-In Directions (2022, active today)** requiring **6-hour** reporting for covered cyber security incidents, and (b) **DPDP Act, 2023 Sec. 8(6) & DPDP Rules, 2025 Rule 7 (commencing May 13–14, 2027)** requiring intimation **"without delay"** to DPBI and affected Data Principals plus a **detailed report within 72 hours**, coordinated with legal counsel.
 4. **Audit Verification**: Verify `npm run lint`, `npm run build`, automated security scan, and `node scripts/verify-browser.mjs` pass after updating both backend routes and legal policy disclosures.

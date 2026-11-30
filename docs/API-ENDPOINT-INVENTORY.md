@@ -12,7 +12,8 @@ Before provisioning Worker routes, every candidate endpoint is evaluated against
 
 | Endpoint | Verdict | Architectural Justification |
 |---|---|---|
-| `GET /api/health` | **Dynamic (Worker + D1)** | Essential readiness probe checking Worker runtime, D1 `SELECT 1`, and AI budget state |
+| `GET /api/health` | **Dynamic (B01 Liveness -> B03+ D1 Readiness)** | B01 returns liveness-only `{ "success": true, "data": { "status": "ok" } }` without fake DB claims; B03 extends readiness with D1 `SELECT 1` |
+| `GET /api/version` | **Dynamic (B01 Metadata)** | Returns sanitized `{ "success": true, "data": { "service", "version", "environment" } }` without secrets or binding IDs |
 | `POST /api/enquiries` | **Dynamic (Worker + D1)** | Core lead-capture pipeline (multi-step `/start-a-project` & `/contact` form persistence) |
 | `POST /api/contact` | **Dynamic Alias / Unified Handler** | Evaluates whether `/contact` keeps using `MultiStepEnquiryForm` (`POST /api/enquiries` with `sourceChannel: 'contact_page'`) or accepts quick contact payloads via a shared intake handler (`POST /api/contact` -> same D1 `enquiries` table with `source_channel = 'contact_quick'`) |
 | `POST /api/chat` | **Dynamic (Worker + Workers AI)** | Serves Suvra AI Assistant when `VITE_ENABLE_ASSISTANT_AI="true"`, enforcing FAQ interception + daily Neuron caps |
@@ -35,24 +36,29 @@ Before provisioning Worker routes, every candidate endpoint is evaluated against
 
 ## 2. Standard Error Envelope & Headers
 
-All endpoints return `Content-Type: application/json` with consistent error payloads:
+All endpoints return `Content-Type: application/json` and standardize on the canonical B01+ envelope defined in [`BACKEND-API-CONVENTIONS.md`](./BACKEND-API-CONVENTIONS.md) (`{ success: true, data }` and `{ success: false, error: { code, message, requestId, details? } }`):
 
 ```ts
 export interface ApiErrorResponse {
-  ok: false;
-  errorCode:
-    | 'VALIDATION_ERROR'
-    | 'TURNSTILE_FAILED'
-    | 'RATE_LIMITED'
-    | 'AI_QUOTA_EXHAUSTED'
-    | 'UNAUTHORIZED'
-    | 'FORBIDDEN'
-    | 'NOT_FOUND'
-    | 'CONFLICT'
-    | 'INTERNAL_ERROR';
-  message: string;
-  requestId: string;
-  details?: Record<string, string[]>;
+  success: false;
+  error: {
+    code:
+      | 'VALIDATION_ERROR'
+      | 'TURNSTILE_FAILED'
+      | 'RATE_LIMITED'
+      | 'AI_QUOTA_EXHAUSTED'
+      | 'UNAUTHORIZED'
+      | 'FORBIDDEN'
+      | 'NOT_FOUND'
+      | 'METHOD_NOT_ALLOWED'
+      | 'PAYLOAD_TOO_LARGE'
+      | 'CONFIG_ERROR'
+      | 'CONFLICT'
+      | 'INTERNAL_ERROR';
+    message: string;
+    requestId: string;
+    details?: Record<string, string[]>;
+  };
 }
 ```
 
@@ -63,18 +69,18 @@ export interface ApiErrorResponse {
 ## 3. Detailed Public Endpoint Specifications
 
 ### 3.1 `GET /api/health`
-- **Auth**: Public (`GET`), non-sensitive operational readiness only (no stack traces, table names, or secret metadata).
-- **Rate Limit**: `60 req/min` per IP.
-- **Response (`200 OK` / `503 Service Unavailable`)**:
+- **Auth**: Public (`GET`), non-sensitive operational liveness only (no stack traces, table names, or secret metadata).
+- **Rate Limit**: `60 req/min` per IP (enforced at edge / Phase B02+).
+- **B01 Liveness Response (`200 OK`)**:
   ```json
   {
-    "ok": true,
-    "service": "suvra-api",
-    "d1Connected": true,
-    "assistantMode": "faq_only",
-    "timestampIso": "2026-11-29T10:00:00.000Z"
+    "success": true,
+    "data": {
+      "status": "ok"
+    }
   }
   ```
+- *(Deferred to Phase B03+ once D1 is provisioned: optional `d1Connected` / readiness details after real `SELECT 1` probe.)*
 
 ### 3.2 `GET /api/pricing`
 - **Auth**: Public (`GET`). Strictly filters `pricing_status = 'approved' AND is_published = 1` and excludes internal cost/margin notes.

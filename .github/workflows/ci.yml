@@ -1,4 +1,4 @@
-name: Frontend Verification CI
+name: Frontend & Backend Verification CI
 
 on:
   push:
@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Typecheck, Build & Confidentiality Check
+  verify-frontend:
+    name: Frontend Typecheck, Build & Confidentiality Check
     runs-on: ubuntu-latest
 
     steps:
@@ -24,16 +24,16 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install dependencies
+      - name: Install frontend dependencies
         run: npm ci
 
-      - name: TypeScript typecheck
+      - name: Frontend TypeScript typecheck
         run: npm run lint
 
       - name: Production Vite build
         run: npm run build
 
-      - name: Verify no unpublished draft pricing leaked in JS bundle
+      - name: Verify no unpublished draft pricing, backend code, or secrets leaked in dist
         run: |
           if grep -rnE "internal_draft|startingPrice:\s*[0-9]" dist/assets/*.js; then
             echo "ERROR: Confidential draft pricing metadata found in production JS bundle!"
@@ -43,4 +43,48 @@ jobs:
             echo "ERROR: Forbidden copy pattern found in production JS bundle!"
             exit 1
           fi
-          echo "Bundle confidentiality and brand integrity checks passed."
+          if grep -rnE "TURNSTILE_SECRET_KEY|CLOUDFLARE_ACCESS_AUD|suvra-api" dist/assets/*.js; then
+            echo "ERROR: Backend-only configuration identifier leaked into frontend JS bundle!"
+            exit 1
+          fi
+          echo "Frontend bundle confidentiality and isolation checks passed."
+
+  verify-backend-b01:
+    name: Worker Typecheck, Vitest Suite & Dry-Run Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Verify no secret .dev.vars files are tracked
+        run: |
+          if git ls-files | grep -E '(^|/)\.dev\.vars($|\.)' | grep -v '\.dev\.vars\.example$'; then
+            echo "ERROR: Private .dev.vars file tracked in git!"
+            exit 1
+          fi
+
+      - name: Install Worker dependencies
+        run: bun install --cwd workers/suvra-api --frozen-lockfile
+
+      - name: Generate Wrangler types
+        run: bun run --cwd workers/suvra-api cf-typegen
+
+      - name: Worker TypeScript typecheck
+        run: bun run --cwd workers/suvra-api typecheck
+
+      - name: Run Worker automated tests
+        run: bun run --cwd workers/suvra-api test
+
+      - name: Verify Wrangler bundle dry-run (validation only, no deploy)
+        run: bun run --cwd workers/suvra-api build
