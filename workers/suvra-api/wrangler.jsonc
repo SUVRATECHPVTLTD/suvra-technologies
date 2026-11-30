@@ -11,10 +11,15 @@
   "vars": {
     "APP_ENV": "local",
     "APP_NAME": "suvra-api",
-    "APP_VERSION": "0.1.0-b01",
+    "APP_VERSION": "0.2.0-b02",
     "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
+    "ADMIN_ALLOWED_ORIGINS": "http://localhost:3000",
     "ENABLE_ASSISTANT_AI": "false",
-    "MAX_BODY_BYTES": "65536"
+    "MAX_BODY_BYTES": "65536",
+    "ENFORCE_TURNSTILE": "false",
+    "ENABLE_DEV_TURNSTILE_BYPASS": "true",
+    "ENFORCE_ZERO_TRUST": "false",
+    "DEV_AUTH_BYPASS": "false"
   },
   "env": {
     "staging": {
@@ -22,10 +27,15 @@
       "vars": {
         "APP_ENV": "staging",
         "APP_NAME": "suvra-api",
-        "APP_VERSION": "0.1.0-b01",
+        "APP_VERSION": "0.2.0-b02",
         "ALLOWED_ORIGINS": "",
+        "ADMIN_ALLOWED_ORIGINS": "",
         "ENABLE_ASSISTANT_AI": "false",
-        "MAX_BODY_BYTES": "65536"
+        "MAX_BODY_BYTES": "65536",
+        "ENFORCE_TURNSTILE": "true",
+        "ENABLE_DEV_TURNSTILE_BYPASS": "false",
+        "ENFORCE_ZERO_TRUST": "true",
+        "DEV_AUTH_BYPASS": "false"
       }
     },
     "production": {
@@ -33,17 +43,23 @@
       "vars": {
         "APP_ENV": "production",
         "APP_NAME": "suvra-api",
-        "APP_VERSION": "0.1.0-b01",
+        "APP_VERSION": "0.2.0-b02",
         "ALLOWED_ORIGINS": "",
+        "ADMIN_ALLOWED_ORIGINS": "",
         "ENABLE_ASSISTANT_AI": "false",
-        "MAX_BODY_BYTES": "65536"
+        "MAX_BODY_BYTES": "65536",
+        "ENFORCE_TURNSTILE": "true",
+        "ENABLE_DEV_TURNSTILE_BYPASS": "false",
+        "ENFORCE_ZERO_TRUST": "true",
+        "DEV_AUTH_BYPASS": "false"
       }
     }
   }
-  // Future Bindings (Deferred to B03/B04/B05 — NOT provisioned in B01):
+  // Future Bindings (Deferred to B03/B04/B05 — NOT provisioned in B02):
   // "d1_databases": [{ "binding": "DB", "database_name": "suvra-d1-staging", "database_id": "<PROVISION_IN_B03>" }],
   // "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "suvra-public-media" }],
   // "ai": { "binding": "AI" }
   // Secrets (configured solely via `wrangler secret put` or local untracked `.dev.vars`):
-  // TURNSTILE_SECRET_KEY, CLOUDFLARE_ACCESS_AUD, CLOUDFLARE_ACCESS_TEAM_DOMAIN
+  // TURNSTILE_SECRET_KEY, CLOUDFLARE_ACCESS_AUD, CLOUDFLARE_ACCESS_TEAM_DOMAIN,
+  // ADMIN_OWNER_EMAILS, ADMIN_EDITOR_EMAILS, IP_HASH_SALT
 }

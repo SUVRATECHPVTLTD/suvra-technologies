@@ -49,8 +49,8 @@ jobs:
           fi
           echo "Frontend bundle confidentiality and isolation checks passed."
 
-  verify-backend-b01:
-    name: Worker Typecheck, Vitest Suite & Dry-Run Bundle
+  verify-backend:
+    name: Worker Security, Typecheck, Tests & Dry-Run Bundle
     runs-on: ubuntu-latest
 
     steps:
@@ -74,6 +74,13 @@ jobs:
             exit 1
           fi
 
+      - name: Verify no static secrets in wrangler.jsonc
+        run: |
+          if grep -rnE "TURNSTILE_SECRET_KEY\s*[\"']\s*:\s*[\"'][^\"']+[\"']" workers/suvra-api/wrangler.jsonc; then
+            echo "ERROR: Secret literal found in wrangler.jsonc!"
+            exit 1
+          fi
+
       - name: Install Worker dependencies
         run: bun install --cwd workers/suvra-api --frozen-lockfile
 
@@ -83,8 +90,8 @@ jobs:
       - name: Worker TypeScript typecheck
         run: bun run --cwd workers/suvra-api typecheck
 
-      - name: Run Worker automated tests
+      - name: Run Worker B01 + B02 security & integration tests
         run: bun run --cwd workers/suvra-api test
 
       - name: Verify Wrangler bundle dry-run (validation only, no deploy)
-        run: bun run --cwd workers/suvra-api build
+        run: bun run --cwd workers/suvra-api build && rm -rf workers/suvra-api/dist-check

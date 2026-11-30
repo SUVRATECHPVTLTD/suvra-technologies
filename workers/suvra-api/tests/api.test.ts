@@ -33,7 +33,7 @@ describe('Suvra API Worker — B01 Endpoints & Security Middleware', () => {
       success: true,
       data: {
         service: 'suvra-api',
-        version: '0.1.0-b01',
+        version: '0.2.0-b02',
         environment: 'local',
       },
     });
@@ -48,21 +48,26 @@ describe('Suvra API Worker — B01 Endpoints & Security Middleware', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
   });
 
-  it('4. Generates X-Request-Id when absent and preserves valid inbound correlation IDs', async () => {
+  it('4. Always generates a fresh trusted server UUIDv4 X-Request-Id and ignores spoofed inbound headers', async () => {
+    const uuidV4Regex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
     const generatedRes = await exports.default.fetch('http://localhost:8787/api/health');
     const generatedId = generatedRes.headers.get('x-request-id');
     expect(generatedId).toBeTruthy();
-    expect(generatedId?.length).toBeGreaterThanOrEqual(8);
+    expect(generatedId).toMatch(uuidV4Regex);
 
-    const validInbound = 'req-b01-trace_01';
-    const preservedRes = await exports.default.fetch('http://localhost:8787/api/health', {
-      headers: { 'X-Request-Id': validInbound },
+    const clientSupplied = 'req-b01-trace_01';
+    const spoofAttemptRes = await exports.default.fetch('http://localhost:8787/api/health', {
+      headers: { 'X-Request-Id': clientSupplied },
     });
-    expect(preservedRes.headers.get('x-request-id')).toBe(validInbound);
+    const serverIssuedId = spoofAttemptRes.headers.get('x-request-id');
+    expect(serverIssuedId).toMatch(uuidV4Regex);
+    expect(serverIssuedId).not.toBe(clientSupplied);
 
     const maliciousInboundRes = await exports.default.fetch('http://localhost:8787/api/health', {
       headers: { 'X-Request-Id': '<script>alert(1)</script>' },
     });
+    expect(maliciousInboundRes.headers.get('x-request-id')).toMatch(uuidV4Regex);
     expect(maliciousInboundRes.headers.get('x-request-id')).not.toContain('<script>');
   });
 

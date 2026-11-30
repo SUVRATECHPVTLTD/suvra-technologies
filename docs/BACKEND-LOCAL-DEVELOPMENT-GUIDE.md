@@ -52,6 +52,12 @@ Once `bun run --cwd workers/suvra-api dev` is listening on `127.0.0.1:8787`:
 ```bash
 curl -i http://127.0.0.1:8787/api/health
 curl -i http://127.0.0.1:8787/api/version
+curl -i http://127.0.0.1:8787/api/admin/me           # Expect HTTP 401 UNAUTHORIZED (Zero Trust required)
+curl -i -H "Origin: https://evil.example" http://127.0.0.1:8787/api/admin/me  # Expect HTTP 403 FORBIDDEN
+curl -i -X POST http://127.0.0.1:8787/api/security/verify-request \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: smoke-key-0001" \
+  -d '{"probe":"local-smoke"}'                       # Expect HTTP 200 (replay returns X-Idempotency-Replayed: true)
 curl -i -X POST http://127.0.0.1:8787/api/health      # Expect HTTP 405 METHOD_NOT_ALLOWED
 curl -i http://127.0.0.1:8787/api/does-not-exist       # Expect HTTP 404 NOT_FOUND
 ```
@@ -60,6 +66,6 @@ curl -i http://127.0.0.1:8787/api/does-not-exist       # Expect HTTP 404 NOT_FOU
 
 ## 5. Troubleshooting
 
-- **Missing `ALLOWED_ORIGINS` in Staging/Prod Tests**: `src/config/env.ts` intentionally fails closed (`500 CONFIG_ERROR`) if `APP_ENV` is `'staging'` or `'production'` with blank or wildcard `ALLOWED_ORIGINS`. Local dev (`APP_ENV="local"`) permits `http://localhost:3000` and `http://127.0.0.1:3000`.
+- **Missing `ALLOWED_ORIGINS` in Staging/Prod Tests**: `src/config/env.ts` intentionally fails closed (`500 CONFIG_ERROR`) if `APP_ENV` is `'staging'` or `'production'` with blank/wildcard `ALLOWED_ORIGINS` or missing Turnstile/Zero Trust/Owner RBAC settings. Local dev (`APP_ENV="local"`) permits `http://localhost:3000` and `http://127.0.0.1:3000`.
 - **Root `tsc --noEmit` vs. Worker `typecheck`**: Root `tsconfig.json` compiles `src/` (React/DOM), while `workers/suvra-api/tsconfig.json` compiles Worker code against `@cloudflare/workers-types`. Keep both checks passing independently.
-- **No Cloud Provisioning in B01**: Do not run `wrangler deploy`, `wrangler d1 create`, or `wrangler r2 bucket create` during B01; cloud provisioning begins in later authorized phases (`B03+`).
+- **No Cloud Provisioning in B01–B02**: Do not run `wrangler deploy`, `wrangler d1 create`, or `wrangler r2 bucket create` during B01–B02; D1 provisioning begins in Phase B03.

@@ -24,7 +24,7 @@ npm run build    # Builds production bundle into dist/
 npm run preview  # Previews production build locally
 node scripts/verify-browser.mjs  # Headless Chromium viewport, route & interaction audit
 
-# Isolated Cloudflare Workers + Hono backend foundation (Phase B01, local port 8787)
+# Isolated Cloudflare Workers + Hono backend foundation & security layer (Phase B01–B02, local port 8787)
 bun install --cwd workers/suvra-api
 bun run --cwd workers/suvra-api typecheck
 bun run --cwd workers/suvra-api test
@@ -65,8 +65,9 @@ See `.env.example` for template keys:
 - [`docs/FREE-TIER-COST-CONTROL.md`](./docs/FREE-TIER-COST-CONTROL.md) — **Backend Phase Plan**: Verified Cloudflare & OCI free-tier allowances, AI neuron/request circuit breakers, and zero-surprise-bill rules.
 - [`docs/BACKEND-IMPLEMENTATION-ROADMAP.md`](./docs/BACKEND-IMPLEMENTATION-ROADMAP.md) — **Backend Phase Plan**: Sequenced Milestones 0–4 starting with B01 Worker foundation and D1/enquiry milestones.
 - [`docs/B01-BACKEND-FOUNDATION-REPORT.md`](./docs/B01-BACKEND-FOUNDATION-REPORT.md) — **Phase B01 Report**: Isolated `workers/suvra-api/` Cloudflare Workers + Hono foundation, security middleware, tests, and deferred boundaries.
-- [`docs/BACKEND-API-CONVENTIONS.md`](./docs/BACKEND-API-CONVENTIONS.md), [`docs/BACKEND-ENVIRONMENT-CONFIGURATION.md`](./docs/BACKEND-ENVIRONMENT-CONFIGURATION.md), & [`docs/BACKEND-LOCAL-DEVELOPMENT-GUIDE.md`](./docs/BACKEND-LOCAL-DEVELOPMENT-GUIDE.md) — **Phase B01 Engineering Docs**: Envelope/error specs, env fail-closed rules, and local `wrangler dev` guide.
-- [`docs/B01-BACKEND-IMPLEMENTATION-CHECKPOINT.md`](./docs/B01-BACKEND-IMPLEMENTATION-CHECKPOINT.md) — **Phase B01 Checkpoint**: Verified baseline reconciliation and execution records.
+- [`docs/B02-BACKEND-SECURITY-REPORT.md`](./docs/B02-BACKEND-SECURITY-REPORT.md) — **Phase B02 Report**: Cryptographic Zero Trust JWT verification (`RS256`/`ES256`), Owner/Editor RBAC, Turnstile verification, route-specific CORS, sliding-window rate limiting, idempotency, strict JSON security parser, and fail-closed production safeguards.
+- [`docs/BACKEND-API-CONVENTIONS.md`](./docs/BACKEND-API-CONVENTIONS.md), [`docs/BACKEND-ENVIRONMENT-CONFIGURATION.md`](./docs/BACKEND-ENVIRONMENT-CONFIGURATION.md), & [`docs/BACKEND-LOCAL-DEVELOPMENT-GUIDE.md`](./docs/BACKEND-LOCAL-DEVELOPMENT-GUIDE.md) — **Phase B01–B02 Engineering Docs**: Envelope/error specs, env fail-closed rules, and local `wrangler dev` guide.
+- [`docs/B01-BACKEND-IMPLEMENTATION-CHECKPOINT.md`](./docs/B01-BACKEND-IMPLEMENTATION-CHECKPOINT.md) & [`docs/B02-BACKEND-IMPLEMENTATION-CHECKPOINT.md`](./docs/B02-BACKEND-IMPLEMENTATION-CHECKPOINT.md) — **Backend Recovery Checkpoints**: Verified B01 & B02 execution and verification records.
 - [`docs/PHASE-4.1-FOOTER-LEGAL-SEO-REPORT.md`](./docs/PHASE-4.1-FOOTER-LEGAL-SEO-REPORT.md) — **Phase 4.1 Report**: 5-column Corporate Footer, Legal Trust Center (`/privacy-policy`, `/terms-and-conditions`, `/refund-policy`, `/cookie-policy`), HTML/XML Sitemap, and QA results.
 - [`docs/LEGAL-COMPLIANCE-RESEARCH.md`](./docs/LEGAL-COMPLIANCE-RESEARCH.md) — **Phase 4.2 Legal Research**: Primary Indian & Bihar regulatory verification (IT Act Sec. 43A/72A & SPDI Rules active to May 2027, DPDP Act 2023 & Rules 2025 phased timeline, Consumer Protection Act 2019, Copyright Act Sec. 17, GST SAC & Bihar establishment transition).
 - [`docs/COMMERCIAL-POLICY-DECISIONS.md`](./docs/COMMERCIAL-POLICY-DECISIONS.md) — **Phase 4.2 Commercial Matrix**: Separates owner-confirmed baseline rules (including milestone-based refund principle), recommended defaults pending sign-off, and unconfirmed entity/tax/court decisions.
@@ -84,7 +85,7 @@ See `.env.example` for template keys:
 
 ## Known Limitations (Frontend Phase)
 
-1. **Backend Deferred**: Cloudflare Workers, Hono, D1, Drizzle ORM, R2, Turnstile, and Zero Trust are intentionally unprovisioned in this phase. Project enquiries operate in validated frontend preview mode with Email (`mailto:`) and WhatsApp handoff drafts without storing personal data in `localStorage`.
+1. **Database & Cloud Provisioning Deferred (B03+)**: Cloudflare Workers + Hono (`workers/suvra-api/`) now implements B01 foundation and B02 API security/auth/integrity layers locally, while Cloudflare D1, Drizzle ORM, R2, and remote cloud deployments remain intentionally unprovisioned until Phase B03+. Project enquiries on the static frontend continue in validated Email (`mailto:`) and WhatsApp handoff mode without storing PII in `localStorage`.
 2. **Draft Legal Pages**: `/privacy-policy` (`SUVRA-POL-PRIVACY`), `/terms-and-conditions` (`SUVRA-POL-TERMS`), `/refund-policy` (`SUVRA-POL-REFUND`), and `/cookie-policy` (`SUVRA-POL-COOKIE`) remain at `v0.2.0-draft` (`pending_review`, `noindex, nofollow`, `effectiveDate: null`) pending formal legal counsel review and founder sign-off.
 3. **Founder & Leadership Presentation**: The Founder & CEO profile intentionally uses a professional, photo-free, typography-based executive presentation. A personal photograph is not required, and missing founder photography must not be treated as an outstanding implementation requirement.
 4. **Domain & Third-Party Audits Pending**: Official production domain purchase, Google Search Console verification, and external Lighthouse CLI / `axe-core` CLI scans remain `PENDING` / `NOT TESTED` inside this container.

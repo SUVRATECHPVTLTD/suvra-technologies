@@ -13,24 +13,25 @@
 
 ---
 
-## 2. Authentication & Zero Trust Admin Boundary
+## 2. Authentication & Zero Trust Admin Boundary (`Implemented in B02`)
 
-- **Zero Custom Password Auth Risk**: Instead of storing fragile admin passwords/salts in D1, `/admin/*` and `/api/admin/*` rely on **Cloudflare Zero Trust Access** (SSO + hardware key / OTP).
-- **Cryptographic JWT Verification in Hono**:
+- **Zero Custom Password Auth Risk**: `/admin/*` and `/api/admin/*` rely on **Cloudflare Zero Trust Access** (SSO + hardware key / OTP).
+- **Cryptographic JWT Verification in Hono (`workers/suvra-api/src/lib/auth/jwt.ts`)**:
   1. Extract `CF-Access-Jwt-Assertion` header (or `CF_Authorization` cookie).
-  2. Fetch and cache Cloudflare Access team public JWKS keys (`https://<team-domain>.cloudflareaccess.com/cdn-cgi/access/certs`).
-  3. Verify RS256 signature, `exp`/`nbf` timestamps, `iss`, and exact `aud === env.CLOUDFLARE_ACCESS_AUD`.
-  4. Resolve user email against server-side RBAC role map (`owner` vs `editor`); reject unknown emails with `HTTP 403`.
-- **No Unauthenticated Admin Fallback**: Local `wrangler dev` uses an explicit `DEV_AUTH_BYPASS` flag bound **strictly absent** in staging/production `wrangler.toml` environments.
+  2. Enforce strict `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` JWKS allowlist (SSRF protection) with TTL cache and automatic `kid` rotation refresh.
+  3. Cryptographically verify `RS256` and `ES256` signatures via Web Crypto (`crypto.subtle`), plus `exp`/`nbf`, `iss`, and `aud === env.CLOUDFLARE_ACCESS_AUD`.
+  4. Resolve user email against server-side RBAC role map (`owner` vs `editor` in `src/lib/auth/rbac.ts`); reject unknown emails or insufficient permissions with `HTTP 403`.
+- **Fail-Closed Production Safeguard**: Local `wrangler dev` allows `DEV_AUTH_BYPASS` **only** when `APP_ENV="local"`, and `validateRuntimeConfig()` hard-blocks bypass flags in `staging`/`production`.
 
 ---
 
-## 3. Public Intake & Edge Abuse Protection
+## 3. Public Intake, Request Integrity & Edge Abuse Protection (`Implemented in B02`)
 
-- **Turnstile Verification**: Every `POST /api/enquiries` and `POST /api/contact` request validates `turnstileToken` via Cloudflare `siteverify` (comparing returned `hostname` and `action` against allowed production domains) before touching D1.
-- **Rate Limiting**: Enforce Cloudflare WAF Rate Limiting rules + Worker IP/ASN sliding-window throttling (`5` enquiries / `15 min` per IP; `10` AI chat calls / `10 min` per session/IP).
-- **Schema Validation & Sanitization**: Strict `Zod` `.strict()` schemas strip unknown fields, enforce bounded string lengths (`projectDescription <= 4000`, `message <= 500`), validate email format, and store plain text (HTML-escaped in notification emails).
-- **IP Privacy**: Hash client IPs with a daily-rotating salt (`SHA-256(ip + dailySalt)`) for spam correlation rather than retaining raw PII IP logs indefinitely.
+- **Turnstile Verification (`src/lib/security/turnstile.ts`)**: Validates `turnstileToken` / `CF-Turnstile-Response` via Cloudflare `siteverify`, pinning returned `hostname` against `TURNSTILE_ALLOWED_HOSTNAMES` and checking `action`. Local bypass is strictly prohibited outside `APP_ENV="local"`.
+- **Rate Limiting (`src/lib/security/rateLimit.ts`)**: `RateLimiterAdapter` with `InMemorySlidingWindowRateLimiter` and `CloudflareBindingRateLimiter` interface; fails closed (`503`) on adapter error and emits `X-RateLimit-*` + `Retry-After` headers.
+- **Secure JSON Parsing (`src/lib/http/json.ts`)**: Enforces `application/json`, UTF-8 validity, prototype-pollution key rejection (`__proto__`, `constructor`, `prototype`), nesting depth limit (`12`), field count limit (`100`), and strict `Zod` validation.
+- **Idempotency Replay & Conflict Guard (`src/lib/security/idempotency.ts`)**: Computes SHA-256 request fingerprints per key/method/path/IP-hash, replays cached `2xx` responses (`X-Idempotency-Replayed: true`), and blocks payload mismatches or concurrent in-flight collisions with `409 CONFLICT`.
+- **IP Privacy & Audit Masking**: Client IPs are hashed daily with `SHA-256(ip|salt|YYYY-MM-DD)`, and security audit logs mask operator emails (`ab***@domain`).
 
 ---
 

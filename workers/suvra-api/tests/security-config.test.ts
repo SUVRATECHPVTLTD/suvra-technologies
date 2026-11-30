@@ -3,7 +3,7 @@ import { createApp } from '../src/app';
 import { validateRuntimeConfig } from '../src/config/env';
 import { unprovisionedDatabaseBoundary } from '../src/lib/db/boundary';
 import { createLogger, sanitizeLogMeta, type StructuredLogEntry } from '../src/lib/logger';
-import { b01SecurityBoundaryContract } from '../src/lib/security/futureGuards';
+import { getB02SecurityPhaseStatus } from '../src/lib/security/futureGuards';
 
 describe('Suvra API Worker — Config Validation, Secret Isolation & PII Logging', () => {
   it('11. Fails safely in staging/production when ALLOWED_ORIGINS is missing, wildcard, or non-HTTPS', () => {
@@ -31,14 +31,22 @@ describe('Suvra API Worker — Config Validation, Secret Isolation & PII Logging
     const validProd = validateRuntimeConfig({
       APP_ENV: 'production',
       APP_NAME: 'suvra-api',
-      APP_VERSION: '0.1.0-b01',
+      APP_VERSION: '0.2.0-b02',
       ALLOWED_ORIGINS: 'https://suvratechnologies.example,https://www.suvratechnologies.example',
+      ADMIN_ALLOWED_ORIGINS: 'https://admin.suvratechnologies.example',
       ENABLE_ASSISTANT_AI: 'false',
+      TURNSTILE_SECRET_KEY: 'prod-turnstile-secret-placeholder',
+      TURNSTILE_ALLOWED_HOSTNAMES: 'suvratechnologies.example,www.suvratechnologies.example',
+      CLOUDFLARE_ACCESS_AUD: 'prod-access-aud-tag',
+      CLOUDFLARE_ACCESS_TEAM_DOMAIN: 'https://suvra.cloudflareaccess.com',
+      ADMIN_OWNER_EMAILS: 'owner@suvratechnologies.example',
+      IP_HASH_SALT: 'long-secure-production-salt-value',
     });
     expect(validProd.allowedOrigins).toEqual([
       'https://suvratechnologies.example',
       'https://www.suvratechnologies.example',
     ]);
+    expect(validProd.adminAllowedOrigins).toEqual(['https://admin.suvratechnologies.example']);
   });
 
   it('12. Returns sanitized 500 CONFIG_ERROR when production worker lacks origin config without leaking bindings', async () => {
@@ -157,13 +165,13 @@ describe('Suvra API Worker — Config Validation, Secret Isolation & PII Logging
       note: 'Cloudflare D1 binding and Drizzle migrations are intentionally deferred to Phase B03.',
     });
 
-    expect(b01SecurityBoundaryContract.checkTurnstileDeferred()).toEqual({
-      enforced: false,
-      state: 'deferred_to_b02',
-    });
-    expect(b01SecurityBoundaryContract.checkZeroTrustDeferred()).toEqual({
-      authenticated: false,
-      state: 'deferred_to_b04',
+    expect(getB02SecurityPhaseStatus()).toEqual({
+      turnstileEngine: 'implemented_b02',
+      zeroTrustJwtVerifier: 'implemented_b02',
+      rbacEngine: 'implemented_b02',
+      rateLimiting: 'implemented_b02',
+      idempotency: 'implemented_b02',
+      d1Persistence: 'deferred_to_b03',
     });
   });
 });

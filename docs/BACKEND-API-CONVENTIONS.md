@@ -50,21 +50,25 @@ Optional field-level validation issues (added in Phase B02+ write endpoints):
 
 | HTTP Status | Error Code | Usage |
 |---|---|---|
-| `400` | `VALIDATION_ERROR` | Malformed request headers (`Content-Length`) or Zod schema failure |
-| `401` | `UNAUTHORIZED` | Missing or invalid Cloudflare Zero Trust / auth assertion (B04+) |
-| `403` | `FORBIDDEN` | Disallowed CORS `Origin`, failed Turnstile check (B02+), or insufficient RBAC role |
+| `400` | `VALIDATION_ERROR` | Malformed `Content-Length`, invalid UTF-8, prototype-pollution keys, depth/key limit overflow, or strict Zod failure |
+| `401` | `UNAUTHORIZED` | Missing, expired, malformed, or cryptographically invalid Cloudflare Access JWT |
+| `403` | `FORBIDDEN` | Disallowed route CORS `Origin` or insufficient RBAC permission / allowlist denial |
+| `403` | `TURNSTILE_FAILED` | Missing, malformed, or failed Cloudflare Turnstile verification (`siteverify`, hostname pinning, or action mismatch) |
 | `404` | `NOT_FOUND` | Unknown route or non-existent resource |
 | `405` | `METHOD_NOT_ALLOWED` | Unsupported HTTP verb on a defined route (includes `Allow` header) |
+| `409` | `CONFLICT` | `Idempotency-Key` payload fingerprint mismatch or concurrent in-flight execution conflict |
 | `413` | `PAYLOAD_TOO_LARGE` | Request payload exceeds `MAX_BODY_BYTES` (enforced via header & byte stream) |
-| `429` | `RATE_LIMITED` | IP / session quota exceeded (B02+ / B05+) |
-| `500` | `CONFIG_ERROR` | Missing or unsafe runtime configuration in staging/production |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | Missing or non-JSON `Content-Type` on JSON-only endpoints |
+| `429` | `RATE_LIMITED` | Sliding-window IP-hash quota exceeded (includes `X-RateLimit-*` and `Retry-After`) |
+| `500` | `CONFIG_ERROR` | Missing or unsafe runtime configuration in staging/production (fail-closed) |
 | `500` | `INTERNAL_ERROR` | Unexpected runtime failure (sanitized; never leaks stack traces, SQL, or bindings) |
 
 ---
 
 ## 3. Request Correlation & Security Headers
 
-- **`X-Request-Id`**: Generated as UUIDv4 when absent or invalid; preserves safe caller-supplied correlation tokens matching `^[a-zA-Z0-9_-]{8,64}$`. Returned on both responses and JSON error envelopes.
+- **`X-Request-Id`**: Always generated server-side as a fresh UUIDv4 (`crypto.randomUUID()`). Client-supplied `X-Request-Id` / `X-Correlation-Id` headers are never promoted into trusted audit/response `X-Request-Id` values (preventing log spoofing).
+- **Idempotency Replay Header**: Replayed `2xx` responses from `Idempotency-Key` include `X-Idempotency-Replayed: true`.
 - **Security Headers**:
   - `X-Content-Type-Options: nosniff`
   - `X-Frame-Options: DENY`
@@ -75,19 +79,22 @@ Optional field-level validation issues (added in Phase B02+ write endpoints):
 
 ---
 
-## 4. CORS vs. Authentication Boundary
+## 4. Route-Specific CORS vs. Authentication Boundary
 
-- **Strict Origin Allowlist**: Only origins explicitly listed in `ALLOWED_ORIGINS` receive `Access-Control-Allow-Origin: <matched-origin>` and `Vary: Origin`. Wildcard `*` is rejected at config validation time.
-- **Disallowed Browser Origins**: Requests carrying an unapproved `Origin` header are rejected with `403 FORBIDDEN` without `Access-Control-Allow-Origin`.
-- **Non-Browser Probes**: Requests without an `Origin` header (e.g., server health checks or `curl`) bypass browser CORS headers while still obeying all auth, rate-limit, and body-limit protections.
-- **CORS Is Not Authentication**: Admin and mutation endpoints in B02–B04 independently verify Turnstile tokens or cryptographic `CF-Access-Jwt-Assertion` signatures.
+- **Public Origins (`ALLOWED_ORIGINS`)**: Permitted on public routes (`/api/health`, `/api/version`, `/api/security/*`) without credentials.
+- **Isolated Admin Origins (`ADMIN_ALLOWED_ORIGINS`)**: Applied strictly to `/api/admin/*` with `Access-Control-Allow-Credentials: true`. Public marketing origins cannot access `/api/admin/*` via browser CORS.
+- **Disallowed Browser Origins**: Requests carrying an unapproved `Origin` header are rejected with `403 FORBIDDEN` and emit a `CORS_REJECTED` audit event.
+- **Non-Browser Probes**: Requests without an `Origin` header bypass browser CORS headers while still obeying Zero Trust JWT, RBAC, Turnstile, rate-limit, and body-limit protections.
 
 ---
 
-## 5. B01 Live Endpoints vs. Deferred Endpoints
+## 5. B01 + B02 Live Endpoints vs. Deferred Endpoints
 
-| Endpoint | B01 Status | Contract |
+| Endpoint | Phase Status | Contract |
 |---|---|---|
-| `GET /api/health` | **Implemented (Liveness Only)** | `{ "success": true, "data": { "status": "ok" } }` — never fabricates `d1Connected` before D1 provisioning |
-| `GET /api/version` | **Implemented (Sanitized Metadata)** | `{ "success": true, "data": { "service", "version", "environment" } }` — zero secret/account leakage |
-| `POST /api/enquiries`, `GET /api/pricing`, `POST /api/chat`, `/api/admin/*` | **Deferred (`B02–B05`)** | Not mounted in B01; documented in [`API-ENDPOINT-INVENTORY.md`](./API-ENDPOINT-INVENTORY.md) |
+| `GET /api/health` | **Implemented (`B01`)** | `{ "success": true, "data": { "status": "ok" } }` — rate-limited (`health`), never fabricates `d1Connected` before B03 |
+| `GET /api/version` | **Implemented (`B01/B02`)** | `{ "success": true, "data": { "service", "version", "environment" } }` — zero secret/account leakage |
+| `POST /api/security/verify-request` | **Implemented (`B02`)** | Exercises rate limit, Turnstile verification, `Idempotency-Key`, strict JSON security parser, and Zod validation (no D1 writes) |
+| `GET /api/admin/me` | **Implemented (`B02`)** | Requires Zero Trust JWT + `owner` or `editor` allowlist (`enquiries:read`) |
+| `GET /api/admin/security/context` | **Implemented (`B02`)** | Requires Zero Trust JWT + **`owner` role only** (`security:inspect`) |
+| `POST /api/enquiries`, `GET /api/pricing`, `POST /api/chat`, `/api/admin/enquiries/*` | **Deferred (`B03–B05`)** | Deferred until Cloudflare D1 + Drizzle schema, R2, and Workers AI phases |
