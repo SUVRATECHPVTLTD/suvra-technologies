@@ -36,10 +36,14 @@ bun run --cwd workers/suvra-api typecheck
 # 2. Cloudflare Workers + Miniflare integration & security unit tests
 bun run --cwd workers/suvra-api test
 
-# 3. Local Worker bundle dry-run check (no remote deployment)
+# 3. Apply local D1 migrations & repeatable baseline seed
+bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
+bun run --cwd workers/suvra-api db:seed:local
+
+# 4. Run Worker bundle dry-run check (no remote deployment)
 bun run --cwd workers/suvra-api build
 
-# 4. Run local Worker dev server on port 8787
+# 5. Run local Worker dev server on port 8787
 bun run --cwd workers/suvra-api dev
 ```
 
@@ -51,6 +55,7 @@ Once `bun run --cwd workers/suvra-api dev` is listening on `127.0.0.1:8787`:
 
 ```bash
 curl -i http://127.0.0.1:8787/api/health
+curl -i http://127.0.0.1:8787/api/ready
 curl -i http://127.0.0.1:8787/api/version
 curl -i http://127.0.0.1:8787/api/admin/me           # Expect HTTP 401 UNAUTHORIZED (Zero Trust required)
 curl -i -H "Origin: https://evil.example" http://127.0.0.1:8787/api/admin/me  # Expect HTTP 403 FORBIDDEN
@@ -66,6 +71,7 @@ curl -i http://127.0.0.1:8787/api/does-not-exist       # Expect HTTP 404 NOT_FOU
 
 ## 5. Troubleshooting
 
-- **Missing `ALLOWED_ORIGINS` in Staging/Prod Tests**: `src/config/env.ts` intentionally fails closed (`500 CONFIG_ERROR`) if `APP_ENV` is `'staging'` or `'production'` with blank/wildcard `ALLOWED_ORIGINS` or missing Turnstile/Zero Trust/Owner RBAC settings. Local dev (`APP_ENV="local"`) permits `http://localhost:3000` and `http://127.0.0.1:3000`.
-- **Root `tsc --noEmit` vs. Worker `typecheck`**: Root `tsconfig.json` compiles `src/` (React/DOM), while `workers/suvra-api/tsconfig.json` compiles Worker code against `@cloudflare/workers-types`. Keep both checks passing independently.
-- **No Cloud Provisioning in B01–B02**: Do not run `wrangler deploy`, `wrangler d1 create`, or `wrangler r2 bucket create` during B01–B02; D1 provisioning begins in Phase B03.
+- **Missing `ALLOWED_ORIGINS` or `DB` / `RATE_LIMITER` in Staging/Prod Tests**: `src/config/env.ts` and `src/app.ts` intentionally fail closed (`500 CONFIG_ERROR`) if `APP_ENV` is `'staging'` or `'production'` with blank/wildcard `ALLOWED_ORIGINS`, missing Turnstile/Zero Trust/Owner RBAC settings, or unbound `DB` / `RATE_LIMITER`. Local dev (`APP_ENV="local"`) uses local D1 (`suvra-d1-local`) and local rate-limiter fallback.
+- **Root `tsc --noEmit` vs. Worker `typecheck`**: Root `tsconfig.json` compiles `src/` (React/DOM), while `workers/suvra-api/tsconfig.json` compiles Worker code against `worker-configuration.d.ts`. Keep both checks passing independently.
+- **No Cloud Provisioning in B01–B03**: All D1 migrations (`wrangler d1 migrations apply DB --local`) and seeds execute strictly against Miniflare/Wrangler local SQLite. Do not run `wrangler deploy`, remote `wrangler d1 create`, or `wrangler r2 bucket create` without authorization.
+

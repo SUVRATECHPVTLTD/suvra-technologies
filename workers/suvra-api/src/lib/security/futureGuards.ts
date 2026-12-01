@@ -9,6 +9,14 @@ export interface SecurityPhaseStatus {
   d1Persistence: 'deferred_to_b03';
 }
 
+export interface PersistencePhaseStatus {
+  d1LocalBinding: 'implemented_b03';
+  drizzleSchemaAndMigrations: 'implemented_b03';
+  repositoriesAndIdempotency: 'implemented_b03';
+  publicEnquiryApi: 'deferred_to_b04';
+  r2AndWorkersAi: 'deferred_to_b05';
+}
+
 export function getB02SecurityPhaseStatus(): SecurityPhaseStatus {
   return {
     turnstileEngine: 'implemented_b02',
@@ -17,5 +25,15 @@ export function getB02SecurityPhaseStatus(): SecurityPhaseStatus {
     rateLimiting: 'implemented_b02',
     idempotency: 'implemented_b02',
     d1Persistence: 'deferred_to_b03',
+  };
+}
+
+export function getB03PersistencePhaseStatus(): PersistencePhaseStatus {
+  return {
+    d1LocalBinding: 'implemented_b03',
+    drizzleSchemaAndMigrations: 'implemented_b03',
+    repositoriesAndIdempotency: 'implemented_b03',
+    publicEnquiryApi: 'deferred_to_b04',
+    r2AndWorkersAi: 'deferred_to_b05',
   };
 }

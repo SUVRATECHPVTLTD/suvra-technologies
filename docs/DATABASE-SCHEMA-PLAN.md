@@ -9,16 +9,19 @@
 
 | Table | Phase | Purpose | PII / Confidentiality Level |
 |---|---|---|---|
-| `enquiries` | Phase 1 (Core) | Customer enquiries from `/start-a-project` & `/contact` | **High PII** (name, email, phone, project details) |
-| `pricing_configs` | Phase 1 (Core) | Commercial INR service pricing & approval gate | **Commercial Confidential** until approved & published |
-| `assistant_config` | Phase 1 (Core) | Singleton kill-switch, token limits, daily budgets & copy | Low (internal config) |
-| `assistant_usage_logs` | Phase 1 (Core) | Daily request/Neuron rollups (`YYYY-MM-DD` bucket) | Zero PII (aggregate counts only) |
-| `audit_logs` | Phase 1 (Core) | Immutable trail of all admin reads/mutations | Low (admin email + action ID) |
+| `enquiries` | Phase 1 (`B03 Implemented`) | Customer enquiries with consent version, lawful basis, legal hold & retention metadata | **High PII** (name, email, phone, project details) |
+| `pricing_configs` | Phase 1 (`B03 Implemented`) | Commercial INR service pricing & SQLite publication gate | **Commercial Confidential** until approved & published |
+| `admin_identities` | Phase 1 (`B03 Implemented`) | Persistent Cloudflare Access RBAC directory (`owner` / `editor`) | Low (verified corporate identity & role) |
+| `idempotency_keys` | Phase 1 (`B03 Implemented`) | Atomic `db.batch()` request deduplication & response replay cache | Low (route operation + request SHA-256 fingerprint) |
+| `assistant_config` | Phase 1 (`B03 Implemented`) | Singleton (`id = 'default'`) kill-switch (`ai_backend_enabled = 0`), budgets & copy | Low (internal config) |
+| `assistant_usage_logs` | Phase 1 (`B03 Implemented`) | Daily atomic request/Neuron counters (`YYYY-MM-DD` bucket) | Zero PII (aggregate counts only) |
+| `audit_logs` | Phase 1 (`B03 Implemented`) | Application-level append-only security/auth/governance trail (email masked, redacted meta) | Low (masked email + action ID) |
 | `case_studies` | Phase 2 (CMS) | Concept blueprints & explicitly client-authorized case studies | Low (requires `client_authorized = 1` flag) |
 | `articles` | Phase 2 (CMS) | Technical blog posts & architectural notes | Public editorial |
 | `media_assets` | Phase 2 (R2) | R2 object key inventory, MIME type, size, alt text | Low / Scoped attachments |
 | `ai_knowledge_entries` | Phase 2 (AI) | Curated grounded FAQ snippets for Workers AI | Public knowledge |
 
+> **Canonical Schema Reference**: See [`docs/DATABASE-SCHEMA-REFERENCE.md`](./DATABASE-SCHEMA-REFERENCE.md) for the exact B03 Drizzle DDL, SQLite `CHECK` constraints, indexes, and verified query plans, and [`docs/DATABASE-MIGRATION-GUIDE.md`](./DATABASE-MIGRATION-GUIDE.md) for local `wrangler d1` workflows.
 > **Design Decision**: `founder_profile` is **omitted as a standalone DB table** unless leadership later opts into CMS editing; even then, `optional_media_enabled` must remain `0` (`false`) per the permanent photo-free Founder & Leadership freeze. `services`, `industries`, and `locations` remain static TypeScript modules (`src/data/*`) in Phase 1 to conserve D1 reads (`5M/day` free limit).
 
 ---

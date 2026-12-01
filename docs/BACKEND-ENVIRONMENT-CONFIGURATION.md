@@ -11,7 +11,7 @@
 |---|---|---|---|
 | `APP_ENV` | `"local"` | `"staging"` / `"production"` | Strict enum `'local' \| 'staging' \| 'production'` |
 | `APP_NAME` | `"suvra-api"` | `"suvra-api"` | Non-empty string (`<= 64` chars) |
-| `APP_VERSION` | `"0.2.0-b02"` | `"0.2.0-b02"` (release tag) | Non-empty string (`<= 40` chars) |
+| `APP_VERSION` | `"0.3.0-b03"` | `"0.3.0-b03"` (release tag) | Non-empty string (`<= 40` chars) |
 | `ALLOWED_ORIGINS` | `"http://localhost:3000,http://127.0.0.1:3000"` | Set explicitly at deploy time (`https://...`) | **Fail closed** in `staging`/`production` if blank, `*`, or non-HTTPS |
 | `ADMIN_ALLOWED_ORIGINS` | `"http://localhost:3000"` | Isolated admin HTTPS origin(s) | Applied exclusively to `/api/admin/*` with credentials |
 | `ENABLE_ASSISTANT_AI` | `"false"` | `"false"` | Rejects `"true"` (`CONFIG_ERROR`) until B05 compliance gates & Workers AI bindings |
@@ -35,5 +35,7 @@
    - Browser builds (`vite build` -> `dist/`) read only public `VITE_*` variables (`VITE_SITE_URL`, `VITE_ALLOW_INDEXING`, `VITE_API_BASE_URL`, `VITE_ENABLE_ASSISTANT_AI`).
 3. **No Module-Level Env Caching**:
    - `src/app.ts` evaluates `validateRuntimeConfig(c.env)` per request so rotated secrets and per-environment overrides propagate immediately.
-4. **Future Resource Bindings (`Deferred`)**:
-   - D1 (`DB`), R2 (`MEDIA_BUCKET`), and Workers AI (`AI`) blocks remain commented templates in `wrangler.jsonc` until B03–B05.
+4. **Resource Bindings (`B03 Local D1` vs. `Deferred Cloud`)**:
+   - **D1 (`DB`)**: Bound locally in `wrangler.jsonc` (`suvra-d1-local`, sentinel ID `00000000-0000-0000-0000-000000000000`); `env.staging` and `env.production` explicitly declare `"d1_databases": []` until remote provisioning. Staging/production requests fail closed (`500 CONFIG_ERROR` / `503 SERVICE_UNAVAILABLE`) unless both `DB` and `RATE_LIMITER` bindings are configured.
+   - **R2 (`MEDIA_BUCKET`) & Workers AI (`AI`)**: Remain deferred until Phases B04–B05.
+

@@ -1,16 +1,22 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { validateRuntimeConfig } from './config/env';
+import { createDatabaseClient } from './db/client';
+import { D1SecurityAuditSink } from './db/repositories/auditLogsRepository';
+import { D1IdempotencyAdapter } from './db/repositories/idempotencyRepository';
 import { createZeroTrustJwtVerifier, type ZeroTrustJwtVerifier } from './lib/auth/jwt';
+import { isValidD1DatabaseBinding } from './lib/db/boundary';
 import { ApiError, jsonErrorResponse } from './lib/errors';
 import type { LogSink } from './lib/logger';
 import { createLogger } from './lib/logger';
 import {
   CompositeSecurityAuditSink,
   StructuredLogSecurityAuditSink,
+  type SecurityAuditEvent,
   type SecurityAuditSink,
 } from './lib/security/audit';
 import { InMemoryIdempotencyAdapter, type IdempotencyAdapter } from './lib/security/idempotency';
 import {
+  CloudflareBindingRateLimiter,
   InMemorySlidingWindowRateLimiter,
   RATE_LIMIT_POLICIES,
   type RateLimiterAdapter,
@@ -24,6 +30,7 @@ import { requestIdMiddleware } from './middleware/requestId';
 import { securityHeadersMiddleware } from './middleware/securityHeaders';
 import { createAdminSecurityRoutes } from './routes/adminSecurity';
 import { healthRoutes } from './routes/health';
+import { createReadyRoutes } from './routes/ready';
 import { createSecurityCheckRoutes } from './routes/securityCheck';
 import { versionRoutes } from './routes/version';
 import type { AppContextEnv } from './types/api';
@@ -35,20 +42,85 @@ export interface CreateAppOptions {
   idempotencyAdapter?: IdempotencyAdapter;
   turnstileVerifier?: TurnstileVerifier;
   jwtVerifier?: ZeroTrustJwtVerifier;
+  allowDiagnosticRoutesInIsolatedTest?: boolean;
+  allowTestAdaptersForTesting?: boolean;
+}
+
+class ResilientD1SecurityAuditSink implements SecurityAuditSink {
+  private readonly sink: D1SecurityAuditSink;
+  private readonly logger: ReturnType<typeof createLogger>;
+
+  constructor(d1: D1Database, logger: ReturnType<typeof createLogger>) {
+    this.sink = new D1SecurityAuditSink(createDatabaseClient(d1));
+    this.logger = logger;
+  }
+
+  async record(event: SecurityAuditEvent): Promise<void> {
+    try {
+      await this.sink.record(event);
+    } catch {
+      this.logger.warn('db.audit.write_failed', event.requestId, {
+        eventType: event.eventType,
+        target: event.target,
+      });
+    }
+  }
 }
 
 export function createApp(options?: CreateAppOptions): Hono<AppContextEnv> {
   const app = new Hono<AppContextEnv>();
   const logger = createLogger(options?.logSink);
   const structuredAuditSink = new StructuredLogSecurityAuditSink(options?.logSink);
-  const auditSink: SecurityAuditSink = options?.auditSink
+  const baseAuditSink: SecurityAuditSink = options?.auditSink
     ? new CompositeSecurityAuditSink([options.auditSink, structuredAuditSink])
     : structuredAuditSink;
 
-  const rateLimiter = options?.rateLimiter ?? new InMemorySlidingWindowRateLimiter();
-  const idempotencyAdapter = options?.idempotencyAdapter ?? new InMemoryIdempotencyAdapter();
+  const fallbackLocalRateLimiter = new InMemorySlidingWindowRateLimiter();
+  const fallbackLocalIdempotency = new InMemoryIdempotencyAdapter();
   const turnstileVerifier = options?.turnstileVerifier ?? createTurnstileVerifier();
   const jwtVerifier = options?.jwtVerifier ?? createZeroTrustJwtVerifier();
+
+  const resolveRateLimiter = (c: Context<AppContextEnv>): RateLimiterAdapter => {
+    if (options?.rateLimiter) {
+      return options.rateLimiter;
+    }
+
+    if (c.env?.RATE_LIMITER && typeof c.env.RATE_LIMITER.limit === 'function') {
+      return new CloudflareBindingRateLimiter(c.env.RATE_LIMITER);
+    }
+
+    const config = c.get('runtimeConfig');
+    if (config.appEnv === 'local' || options?.allowTestAdaptersForTesting === true) {
+      return fallbackLocalRateLimiter;
+    }
+
+    throw new ApiError(
+      500,
+      'CONFIG_ERROR',
+      'Distributed Cloudflare rate limiter binding is required in staging and production.'
+    );
+  };
+
+  const resolveIdempotencyAdapter = (c: Context<AppContextEnv>): IdempotencyAdapter => {
+    if (options?.idempotencyAdapter) {
+      return options.idempotencyAdapter;
+    }
+
+    if (isValidD1DatabaseBinding(c.env?.DB)) {
+      return new D1IdempotencyAdapter(createDatabaseClient(c.env.DB));
+    }
+
+    const config = c.get('runtimeConfig');
+    if (config.appEnv === 'local' || options?.allowTestAdaptersForTesting === true) {
+      return fallbackLocalIdempotency;
+    }
+
+    throw new ApiError(
+      500,
+      'CONFIG_ERROR',
+      'D1 database binding is required for persistent idempotency in staging and production.'
+    );
+  };
 
   app.use('*', requestIdMiddleware);
   app.use('*', securityHeadersMiddleware);
@@ -57,37 +129,63 @@ export function createApp(options?: CreateAppOptions): Hono<AppContextEnv> {
   app.use('*', async (c, next) => {
     const runtimeConfig = validateRuntimeConfig(c.env ?? {});
     c.set('runtimeConfig', runtimeConfig);
+
+    if (isValidD1DatabaseBinding(c.env?.DB)) {
+      const sinks: SecurityAuditSink[] = [];
+      if (options?.auditSink) {
+        sinks.push(options.auditSink);
+      }
+      sinks.push(structuredAuditSink);
+      sinks.push(new ResilientD1SecurityAuditSink(c.env.DB, logger));
+      c.set('requestAuditSink', new CompositeSecurityAuditSink(sinks));
+    } else {
+      c.set('requestAuditSink', baseAuditSink);
+    }
+
     await next();
   });
 
-  app.use('*', createCorsMiddleware({ auditSink }));
+  app.use(
+    '*',
+    createCorsMiddleware({
+      auditSink: baseAuditSink,
+      ...(options?.allowDiagnosticRoutesInIsolatedTest !== undefined
+        ? { allowDiagnosticRoutesInIsolatedTest: options.allowDiagnosticRoutesInIsolatedTest }
+        : {}),
+    })
+  );
   app.use('*', bodyLimitMiddleware);
 
   const metaRateLimit = createRateLimitMiddleware({
-    adapter: rateLimiter,
+    resolveAdapter: resolveRateLimiter,
     policy: RATE_LIMIT_POLICIES.health,
-    auditSink,
+    auditSink: baseAuditSink,
   });
   app.use('/api/health', metaRateLimit);
+  app.use('/api/ready', metaRateLimit);
   app.use('/api/version', metaRateLimit);
 
   app.route('/api', healthRoutes);
+  app.route('/api', createReadyRoutes({ auditSink: baseAuditSink }));
   app.route('/api', versionRoutes);
   app.route(
     '/api',
     createSecurityCheckRoutes({
-      rateLimiter,
-      idempotencyAdapter,
+      resolveRateLimiter,
+      resolveIdempotencyAdapter,
       turnstileVerifier,
-      auditSink,
+      auditSink: baseAuditSink,
+      ...(options?.allowDiagnosticRoutesInIsolatedTest !== undefined
+        ? { allowDiagnosticRoutesInIsolatedTest: options.allowDiagnosticRoutesInIsolatedTest }
+        : {}),
     })
   );
   app.route(
     '/api',
     createAdminSecurityRoutes({
       jwtVerifier,
-      rateLimiter,
-      auditSink,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
     })
   );
 

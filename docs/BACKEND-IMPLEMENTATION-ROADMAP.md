@@ -19,13 +19,13 @@
 **Goal**: Replace preview-mode enquiry drafting with real persistent D1 storage, anti-bot protection, and dynamic INR pricing boundary while keeping AI in zero-cost FAQ mode.
 
 1. **Worker & Database Bootstrap**:
-   - **Phase B01 (Completed Locally)**: Initialize isolated Hono + TypeScript + Zod Worker foundation (`workers/suvra-api/`) with `wrangler.jsonc` (`local`, `staging`, `production` environments), security middleware, PII-safe logging, `/api/health` liveness, and `/api/version` without cloud provisioning.
-   - **Phase B02–B03 (Next)**: Provision `suvra-d1-staging` and `suvra-d1-prod`; implement Drizzle schema for Milestone 1 tables (`enquiries`, `pricing_configs`, `assistant_config`, `assistant_usage_logs`, `audit_logs`).
-   - Seed `pricing_configs` with all `14` services strictly set to `starting_price = NULL`, `pricing_status = 'unpublished'`, `is_published = 0`, `currency = 'INR'`.
+   - **Phase B01 (Completed)**: Initialized isolated Hono + TypeScript + Zod Worker foundation (`workers/suvra-api/`) with `wrangler.jsonc`, security middleware, PII-safe logging, `/api/health` liveness, and `/api/version`.
+   - **Phase B02 (Completed)**: Added cryptographic Cloudflare Access JWT verification, Owner/Editor RBAC, Turnstile verification, rate limiting, idempotency, strict JSON security parser, and fail-closed production safeguards.
+   - **Phase B03 (Completed Locally)**: Implemented local Cloudflare D1 + Drizzle ORM (`7` tables, SQL migrations, repeatable baseline seed of `14` unpublished INR services + `assistant_config` kill-switch OFF singleton, repositories, privacy retention helpers, atomic `D1IdempotencyAdapter`, `D1SecurityAuditSink`, `GET /api/ready`, and live `databaseState`). Remote `suvra-d1-staging` and `suvra-d1-prod` provisioning remain gated until founder authorization.
 2. **Core API Endpoints**:
-   - `GET /api/health` (B01 liveness `{ status: "ok" }` -> B03+ extended readiness with D1 `SELECT 1` probe) and `GET /api/version`
-   - `GET /api/pricing` (returns strictly approved/published INR rows; unapproved rows remain `"Custom Pricing"`)
-   - `POST /api/enquiries` (+ optional `POST /api/contact` alias): Zod validation, Cloudflare Turnstile server check, IP rate limit, `Idempotency-Key` guard, D1 insert, async notification via `ctx.waitUntil()`.
+   - `GET /api/health`, `GET /api/ready` (D1 `SELECT 1` probe), and `GET /api/version` (`B01–B03`)
+   - `GET /api/pricing` (**Next — B04**: returns strictly approved/published INR rows; unapproved rows remain `"Custom Pricing"`)
+   - `POST /api/enquiries` (+ optional `POST /api/contact` alias — **Next — B04**): Zod validation, Cloudflare Turnstile server check, IP rate limit, `Idempotency-Key` guard, D1 insert, async notification via `ctx.waitUntil()`.
 3. **Frontend Staging & Production Deployment Gate**:
    - Add Turnstile widget integration to `MultiStepEnquiryForm.tsx` when `VITE_TURNSTILE_SITE_KEY` is configured.
    - Connect `VITE_API_BASE_URL` on staging `*.pages.dev` preview first; verify end-to-end submission, duplicate-guard, `429` error UX, and `GET /api/pricing` confidentiality (`0` unpublished draft leaks).

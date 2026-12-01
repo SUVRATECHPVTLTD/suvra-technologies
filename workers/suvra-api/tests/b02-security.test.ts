@@ -126,7 +126,11 @@ function buildProductionBindings(overrides?: Partial<WorkerBindings>): WorkerBin
 describe('Suvra API Worker — B02 Security, Auth, RBAC & Request Integrity', () => {
   it('1. Enforces route-specific CORS isolation between public and admin origins', async () => {
     const auditSink = new InMemorySecurityAuditSink();
-    const app = createApp({ logSink: () => {}, auditSink });
+    const app = createApp({
+      logSink: () => {},
+      auditSink,
+      allowTestAdaptersForTesting: true,
+    });
     const env = buildProductionBindings({
       ENFORCE_ZERO_TRUST: 'true',
     });
@@ -149,7 +153,9 @@ describe('Suvra API Worker — B02 Security, Auth, RBAC & Request Integrity', ()
     );
     expect(crossOriginAdminProbe.status).toBe(403);
     expect(
-      auditSink.getEvents().some((event) => event.eventType === 'CORS_REJECTED' && event.target === '/api/admin/me')
+      auditSink
+        .getEvents()
+        .some((event) => event.eventType === 'CORS_REJECTED' && event.target === 'admin.me')
     ).toBe(true);
 
     // Admin origin gets exact origin + credentials on preflight for /api/admin/me
@@ -169,6 +175,48 @@ describe('Suvra API Worker — B02 Security, Auth, RBAC & Request Integrity', ()
       'https://admin.suvratechnologies.in'
     );
     expect(adminPreflight.headers.get('access-control-allow-credentials')).toBe('true');
+
+    // Unsupported preflight method & disallowed request header rejected
+    const badPreflightMethod = await app.request(
+      '/api/health',
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://suvratechnologies.in',
+          'Access-Control-Request-Method': 'DELETE',
+        },
+      },
+      env
+    );
+    expect(badPreflightMethod.status).toBe(405);
+
+    const badPreflightHeader = await app.request(
+      '/api/health',
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://suvratechnologies.in',
+          'Access-Control-Request-Method': 'GET',
+          'Access-Control-Request-Headers': 'X-Evil-Header',
+        },
+      },
+      env
+    );
+    expect(badPreflightHeader.status).toBe(403);
+
+    // Unknown route preflight rejected with 404
+    const unknownRoutePreflight = await app.request(
+      '/api/non-existent-route',
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://suvratechnologies.in',
+          'Access-Control-Request-Method': 'POST',
+        },
+      },
+      env
+    );
+    expect(unknownRoutePreflight.status).toBe(404);
   });
 
   it('2. Scrubs nested PII, JWTs, and emails from structured logs across route scopes', async () => {
@@ -397,7 +445,13 @@ describe('Suvra API Worker — B02 Security, Auth, RBAC & Request Integrity', ()
       });
     });
 
-    const app = createApp({ logSink: () => {}, auditSink, turnstileVerifier });
+    const app = createApp({
+      logSink: () => {},
+      auditSink,
+      turnstileVerifier,
+      allowDiagnosticRoutesInIsolatedTest: true,
+      allowTestAdaptersForTesting: true,
+    });
 
     // Missing token -> 403 TURNSTILE_FAILED
     const missingToken = await app.request(
@@ -577,7 +631,12 @@ describe('Suvra API Worker — B02 Security, Auth, RBAC & Request Integrity', ()
       keys: [ec.publicJwk],
     }));
     const auditSink = new InMemorySecurityAuditSink();
-    const app = createApp({ logSink: () => {}, auditSink, jwtVerifier });
+    const app = createApp({
+      logSink: () => {},
+      auditSink,
+      jwtVerifier,
+      allowTestAdaptersForTesting: true,
+    });
     const env = buildProductionBindings();
     const now = Math.floor(Date.now() / 1_000);
 
@@ -747,7 +806,7 @@ describe('Suvra API Worker — B02 Security, Auth, RBAC & Request Integrity', ()
     expect(directBegin2.status).toBe('in_flight');
   });
 
-  it('9. Enforces fail-closed production activation safeguards', () => {
+  it('9. Enforces fail-closed production activation safeguards and non-local diagnostic route isolation', async () => {
     expect(() =>
       validateRuntimeConfig(buildProductionBindings({ DEV_AUTH_BYPASS: 'true' }))
     ).toThrow(/bypass/i);
@@ -773,5 +832,140 @@ describe('Suvra API Worker — B02 Security, Auth, RBAC & Request Integrity', ()
     expect(() =>
       validateRuntimeConfig(buildProductionBindings({ IP_HASH_SALT: 'too-short' }))
     ).toThrow(/hashing salt/i);
+
+    // Production app without RATE_LIMITER fails closed (500 CONFIG_ERROR) instead of falling back to in-memory
+    const strictProdApp = createApp({ logSink: () => {} });
+    const missingLimiterRes = await strictProdApp.request(
+      '/api/health',
+      undefined,
+      buildProductionBindings()
+    );
+    expect(missingLimiterRes.status).toBe(500);
+
+    // Diagnostic route /api/security/verify-request returns 404 in staging/production
+    const prodWithLimiter = buildProductionBindings({
+      RATE_LIMITER: { limit: async () => ({ success: true }) },
+    });
+    const diagRes = await strictProdApp.request(
+      '/api/security/verify-request',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ probe: 'prod-probe' }),
+      },
+      prodWithLimiter
+    );
+    expect(diagRes.status).toBe(404);
+  });
+
+  it('10. Replays idempotency safely across single-use Turnstile tokens and enforces JWKS unknown-kid cooldown', async () => {
+    let siteverifyCalls = 0;
+    const turnstileVerifier = createTurnstileVerifier(async () => {
+      siteverifyCalls += 1;
+      return new Response(
+        JSON.stringify({
+          success: siteverifyCalls === 1,
+          hostname: 'suvratechnologies.in',
+          action: 'security_verify',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const app = createApp({
+      logSink: () => {},
+      turnstileVerifier,
+      allowDiagnosticRoutesInIsolatedTest: true,
+      allowTestAdaptersForTesting: true,
+    });
+    const prodEnv = buildProductionBindings();
+
+    const first = await app.request(
+      '/api/security/verify-request',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': 'turnstile-replay-01',
+        },
+        body: JSON.stringify({ probe: 'order-1', turnstileToken: 'single-use-token' }),
+      },
+      prodEnv
+    );
+    expect(first.status).toBe(200);
+    expect(siteverifyCalls).toBe(1);
+
+    // Replay same key + same business payload with already-spent or omitted token returns cached 200 without re-verifying Turnstile
+    const replay = await app.request(
+      '/api/security/verify-request',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': 'turnstile-replay-01',
+        },
+        body: JSON.stringify({ probe: 'order-1' }),
+      },
+      prodEnv
+    );
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get('x-idempotency-replayed')).toBe('true');
+    expect(siteverifyCalls).toBe(1);
+
+    // JWKS unknown-kid refresh cooldown guard prevents rapid repeated remote JWKS fetches
+    const rsa = await generateRsaTestKeyPair('known-kid');
+    let fetchCount = 0;
+    const verifier = createZeroTrustJwtVerifier(async () => {
+      fetchCount += 1;
+      return { keys: [rsa.publicJwk] };
+    });
+    const cfg = validateRuntimeConfig(buildProductionBindings());
+    const now = Math.floor(Date.now() / 1_000);
+
+    const unknownKidJwt1 = await signTestJwt({
+      privateKey: rsa.privateKey,
+      alg: 'RS256',
+      kid: 'attacker-unknown-kid-1',
+      payload: {
+        iss: 'https://suvra.cloudflareaccess.com',
+        aud: 'suvra-admin-aud-prod-01',
+        exp: now + 300,
+        email: 'ravi.owner@suvratechnologies.in',
+      },
+    });
+    const unknownKidJwt2 = await signTestJwt({
+      privateKey: rsa.privateKey,
+      alg: 'RS256',
+      kid: 'attacker-unknown-kid-2',
+      payload: {
+        iss: 'https://suvra.cloudflareaccess.com',
+        aud: 'suvra-admin-aud-prod-01',
+        exp: now + 300,
+        email: 'ravi.owner@suvratechnologies.in',
+      },
+    });
+
+    const unknownKidJwt3 = await signTestJwt({
+      privateKey: rsa.privateKey,
+      alg: 'RS256',
+      kid: 'attacker-unknown-kid-3',
+      payload: {
+        iss: 'https://suvra.cloudflareaccess.com',
+        aud: 'suvra-admin-aud-prod-01',
+        exp: now + 300,
+        email: 'ravi.owner@suvratechnologies.in',
+      },
+    });
+
+    await expect(verifier.verify(unknownKidJwt1, cfg, now)).rejects.toMatchObject({ status: 401 });
+    expect(fetchCount).toBe(1);
+    await expect(verifier.verify(unknownKidJwt2, cfg, now + 2)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(fetchCount).toBe(2);
+    await expect(verifier.verify(unknownKidJwt3, cfg, now + 4)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(fetchCount).toBe(2);
   });
 });

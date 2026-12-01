@@ -1,23 +1,29 @@
 {
   "name": "@suvra/api",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Cloudflare Workers + Hono + TypeScript backend foundation for Suvra Technologies (Phase B01).",
+  "description": "Cloudflare Workers + Hono + TypeScript + D1 + Drizzle ORM backend for Suvra Technologies (Phase B03).",
   "scripts": {
     "dev": "wrangler dev --port 8787 --local",
     "build": "wrangler deploy --dry-run --env=\"\" --outdir dist-check",
     "typecheck": "tsc --noEmit",
     "cf-typegen": "wrangler types",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:seed:local": "bun run scripts/seed-local.ts",
     "test": "vitest run",
     "audit": "npm audit --audit-level=moderate"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.4",
     "hono": "^4.13.2",
+    "jose": "^6.2.18",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.1",
+    "drizzle-kit": "^0.31.11",
     "typescript": "^5.8.3",
     "vitest": "^4.1.12",
     "wrangler": "^4.169.1"

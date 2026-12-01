@@ -1,25 +1,24 @@
+import { createLocalJWKSet, decodeProtectedHeader, jwtVerify, type JSONWebKeySet } from 'jose';
 import { z } from 'zod';
 import { ApiError } from '../errors';
 import type { RuntimeConfig } from '../../types/api';
 
 const MAX_JWT_LENGTH = 8_192;
+const MAX_JWKS_BYTES = 65_536;
+const MAX_JWKS_KEYS = 20;
+const MAX_CACHED_ISSUERS = 8;
 const CLOCK_SKEW_SECONDS = 30;
 const JWKS_CACHE_TTL_MS = 5 * 60 * 1_000;
+const JWKS_FORCED_REFRESH_COOLDOWN_MS = 10 * 1_000;
 const ALLOWED_ALGS = new Set(['RS256', 'ES256']);
 
-const JwtHeaderSchema = z.object({
-  alg: z.string(),
-  kid: z.string().min(1).max(128),
-  typ: z.string().optional(),
-});
-
-const JwtPayloadSchema = z.object({
+const JwtPayloadClaimsSchema = z.object({
   iss: z.string().min(1),
   aud: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
   exp: z.number().finite(),
   nbf: z.number().finite().optional(),
   iat: z.number().finite().optional(),
-  sub: z.string().optional(),
+  sub: z.string().trim().min(1).max(255).optional(),
   email: z.string().trim().email().max(160),
 });
 
@@ -49,144 +48,191 @@ export interface ZeroTrustJwtVerifier {
   verify(token: string, config: RuntimeConfig, nowSeconds?: number): Promise<VerifiedJwtClaims>;
 }
 
-function decodeBase64UrlToBytes(input: string): Uint8Array {
-  if (!/^[A-Za-z0-9_-]+$/.test(input)) {
-    throw new ApiError(401, 'UNAUTHORIZED', 'Malformed JWT segment encoding.');
-  }
-  const padded = input + '='.repeat((4 - (input.length % 4)) % 4);
-  const base64 = padded.replace(/-/g, '+').replace(/_/g, '/');
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function decodeJsonSegment<T>(segment: string, schema: z.ZodType<T>, label: string): T {
-  let rawText: string;
+function assertValidJwksUrl(jwksUrl: string): URL {
+  let parsed: URL;
   try {
-    const bytes = decodeBase64UrlToBytes(segment);
-    rawText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes);
+    parsed = new URL(jwksUrl);
   } catch {
-    throw new ApiError(401, 'UNAUTHORIZED', `Invalid ${label} encoding in access token.`);
+    throw new ApiError(500, 'CONFIG_ERROR', 'JWKS endpoint URL is invalid.');
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    throw new ApiError(401, 'UNAUTHORIZED', `Invalid ${label} JSON in access token.`);
-  }
-
-  const result = schema.safeParse(parsed);
-  if (!result.success) {
-    throw new ApiError(401, 'UNAUTHORIZED', `Access token ${label} failed validation.`);
-  }
-
-  return result.data;
-}
-
-async function defaultJwksFetcher(jwksUrl: string): Promise<JwksDocument> {
-  const parsed = new URL(jwksUrl);
-  if (parsed.protocol !== 'https:' || !parsed.hostname.endsWith('.cloudflareaccess.com')) {
+  if (
+    parsed.protocol !== 'https:' ||
+    !parsed.hostname.endsWith('.cloudflareaccess.com') ||
+    parsed.pathname !== '/cdn-cgi/access/certs' ||
+    parsed.search !== '' ||
+    parsed.hash !== ''
+  ) {
     throw new ApiError(500, 'CONFIG_ERROR', 'JWKS endpoint URL violates Cloudflare Access allowlist.');
   }
 
-  const response = await fetch(jwksUrl, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(5_000),
-  });
+  return parsed;
+}
 
-  if (!response.ok) {
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  const declaredLength = response.headers.get('Content-Length');
+  if (declaredLength && /^\d+$/.test(declaredLength.trim())) {
+    const length = Number.parseInt(declaredLength.trim(), 10);
+    if (length > maxBytes) {
+      throw new ApiError(401, 'UNAUTHORIZED', 'JWKS response exceeds maximum allowed size.');
+    }
+  }
+
+  if (!response.body) {
+    return '';
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    if (!value) {
+      continue;
+    }
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel();
+      throw new ApiError(401, 'UNAUTHORIZED', 'JWKS response exceeds maximum allowed size.');
+    }
+    chunks.push(value);
+  }
+
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(combined);
+}
+
+export async function defaultJwksFetcher(jwksUrl: string): Promise<JwksDocument> {
+  assertValidJwksUrl(jwksUrl);
+
+  let response: Response;
+  try {
+    response = await fetch(jwksUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
     throw new ApiError(401, 'UNAUTHORIZED', 'Unable to fetch identity verification keys.');
   }
 
-  const body = (await response.json()) as Partial<JwksDocument>;
-  if (!body || !Array.isArray(body.keys)) {
+  if (response.redirected || !response.ok) {
+    throw new ApiError(401, 'UNAUTHORIZED', 'Unable to fetch identity verification keys.');
+  }
+
+  let body: Partial<JwksDocument>;
+  try {
+    const rawText = await readBoundedResponseText(response, MAX_JWKS_BYTES);
+    body = JSON.parse(rawText) as Partial<JwksDocument>;
+  } catch (err) {
+    if (err instanceof ApiError) {
+      throw err;
+    }
     throw new ApiError(401, 'UNAUTHORIZED', 'Invalid JWKS document returned by identity provider.');
+  }
+
+  if (!body || !Array.isArray(body.keys) || body.keys.length === 0 || body.keys.length > MAX_JWKS_KEYS) {
+    throw new ApiError(401, 'UNAUTHORIZED', 'Invalid JWKS key set returned by identity provider.');
   }
 
   return { keys: body.keys };
 }
 
-async function importVerificationKey(jwk: JwkKeyRecord, alg: string): Promise<CryptoKey> {
-  if (alg === 'RS256') {
-    if (jwk.kty !== 'RSA') {
-      throw new ApiError(401, 'UNAUTHORIZED', 'Signing key type does not match RS256 algorithm.');
-    }
-    return crypto.subtle.importKey(
-      'jwk',
-      jwk,
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
-  }
-
-  if (alg === 'ES256') {
-    if (jwk.kty !== 'EC' || jwk.crv !== 'P-256') {
-      throw new ApiError(401, 'UNAUTHORIZED', 'Signing key curve does not match ES256 algorithm.');
-    }
-    return crypto.subtle.importKey(
-      'jwk',
-      jwk,
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      false,
-      ['verify']
-    );
-  }
-
-  throw new ApiError(401, 'UNAUTHORIZED', 'Unsupported JWT signature algorithm.');
-}
-
-async function verifySignatureBytes(
-  key: CryptoKey,
-  alg: string,
-  signatureBytes: Uint8Array,
-  signingInputBytes: Uint8Array
-): Promise<boolean> {
-  const signatureBuffer = new Uint8Array(signatureBytes).buffer;
-  const inputBuffer = new Uint8Array(signingInputBytes).buffer;
-
-  if (alg === 'RS256') {
-    return crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signatureBuffer, inputBuffer);
-  }
-  if (alg === 'ES256') {
-    return crypto.subtle.verify(
-      { name: 'ECDSA', hash: 'SHA-256' },
-      key,
-      signatureBuffer,
-      inputBuffer
-    );
-  }
-  return false;
+interface CachedJwksEntry {
+  fetchedAtMs: number;
+  lastForcedRefreshAtMs: number;
+  keys: JwkKeyRecord[];
+  localJwks: ReturnType<typeof createLocalJWKSet>;
 }
 
 export function createZeroTrustJwtVerifier(
   jwksFetcher: JwksFetcher = defaultJwksFetcher
 ): ZeroTrustJwtVerifier {
-  const jwksCache = new Map<string, { fetchedAtMs: number; keys: JwkKeyRecord[] }>();
+  const jwksCache = new Map<string, CachedJwksEntry>();
+  const inFlightFetches = new Map<string, Promise<CachedJwksEntry>>();
 
-  async function resolveKeyByKid(
+  async function fetchAndCacheJwks(
+    jwksUrl: string,
+    isForcedRefresh: boolean,
+    nowMs: number
+  ): Promise<CachedJwksEntry> {
+    const existingFlight = inFlightFetches.get(jwksUrl);
+    if (existingFlight) {
+      return existingFlight;
+    }
+
+    const fetchPromise = (async () => {
+      const freshDoc = await jwksFetcher(jwksUrl);
+      if (!freshDoc || !Array.isArray(freshDoc.keys) || freshDoc.keys.length > MAX_JWKS_KEYS) {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Invalid JWKS document returned by identity provider.');
+      }
+
+      if (!jwksCache.has(jwksUrl) && jwksCache.size >= MAX_CACHED_ISSUERS) {
+        const oldestKey = jwksCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          jwksCache.delete(oldestKey);
+        }
+      }
+
+      const previousEntry = jwksCache.get(jwksUrl);
+      const entry: CachedJwksEntry = {
+        fetchedAtMs: nowMs,
+        lastForcedRefreshAtMs: isForcedRefresh
+          ? nowMs
+          : (previousEntry?.lastForcedRefreshAtMs ?? 0),
+        keys: freshDoc.keys,
+        localJwks: createLocalJWKSet({
+          keys: freshDoc.keys as unknown as JSONWebKeySet['keys'],
+        }),
+      };
+      jwksCache.set(jwksUrl, entry);
+      return entry;
+    })().finally(() => {
+      inFlightFetches.delete(jwksUrl);
+    });
+
+    inFlightFetches.set(jwksUrl, fetchPromise);
+    return fetchPromise;
+  }
+
+  async function resolveJwksSet(
     jwksUrl: string,
     kid: string,
-    forceRefresh: boolean
-  ): Promise<JwkKeyRecord | undefined> {
-    const now = Date.now();
-    const cached = jwksCache.get(jwksUrl);
+    nowMs: number
+  ): Promise<{ entry: CachedJwksEntry; keyRecord: JwkKeyRecord }> {
+    let entry = jwksCache.get(jwksUrl);
+    const isExpired = !entry || nowMs - entry.fetchedAtMs >= JWKS_CACHE_TTL_MS;
 
-    if (!forceRefresh && cached && now - cached.fetchedAtMs < JWKS_CACHE_TTL_MS) {
-      const hit = cached.keys.find((k) => k.kid === kid);
-      if (hit) {
-        return hit;
+    if (isExpired) {
+      entry = await fetchAndCacheJwks(jwksUrl, false, nowMs);
+    }
+
+    let keyRecord = entry!.keys.find((k) => k.kid === kid);
+    if (!keyRecord && !isExpired) {
+      const cooldownElapsed =
+        nowMs - entry!.lastForcedRefreshAtMs >= JWKS_FORCED_REFRESH_COOLDOWN_MS;
+      if (cooldownElapsed) {
+        entry = await fetchAndCacheJwks(jwksUrl, true, nowMs);
+        keyRecord = entry.keys.find((k) => k.kid === kid);
       }
     }
 
-    const freshDoc = await jwksFetcher(jwksUrl);
-    jwksCache.set(jwksUrl, { fetchedAtMs: now, keys: freshDoc.keys });
-    return freshDoc.keys.find((k) => k.kid === kid);
+    if (!keyRecord) {
+      throw new ApiError(401, 'UNAUTHORIZED', 'No matching verification key found for access token.');
+    }
+
+    return { entry: entry!, keyRecord };
   }
 
   return {
@@ -205,11 +251,30 @@ export function createZeroTrustJwtVerifier(
         throw new ApiError(401, 'UNAUTHORIZED', 'Malformed access token structure.');
       }
 
-      const [encodedHeader, encodedPayload, encodedSignature] = parts;
-      const header = decodeJsonSegment(encodedHeader, JwtHeaderSchema, 'header');
+      let protectedHeader: ReturnType<typeof decodeProtectedHeader>;
+      try {
+        protectedHeader = decodeProtectedHeader(trimmed);
+      } catch {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Invalid protected header in access token.');
+      }
 
-      if (!ALLOWED_ALGS.has(header.alg)) {
+      if (typeof protectedHeader.alg !== 'string' || !ALLOWED_ALGS.has(protectedHeader.alg)) {
         throw new ApiError(401, 'UNAUTHORIZED', 'Unsupported or disallowed access token algorithm.');
+      }
+
+      if (
+        typeof protectedHeader.kid !== 'string' ||
+        protectedHeader.kid.trim().length === 0 ||
+        protectedHeader.kid.length > 128
+      ) {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Access token header is missing a valid key identifier.');
+      }
+
+      if (
+        protectedHeader.typ !== undefined &&
+        (typeof protectedHeader.typ !== 'string' || protectedHeader.typ.toUpperCase() !== 'JWT')
+      ) {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Unexpected token type in access token header.');
       }
 
       if (!config.cloudflareAccessTeamDomain || !config.cloudflareAccessAud) {
@@ -221,60 +286,43 @@ export function createZeroTrustJwtVerifier(
       }
 
       const jwksUrl = `${config.cloudflareAccessTeamDomain}/cdn-cgi/access/certs`;
-      let matchingJwk = await resolveKeyByKid(jwksUrl, header.kid, false);
-      if (!matchingJwk) {
-        matchingJwk = await resolveKeyByKid(jwksUrl, header.kid, true);
-      }
+      assertValidJwksUrl(jwksUrl);
 
-      if (!matchingJwk) {
-        throw new ApiError(401, 'UNAUTHORIZED', 'No matching verification key found for access token.');
-      }
+      const nowMs = nowSeconds * 1_000;
+      const { entry, keyRecord } = await resolveJwksSet(jwksUrl, protectedHeader.kid, nowMs);
 
-      if (matchingJwk.alg && matchingJwk.alg !== header.alg) {
+      if (keyRecord.alg && keyRecord.alg !== protectedHeader.alg) {
         throw new ApiError(401, 'UNAUTHORIZED', 'Verification key algorithm mismatch.');
       }
 
-      const cryptoKey = await importVerificationKey(matchingJwk, header.alg);
-      const signatureBytes = decodeBase64UrlToBytes(encodedSignature);
-      const signingInputBytes = new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`);
-
-      const signatureValid = await verifySignatureBytes(
-        cryptoKey,
-        header.alg,
-        signatureBytes,
-        signingInputBytes
-      );
-
-      if (!signatureValid) {
-        throw new ApiError(401, 'UNAUTHORIZED', 'Access token cryptographic signature is invalid.');
+      let verifiedPayload: unknown;
+      try {
+        const result = await jwtVerify(trimmed, entry.localJwks, {
+          issuer: config.cloudflareAccessTeamDomain,
+          audience: config.cloudflareAccessAud,
+          algorithms: ['RS256', 'ES256'],
+          clockTolerance: CLOCK_SKEW_SECONDS,
+          currentDate: new Date(nowMs),
+          ...(protectedHeader.typ !== undefined ? { typ: protectedHeader.typ } : {}),
+        });
+        verifiedPayload = result.payload;
+      } catch {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Access token verification failed.');
       }
 
-      const payload = decodeJsonSegment(encodedPayload, JwtPayloadSchema, 'payload');
-
-      if (payload.iss !== config.cloudflareAccessTeamDomain) {
-        throw new ApiError(401, 'UNAUTHORIZED', 'Access token issuer mismatch.');
+      const parsedClaims = JwtPayloadClaimsSchema.safeParse(verifiedPayload);
+      if (!parsedClaims.success) {
+        throw new ApiError(401, 'UNAUTHORIZED', 'Access token claims failed validation.');
       }
 
-      const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-      if (!audiences.includes(config.cloudflareAccessAud)) {
-        throw new ApiError(401, 'UNAUTHORIZED', 'Access token audience mismatch.');
-      }
-
-      if (payload.exp + CLOCK_SKEW_SECONDS <= nowSeconds) {
-        throw new ApiError(401, 'UNAUTHORIZED', 'Access token has expired.');
-      }
-
-      if (payload.nbf !== undefined && payload.nbf - CLOCK_SKEW_SECONDS > nowSeconds) {
-        throw new ApiError(401, 'UNAUTHORIZED', 'Access token is not active yet.');
-      }
-
+      const claims = parsedClaims.data;
       return {
-        email: payload.email.toLowerCase(),
-        iss: payload.iss,
-        aud: payload.aud,
-        exp: payload.exp,
-        ...(payload.sub ? { sub: payload.sub } : {}),
-        ...(payload.iat !== undefined ? { iat: payload.iat } : {}),
+        email: claims.email.toLowerCase(),
+        iss: claims.iss,
+        aud: claims.aud,
+        exp: claims.exp,
+        ...(claims.sub ? { sub: claims.sub } : {}),
+        ...(claims.iat !== undefined ? { iat: claims.iat } : {}),
       };
     },
   };

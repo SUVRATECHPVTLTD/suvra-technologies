@@ -3,7 +3,7 @@
 
 APP_ENV="local"
 APP_NAME="suvra-api"
-APP_VERSION="0.2.0-b02"
+APP_VERSION="0.3.0-b03"
 ALLOWED_ORIGINS="http://localhost:3000,http://127.0.0.1:3000"
 ADMIN_ALLOWED_ORIGINS="http://localhost:3000"
 ENABLE_ASSISTANT_AI="false"
@@ -19,6 +19,9 @@ DEV_AUTH_BYPASS="false"
 # DEV_AUTH_EMAIL="founder@example.local"
 # ADMIN_OWNER_EMAILS="founder@example.local"
 # ADMIN_EDITOR_EMAILS="editor@example.local"
+
+# Local D1 database binding (`DB`) is emulated locally via `wrangler.jsonc` and `.wrangler/state`.
+# Staging/production D1 bindings stay empty (`d1_databases: []`) until compliance gate sign-off.
 
 # Deferred cloud secrets (set ONLY via `wrangler secret put` in staging/production):
 # TURNSTILE_SECRET_KEY=""

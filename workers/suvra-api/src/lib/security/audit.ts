@@ -1,6 +1,24 @@
 import type { LogSink } from '../logger';
-import { createLogger } from '../logger';
+import { createLogger, sanitizeLogMeta } from '../logger';
 import type { AdminRole } from '../../types/api';
+
+export type SecurityAuditEventCategory =
+  | 'security'
+  | 'auth'
+  | 'rbac'
+  | 'data_access'
+  | 'commercial'
+  | 'system';
+
+export type SecurityAuditTargetCategory =
+  | 'route'
+  | 'enquiry'
+  | 'pricing'
+  | 'admin_identity'
+  | 'assistant_config'
+  | 'idempotency'
+  | 'database'
+  | 'system';
 
 export type SecurityAuditEventType =
   | 'AUTH_SUCCESS'
@@ -14,22 +32,34 @@ export type SecurityAuditEventType =
   | 'CORS_REJECTED'
   | 'JSON_REJECTED'
   | 'SECURITY_STATUS_INSPECTED'
-  | 'REQUEST_INTEGRITY_VERIFIED';
+  | 'REQUEST_INTEGRITY_VERIFIED'
+  | 'DB_READINESS_FAILED'
+  | 'RETENTION_CLEANUP_EXECUTED';
 
 export interface SecurityAuditEvent {
   id: string;
   timestamp: string;
   requestId: string;
+  eventCategory: SecurityAuditEventCategory;
   eventType: SecurityAuditEventType;
+  targetCategory: SecurityAuditTargetCategory;
   target: string;
   outcome: 'allow' | 'deny' | 'error';
   reasonCode?: string;
+  actorIdentityId?: string;
   actorEmail?: string;
   actorRole?: AdminRole;
   ipHash?: string;
+  metadata?: Record<string, unknown>;
 }
 
-export type SecurityAuditInput = Omit<SecurityAuditEvent, 'id' | 'timestamp'>;
+export type SecurityAuditInput = Omit<
+  SecurityAuditEvent,
+  'id' | 'timestamp' | 'eventCategory' | 'targetCategory'
+> & {
+  eventCategory?: SecurityAuditEventCategory;
+  targetCategory?: SecurityAuditTargetCategory;
+};
 
 export interface SecurityAuditSink {
   record(event: SecurityAuditEvent): Promise<void> | void;
@@ -46,6 +76,23 @@ export function maskEmailForAudit(email: string): string {
   }
   const prefix = localPart.slice(0, 2);
   return `${prefix}***@${domain}`;
+}
+
+export function inferEventCategory(eventType: SecurityAuditEventType): SecurityAuditEventCategory {
+  switch (eventType) {
+    case 'AUTH_SUCCESS':
+    case 'AUTH_FAILURE':
+      return 'auth';
+    case 'RBAC_DENIED':
+      return 'rbac';
+    case 'SECURITY_STATUS_INSPECTED':
+      return 'data_access';
+    case 'DB_READINESS_FAILED':
+    case 'RETENTION_CLEANUP_EXECUTED':
+      return 'system';
+    default:
+      return 'security';
+  }
 }
 
 export class InMemorySecurityAuditSink implements SecurityAuditSink {
@@ -83,13 +130,17 @@ export class StructuredLogSecurityAuditSink implements SecurityAuditSink {
     const level = event.outcome === 'allow' ? 'info' : 'warn';
     this.logger[level]('security.audit', event.requestId, {
       auditId: event.id,
+      eventCategory: event.eventCategory,
       eventType: event.eventType,
+      targetCategory: event.targetCategory,
       target: event.target,
       outcome: event.outcome,
       ...(event.reasonCode ? { reasonCode: event.reasonCode } : {}),
+      ...(event.actorIdentityId ? { actorIdentityId: event.actorIdentityId } : {}),
       ...(event.actorRole ? { actorRole: event.actorRole } : {}),
       ...(event.actorEmail ? { actorMasked: maskEmailForAudit(event.actorEmail) } : {}),
       ...(event.ipHash ? { ipHashPrefix: event.ipHash.slice(0, 12) } : {}),
+      ...(event.metadata ? { metadata: event.metadata } : {}),
     });
   }
 }
@@ -116,17 +167,23 @@ export async function recordSecurityAuditEvent(
     return;
   }
 
+  const sanitizedMeta = input.metadata ? sanitizeLogMeta(input.metadata) : undefined;
+
   const event: SecurityAuditEvent = {
     id: crypto.randomUUID(),
     timestamp: new Date().toISOString(),
     requestId: input.requestId,
+    eventCategory: input.eventCategory ?? inferEventCategory(input.eventType),
     eventType: input.eventType,
+    targetCategory: input.targetCategory ?? 'route',
     target: input.target,
     outcome: input.outcome,
     ...(input.reasonCode ? { reasonCode: input.reasonCode } : {}),
+    ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
     ...(input.actorEmail ? { actorEmail: maskEmailForAudit(input.actorEmail) } : {}),
     ...(input.actorRole ? { actorRole: input.actorRole } : {}),
     ...(input.ipHash ? { ipHash: input.ipHash } : {}),
+    ...(sanitizedMeta && Object.keys(sanitizedMeta).length > 0 ? { metadata: sanitizedMeta } : {}),
   };
 
   await sink.record(event);

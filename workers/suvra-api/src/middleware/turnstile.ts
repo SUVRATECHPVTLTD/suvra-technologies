@@ -21,7 +21,15 @@ async function defaultReadTurnstileToken(
     return headerToken;
   }
 
-  const rawBytes = c.get('rawBodyBytes');
+  let rawBytes = c.get('rawBodyBytes');
+  if (!rawBytes && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    const buffer = await c.req.raw.arrayBuffer();
+    rawBytes = new Uint8Array(buffer);
+    if (rawBytes.byteLength > 0) {
+      c.set('rawBodyBytes', rawBytes);
+    }
+  }
+
   if (!rawBytes || rawBytes.byteLength === 0) {
     return undefined;
   }
@@ -41,7 +49,7 @@ export function createTurnstileMiddleware(
   return async (c, next) => {
     const config = c.get('runtimeConfig');
     const requestId = c.get('requestId');
-    const pathname = new URL(c.req.url).pathname;
+    const canonicalRouteId = c.get('canonicalRouteId') ?? 'unknown_route';
 
     const token = options.readToken
       ? await options.readToken(c)
@@ -58,18 +66,22 @@ export function createTurnstileMiddleware(
         config
       );
 
-      await recordSecurityAuditEvent(options.auditSink, {
+      await recordSecurityAuditEvent(c.get('requestAuditSink') ?? options.auditSink, {
         requestId,
+        eventCategory: 'security',
         eventType: 'TURNSTILE_VERIFIED',
-        target: pathname,
+        targetCategory: 'route',
+        target: canonicalRouteId,
         outcome: 'allow',
         ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
       });
     } catch (err) {
-      await recordSecurityAuditEvent(options.auditSink, {
+      await recordSecurityAuditEvent(c.get('requestAuditSink') ?? options.auditSink, {
         requestId,
+        eventCategory: 'security',
         eventType: 'TURNSTILE_REJECTED',
-        target: pathname,
+        targetCategory: 'route',
+        target: canonicalRouteId,
         outcome: 'deny',
         reasonCode: err instanceof ApiError ? err.code : 'TURNSTILE_FAILED',
         ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),

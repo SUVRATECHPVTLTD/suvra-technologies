@@ -3,7 +3,10 @@ import { createApp } from '../src/app';
 import { validateRuntimeConfig } from '../src/config/env';
 import { unprovisionedDatabaseBoundary } from '../src/lib/db/boundary';
 import { createLogger, sanitizeLogMeta, type StructuredLogEntry } from '../src/lib/logger';
-import { getB02SecurityPhaseStatus } from '../src/lib/security/futureGuards';
+import {
+  getB02SecurityPhaseStatus,
+  getB03PersistencePhaseStatus,
+} from '../src/lib/security/futureGuards';
 
 describe('Suvra API Worker — Config Validation, Secret Isolation & PII Logging', () => {
   it('11. Fails safely in staging/production when ALLOWED_ORIGINS is missing, wildcard, or non-HTTPS', () => {
@@ -162,7 +165,7 @@ describe('Suvra API Worker — Config Validation, Secret Isolation & PII Logging
       state: 'not_provisioned',
       ready: false,
       provider: 'cloudflare-d1-drizzle',
-      note: 'Cloudflare D1 binding and Drizzle migrations are intentionally deferred to Phase B03.',
+      note: 'Cloudflare D1 binding is not provisioned in this context.',
     });
 
     expect(getB02SecurityPhaseStatus()).toEqual({
@@ -172,6 +175,14 @@ describe('Suvra API Worker — Config Validation, Secret Isolation & PII Logging
       rateLimiting: 'implemented_b02',
       idempotency: 'implemented_b02',
       d1Persistence: 'deferred_to_b03',
+    });
+
+    expect(getB03PersistencePhaseStatus()).toEqual({
+      d1LocalBinding: 'implemented_b03',
+      drizzleSchemaAndMigrations: 'implemented_b03',
+      repositoriesAndIdempotency: 'implemented_b03',
+      publicEnquiryApi: 'deferred_to_b04',
+      r2AndWorkersAi: 'deferred_to_b05',
     });
   });
 });

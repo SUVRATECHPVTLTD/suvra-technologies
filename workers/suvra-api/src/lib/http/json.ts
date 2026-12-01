@@ -58,13 +58,15 @@ export async function parseSecureJsonBody<T>(
   schema: ZodType<T>,
   options?: SecureJsonOptions
 ): Promise<T> {
-  const pathname = new URL(c.req.url).pathname;
+  const canonicalRouteId = c.get('canonicalRouteId') ?? 'unknown_route';
   const requestId = c.get('requestId');
   const auditFailure = async (reasonCode: string) => {
-    await recordSecurityAuditEvent(options?.auditSink, {
+    await recordSecurityAuditEvent(c.get('requestAuditSink') ?? options?.auditSink, {
       requestId,
+      eventCategory: 'security',
       eventType: 'JSON_REJECTED',
-      target: pathname,
+      targetCategory: 'route',
+      target: canonicalRouteId,
       outcome: 'deny',
       reasonCode,
       ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),

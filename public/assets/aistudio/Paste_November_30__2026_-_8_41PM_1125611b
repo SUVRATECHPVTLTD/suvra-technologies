@@ -1,0 +1,1092 @@
+# SUVRA TECHNOLOGIES — B03: CLOUDFLARE D1 DATABASE, DRIZZLE ORM, DATA INTEGRITY & PERSISTENCE ENGINEERING
+
+## 1. PRIMARY OBJECTIVE
+
+Implement Phase B03 of the Suvra Technologies backend roadmap.
+
+Build an actual locally executable Cloudflare D1 database foundation using Drizzle ORM, TypeScript, version-controlled SQL migrations, validated repositories, data integrity constraints and automated persistence tests.
+
+Support long-term sustainable and scalable operations across India and international markets.
+
+Preserve the approved Cloudflare-first architecture.
+
+Do not implement the complete backend roadmap in one phase.
+
+## 2. VERIFIED BASELINE
+
+Official repository:
+
+https://github.com/SUVRATECHPVTLTD/suvra-technologies
+
+Latest independently source-verified B02 commit:
+
+2e880699c03d9b712ea9c814de50a829480bd306
+
+Commit message:
+
+feat(backend): implement B02 security foundation
+
+Backend location:
+
+workers/suvra-api/
+
+B01 and B02 are implemented and synchronized.
+
+B02 reported:
+
+- 25 passing Worker automated tests.
+- Worker TypeScript verification.
+- Wrangler dry-run bundling.
+- Local port 8787 smoke tests.
+- 58-route frontend browser verification.
+- Zero remote infrastructure provisioning.
+
+Treat previous test reports as historical evidence.
+
+Inspect the actual current workspace before modifying files.
+
+## 3. MANDATORY SOURCE AND DOCUMENT REVIEW
+
+Review:
+
+- AGENTS.md, if present.
+- README.md.
+- workers/suvra-api/src/app.ts.
+- workers/suvra-api/src/config/env.ts.
+- workers/suvra-api/src/types/api.ts.
+- workers/suvra-api/src/lib/db/boundary.ts.
+- workers/suvra-api/src/lib/security/idempotency.ts.
+- workers/suvra-api/src/lib/security/rateLimit.ts.
+- workers/suvra-api/src/lib/security/turnstile.ts.
+- workers/suvra-api/src/lib/security/audit.ts.
+- workers/suvra-api/src/lib/auth/jwt.ts.
+- workers/suvra-api/src/lib/auth/rbac.ts.
+- workers/suvra-api/src/middleware/.
+- workers/suvra-api/src/routes/.
+- workers/suvra-api/wrangler.jsonc.
+- workers/suvra-api/package.json.
+- workers/suvra-api/bun.lock.
+- workers/suvra-api/tests/.
+- .github/workflows/ci.yml.
+- src/services/apiClient.ts.
+- src/types/pricing.ts.
+- src/config/pricing.ts.
+- src/config/currency.ts.
+- src/data/services.ts.
+
+Review the actual contents of:
+
+- docs/B02-BACKEND-SECURITY-REPORT.md.
+- docs/B02-BACKEND-IMPLEMENTATION-CHECKPOINT.md.
+- docs/DATABASE-SCHEMA-PLAN.md.
+- docs/BACKEND-MASTER-ARCHITECTURE.md.
+- docs/BACKEND-IMPLEMENTATION-ROADMAP.md.
+- docs/BACKEND-INTEGRATION-CONTRACT.md.
+- docs/API-ENDPOINT-INVENTORY.md.
+- docs/BACKEND-API-CONVENTIONS.md.
+- docs/BACKEND-COMPLIANCE-GATES.md.
+- docs/SECURITY-AND-ACCESS-CONTROL-PLAN.md.
+- docs/PRIVACY-AND-DATA-GOVERNANCE-PLAN.md.
+- docs/COMMERCIAL-POLICY-DECISIONS.md.
+- docs/FREE-TIER-COST-CONTROL.md.
+- docs/FRONTEND-DESIGN-FREEZE.md.
+
+Reconcile schema plans with the actual frontend and backend types.
+
+Do not blindly reproduce outdated documentation.
+
+## 4. CHECKPOINT RECOVERY
+
+Create:
+
+docs/B03-BACKEND-IMPLEMENTATION-CHECKPOINT.md
+
+Classify every B03 workstream as:
+
+- COMPLETED
+- PARTIALLY COMPLETED
+- NOT STARTED
+- REQUIRES VERIFICATION
+- BLOCKED
+
+Record source files, migration versions, commands executed, test results, unresolved problems and the next executable task.
+
+Update the checkpoint after each meaningful implementation stage.
+
+If Google AI Studio usage quota is exhausted, the next session must be able to resume unfinished work without restarting the phase.
+
+## 5. PRESERVE THE APPROVED FRONTEND
+
+Preserve all approved branding, layouts, navigation, service coverage, legal pages, SEO architecture, light/dark themes and frontend behavior.
+
+Preserve:
+
+- All 58 runtime routes.
+- Official immutable ST logo.
+- Cyan Suvra wordmark.
+- All 14 approved services.
+- All 10 industries.
+- All 22 geographic coverage entries.
+- Muzaffarpur as the sole verified headquarters.
+- Photo-free Founder presentation.
+- Premium footer.
+- Four draft legal policies.
+- HTML and XML Sitemap.
+- WhatsApp integration.
+- Offline FAQ assistant.
+- INR-only pricing.
+- Unpublished pricing confidentiality.
+
+Do not connect public forms to persistent submission.
+
+Keep live AI and production indexing disabled.
+
+Do not redesign unrelated components.
+
+## 6. OFFICIAL TECHNOLOGY DOCUMENTATION
+
+Verify current compatibility and supported behavior using official documentation:
+
+https://developers.cloudflare.com/d1/
+
+https://developers.cloudflare.com/d1/build-with-d1/
+
+https://developers.cloudflare.com/d1/wrangler-commands/
+
+https://developers.cloudflare.com/d1/best-practices/
+
+https://developers.cloudflare.com/d1/platform/limits/
+
+https://orm.drizzle.team/docs/connect-cloudflare-d1
+
+https://orm.drizzle.team/docs/migrations
+
+https://developers.cloudflare.com/workers/testing/
+
+Use compatible stable dependency versions.
+
+Document relevant official sources and architectural decisions.
+
+Do not invent unsupported database transaction behavior or assume all SQLite features work identically in D1.
+
+## 7. TARGET DATABASE ARCHITECTURE
+
+Use:
+
+- Cloudflare D1.
+- SQLite-compatible SQL.
+- Drizzle ORM.
+- Drizzle Kit where appropriate.
+- Wrangler local D1 runtime.
+- TypeScript.
+- Zod validation.
+- Version-controlled migrations.
+- Typed repository interfaces.
+
+Keep the Worker package isolated from the frontend.
+
+Do not introduce PostgreSQL, MongoDB, Firebase, Supabase or unrelated persistence infrastructure during B03.
+
+Use one modular database foundation rather than premature microservices.
+
+## 8. DEPENDENCIES AND PROJECT STRUCTURE
+
+Inspect current Worker dependencies and Bun lockfile.
+
+Install compatible versions of Drizzle ORM and necessary development tooling.
+
+Prefer a structure similar to:
+
+workers/suvra-api/
+  src/
+    db/
+      client.ts
+      schema/
+      repositories/
+      types.ts
+      seed/
+    lib/
+      db/
+      security/
+  migrations/
+  scripts/
+  tests/
+  drizzle.config.ts
+  wrangler.jsonc
+
+Adapt the structure to existing source conventions.
+
+Maintain one authoritative schema definition.
+
+Do not duplicate schema models unnecessarily.
+
+Update the existing lockfile.
+
+Document selected versions and compatibility.
+
+## 9. LOCAL D1 CONFIGURATION
+
+Configure an actual local D1 binding, preferably DB.
+
+Use supported Wrangler local-development configuration.
+
+Maintain strict separation between:
+
+- Local.
+- Staging.
+- Production.
+
+Do not fabricate a remote database identifier.
+
+Any identifier used solely for local emulation must be explicitly documented as local-only and technically prevented from accidental remote deployment.
+
+Do not create a Cloudflare account resource.
+
+Do not execute remote migration commands.
+
+Do not require Cloudflare credentials to run local database tests.
+
+Ensure staging and production cannot silently connect to the local development database or test fixtures.
+
+## 10. B02 SECURITY CARRY-FORWARD CORRECTIONS
+
+Address independently identified B02 findings before integrating persistence.
+
+### Production Adapters
+
+The current app.ts creates in-memory rate-limiting and idempotency adapters by default.
+
+Ensure staging and production cannot silently use these local adapters for security-sensitive enforcement or persistent business operations.
+
+Select approved adapters explicitly by environment and binding availability.
+
+Fail closed when required production dependencies are missing.
+
+### Diagnostic Route
+
+Restrict /api/security/verify-request to explicit local development or isolated automated test applications.
+
+It must not be available as a public staging or production diagnostic endpoint.
+
+Preserve meaningful security regression tests.
+
+### CORS
+
+Extend public/admin origin separation with actual endpoint-specific preflight method and header validation.
+
+Reject unsupported preflights and unknown routes.
+
+Use canonical route identifiers instead of raw URL paths in audit events.
+
+### JWT Verification
+
+Review the existing direct Web Crypto JWT verifier.
+
+Prefer a maintained Workers-compatible JOSE implementation where compatible and justified.
+
+Validate trusted issuer, audience, signature, token type, identity claims and provider-supported algorithms.
+
+Bound JWKS fetch size, cache size, fetch frequency and refresh behavior.
+
+Prevent excessive upstream requests from arbitrary unknown kid values.
+
+Use single-flight refresh and appropriate refresh cooldowns.
+
+Reject untrusted key URLs and unsafe redirects.
+
+Verify real cryptographic signatures in automated tests.
+
+### Turnstile and Idempotency
+
+Account for Turnstile single-use token behavior.
+
+Design legitimate retries so that a completed business request can be safely replayed without performing duplicate writes or consuming the same verification token again.
+
+Do not allow idempotency replay to bypass authorization or disclose another customer's response.
+
+Keep provider tokens outside business payload fingerprints.
+
+### Local Authentication Bypasses
+
+Ensure development authentication and Turnstile bypasses are unavailable in staging and production.
+
+Do not create new production bypasses.
+
+Record the targeted corrections and test evidence without restarting B02.
+
+## 11. DATABASE SCHEMA SCOPE
+
+Implement the core schema for:
+
+1. enquiries
+2. pricing_configs
+3. admin_identities
+4. audit_logs
+5. idempotency_keys
+6. assistant_config
+7. assistant_usage_logs
+
+The first five original planned business tables and the additional identity/idempotency requirements must be reconciled with DATABASE-SCHEMA-PLAN.md.
+
+Document any schema changes and reasons.
+
+Defer:
+
+- Full CMS articles.
+- Case studies.
+- R2 media assets.
+- AI knowledge management.
+- Client portals.
+- Payment records.
+- Invoices.
+- Employee management.
+- Unrelated ERP functionality.
+
+Do not create speculative unused tables.
+
+## 12. ENQUIRIES TABLE
+
+Implement a validated enquiries schema based on actual frontend form fields.
+
+Include appropriate fields for:
+
+- Unique internal identifier.
+- Unique opaque reference code.
+- Source channel.
+- Full name.
+- Email.
+- Optional telephone number.
+- Optional company name.
+- Selected services.
+- Project description.
+- Budget range.
+- Project timeline.
+- Privacy notice acknowledgement or consent evidence where applicable.
+- Enquiry status.
+- Creation timestamp.
+- Update timestamp.
+- Future retention or deletion controls.
+
+Follow data minimization principles.
+
+Do not automatically set consent_accepted to true.
+
+Consent or notice acknowledgement must be explicitly recorded where required.
+
+Distinguish service-enquiry processing from optional marketing consent.
+
+Record the applicable privacy notice version.
+
+Do not imply consent is the only possible lawful processing basis.
+
+Avoid storing raw client IP addresses.
+
+Store pseudonymous security identifiers only when justified.
+
+Use bounded field lengths, appropriate status constraints and query indexes.
+
+Preserve internal notes as private administrative information.
+
+Never expose them through public repositories.
+
+Do not activate POST /api/enquiries or POST /api/contact during B03.
+
+## 13. PRICING CONFIGURATION TABLE
+
+Implement pricing_configs using all 14 verified service identifiers.
+
+Preserve:
+
+- Currency: INR.
+- Locale: en-IN.
+- Unpublished pricing by default.
+- Explicit approval requirement.
+- Explicit publication requirement.
+
+Include:
+
+- Service identifier.
+- Pricing type.
+- Nullable price.
+- Currency.
+- Billing interval.
+- Approval status.
+- Publication status.
+- Relevant deliverables.
+- Exclusions.
+- Update timestamp.
+- Authorized updater reference where appropriate.
+
+Follow the existing verified money representation.
+
+Do not silently switch between rupees and paise.
+
+Use integer monetary representation rather than floating-point calculations.
+
+Document the chosen unit explicitly.
+
+Add database constraints preventing invalid currency and inconsistent publication states.
+
+A published price must satisfy all required approval conditions.
+
+Create a public-safe repository projection that filters approved and published data at query level.
+
+Never serialize draft or confidential prices.
+
+Do not expose GET /api/pricing publicly during B03.
+
+## 14. ADMIN IDENTITY TABLE
+
+Implement a minimal persistent identity mapping compatible with B02 RBAC.
+
+Support:
+
+- Internal identity ID.
+- Trusted identity provider.
+- Verified provider subject.
+- Issuer binding.
+- Verified email where operationally necessary.
+- Owner or Editor role.
+- Active/inactive status.
+- Creation and update timestamps.
+
+Do not trust caller-supplied roles.
+
+Prefer stable verified subject identifiers over email-only identity mapping.
+
+Do not automatically assign ownership to an arbitrary authenticated user.
+
+Do not seed a production owner without explicit authorized configuration.
+
+Do not store passwords or private signing keys.
+
+Provide a repository boundary for future Cloudflare Zero Trust role resolution.
+
+Keep the existing configuration-based identity system clearly separated from future persistent production identity mapping.
+
+Document secure owner onboarding, role assignment and revocation for B08.
+
+## 15. PERSISTENT IDEMPOTENCY TABLE
+
+Implement database-backed idempotency compatible with B02 contracts.
+
+Support:
+
+- Scoped idempotency key.
+- Operation identifier.
+- Identity or request scope.
+- Canonical request fingerprint.
+- In-progress status.
+- Completed status.
+- Failure or recovery state.
+- Reservation timestamp.
+- Expiry timestamp.
+- Safe replay response or minimal result reference.
+
+Use unique constraints and atomic reservation.
+
+Ensure concurrent requests cannot both acquire the same operation.
+
+Equivalent payloads with the same valid scope must replay the safe committed result.
+
+Different payloads using the same scoped key must produce conflict behavior.
+
+Prefer storing minimal operation references instead of unnecessary personal response bodies.
+
+Use expiry and bounded retention.
+
+Document recovery after partial failure.
+
+Do not assume a read-followed-by-write sequence is atomic.
+
+Use actual D1-supported atomic statements or batch semantics as appropriate.
+
+Test concurrent reservations against the local D1 runtime.
+
+Document how B04 will coordinate the actual enquiry write and idempotency completion.
+
+Do not claim exactly-once business execution before the complete business transaction is integrated and verified.
+
+## 16. AUDIT LOGS TABLE
+
+Implement privacy-conscious audit persistence.
+
+Support:
+
+- Unique event identifier.
+- Trusted request ID.
+- Event category.
+- Actor identity reference where applicable.
+- Actor role.
+- Target category.
+- Safe target identifier.
+- Outcome.
+- Stable reason code.
+- Sanitized metadata.
+- Creation timestamp.
+
+Allow security events without an authenticated actor.
+
+Do not classify every audit event as requiring an admin email.
+
+Do not store:
+
+- Raw request bodies.
+- Access tokens.
+- Passwords.
+- Turnstile tokens.
+- Raw IP addresses.
+- Confidential client descriptions.
+- Unnecessary personal information.
+
+Use allowlisted event types and safe metadata.
+
+Prevent ordinary application repositories from modifying historical audit events.
+
+Describe the difference between application-level append-only behavior and genuinely tamper-resistant external audit storage.
+
+Do not claim absolute immutability.
+
+## 17. ASSISTANT CONFIGURATION TABLE
+
+Implement the planned assistant_config singleton.
+
+Preserve:
+
+- Offline FAQ functionality.
+- Live AI kill switch OFF.
+- Existing approved input constraints.
+- Existing session request boundaries.
+- Configurable future daily usage budgets.
+- Safe welcome and fallback messages.
+
+Review existing frontend assistant configuration and documentation.
+
+Do not enable Workers AI.
+
+Do not provision an AI binding.
+
+Do not publish an AI budget as a guaranteed free usage allowance.
+
+Future configuration changes require authorized access.
+
+Enforce singleton and sensible numeric constraints.
+
+## 18. ASSISTANT USAGE LOGS
+
+Implement aggregate assistant_usage_logs.
+
+Support:
+
+- UTC day bucket.
+- AI request count.
+- FAQ interception count.
+- Quota rejection count.
+- Estimated usage units.
+- Updated timestamp.
+
+Use atomic counter updates.
+
+Prevent negative counter values.
+
+Do not store conversation transcripts or raw prompts.
+
+Do not collect actual AI usage during B03.
+
+Document future globally consistent budget reservation requirements for B07.
+
+Distinguish estimated usage from provider-billed usage.
+
+## 19. DATABASE INTEGRITY
+
+Implement appropriate:
+
+- Primary keys.
+- Foreign keys.
+- Unique constraints.
+- NOT NULL constraints.
+- CHECK constraints.
+- Enum-compatible value restrictions.
+- JSON format validation where supported.
+- Valid timestamps.
+- Nonnegative monetary and usage values.
+- Explicit deletion behavior.
+
+Use UTC consistently for persisted timestamps.
+
+Use integer booleans with explicit constraints where appropriate.
+
+Prevent invalid pricing publication combinations.
+
+Prevent invalid administrative role values.
+
+Avoid excessive indexes.
+
+Document query patterns for every important index.
+
+Verify actual local D1 behavior rather than relying only on TypeScript types.
+
+## 20. MIGRATION MANAGEMENT
+
+Create version-controlled SQL migrations.
+
+Use Drizzle Kit generation where appropriate.
+
+Review generated SQL before applying migrations.
+
+Keep one authoritative migration execution strategy compatible with Wrangler and D1.
+
+Apply migrations only to the local database during B03.
+
+Test:
+
+- Fresh database initialization.
+- Sequential migration execution.
+- Repeated migration command execution.
+- Schema constraint enforcement.
+- Preservation of data across supported migration upgrades.
+
+Do not reset databases destructively as a routine migration strategy.
+
+Document forward-only production migration practices, backup requirements and recovery procedures.
+
+Do not promise rollback behavior that D1 does not support.
+
+Never execute a remote migration.
+
+## 21. SAFE SEED DATA
+
+Create deterministic, repeatable local seed operations.
+
+Seed all 14 service pricing rows using actual service identifiers.
+
+For every service:
+
+- starting_price = NULL.
+- pricing_status = unpublished.
+- is_published = false.
+- currency = INR.
+
+Seed the assistant configuration with live AI disabled.
+
+Do not create fake clients, projects, revenue figures or testimonials.
+
+Use synthetic test enquiries only in isolated automated test databases.
+
+Do not persist actual customer information.
+
+Do not create fake production admin identities.
+
+Ensure repeated seed execution does not overwrite future approved commercial data.
+
+Document seed safety boundaries.
+
+## 22. DATABASE CLIENT AND REPOSITORIES
+
+Implement a typed database client using the D1 binding and Drizzle ORM.
+
+Provide focused repositories for:
+
+- Enquiries.
+- Pricing.
+- Admin identity mapping.
+- Audit events.
+- Idempotency.
+- Assistant configuration.
+- Assistant usage counters.
+
+Separate domain logic from transport-specific code where appropriate.
+
+Use parameterized queries.
+
+Avoid unsafe SQL string interpolation.
+
+Return typed results.
+
+Do not expose entire database entities through public responses.
+
+Implement explicit public-safe projections.
+
+Use bounded pagination for future list queries.
+
+Do not implement unrestricted export functionality.
+
+Keep database errors sanitized at API boundaries.
+
+## 23. DATABASE READINESS
+
+Preserve:
+
+GET /api/health
+
+This endpoint represents application liveness.
+
+Implement a separate minimal database readiness check where appropriate.
+
+A possible endpoint is:
+
+GET /api/ready
+
+Return only a minimal readiness status.
+
+Verify required binding availability and a bounded database query.
+
+Do not expose schema details, database names, account IDs, credentials or SQL errors.
+
+Review abuse protection and query cost before making readiness publicly accessible.
+
+Do not misrepresent local database readiness as remote production readiness.
+
+Update the admin security context to report the actual environment-appropriate database state instead of a permanently hardcoded not_provisioned value.
+
+## 24. DATA PRIVACY AND RETENTION
+
+Review existing data governance documentation.
+
+Prepare configurable retention policies for:
+
+- Enquiries.
+- Expired idempotency records.
+- Audit events.
+- Security identifiers.
+- Future customer data.
+
+Do not invent owner-approved retention periods.
+
+Distinguish proposed engineering defaults from approved operational policies.
+
+Implement safe, bounded cleanup repository functions and test them with synthetic records.
+
+Do not enable automatic production deletion schedules.
+
+Prepare future deletion, correction and access request workflows.
+
+Account for legal holds and mandatory record retention where applicable.
+
+Do not collect real personal data during B03.
+
+## 25. DATABASE PERFORMANCE AND COST
+
+Optimize for actual Cloudflare D1 usage characteristics.
+
+Use:
+
+- Appropriate indexes.
+- Bounded result sets.
+- Explicit selected columns.
+- Efficient query patterns.
+- Batched operations where supported.
+- Atomic counter updates.
+
+Avoid unnecessary SELECT * queries and repeated full-table scans.
+
+Inspect query plans for important operations where supported.
+
+Document estimated database operation patterns rather than inventing production performance benchmarks.
+
+Review current official D1 quotas and billing rules.
+
+Do not claim production infrastructure will always remain free.
+
+## 26. AUTOMATED DATABASE TESTS
+
+Use actual local D1 execution for persistence tests.
+
+Preserve B01 and B02 security regression coverage.
+
+Implement meaningful tests covering:
+
+### Schema and Migrations
+
+- Fresh database initialization.
+- Required tables.
+- Migration sequencing.
+- Unique constraints.
+- Foreign key behavior.
+- Invalid enum/status rejection.
+- Invalid currency rejection.
+- Invalid publication-state rejection.
+
+### Enquiries
+
+- Valid synthetic record insertion.
+- Unique reference enforcement.
+- Explicit consent or acknowledgement recording.
+- Invalid status rejection.
+- Private field isolation.
+- Retention filtering.
+
+### Pricing
+
+- Exactly 14 approved service identities.
+- No seeded commercial prices.
+- Unpublished rows excluded from public projections.
+- Internal draft prices excluded.
+- Approved and published fixtures returned correctly.
+- Invalid monetary values rejected.
+- Repeated seed safety.
+
+### Admin Identity
+
+- Stable identity uniqueness.
+- Active identity resolution.
+- Disabled identity rejection.
+- Role constraints.
+- No automatic owner assignment.
+
+### Idempotency
+
+- Atomic initial reservation.
+- Simultaneous duplicate requests.
+- Payload mismatch conflict.
+- In-progress state.
+- Completed result replay.
+- Expired record handling.
+- Failure recovery.
+- Scope isolation.
+
+### Audit and Assistant Configuration
+
+- Sanitized audit persistence.
+- Unauthenticated security event support.
+- Append-only application behavior.
+- Singleton assistant configuration.
+- Live AI disabled by default.
+- Atomic aggregate counter updates.
+- No chat transcript storage.
+
+### Runtime Safety
+
+- Missing database binding.
+- Database failure handling.
+- Sanitized API errors.
+- No production local-adapter fallback.
+- Local-only diagnostic routes.
+- Existing security regression behavior.
+
+Report actual test counts and results.
+
+Do not inflate test counts artificially.
+
+## 27. CI INTEGRATION
+
+Extend the existing GitHub Actions validation workflow.
+
+Use actual committed lockfiles for reproducible installation.
+
+Include:
+
+- Worker type generation.
+- Worker TypeScript verification.
+- Local database migration validation.
+- Database integration tests.
+- Security regression tests.
+- Wrangler dry-run bundling.
+- Frontend TypeScript verification.
+- Frontend production build.
+- Secret and bundle isolation checks.
+
+Do not require cloud credentials.
+
+Do not deploy remotely.
+
+Do not run remote migrations from CI.
+
+Do not claim GitHub Actions execution passed without actual workflow evidence.
+
+## 28. LEGAL AND GOVERNANCE SAFEGUARDS
+
+Preserve the four draft legal policies.
+
+Do not publish policies.
+
+Do not fabricate legal approval, effective dates or business registration.
+
+Review database changes against:
+
+- BACKEND-COMPLIANCE-GATES.md.
+- PRIVACY-AND-DATA-GOVERNANCE-PLAN.md.
+- COMMERCIAL-POLICY-DECISIONS.md.
+
+Document public policy changes required before real database processing begins.
+
+Preserve mandatory consumer rights.
+
+Keep the approved milestone-based refund approach.
+
+Distinguish pseudonymous information from genuinely anonymous information.
+
+Do not treat hashed identifiers as automatically outside privacy obligations.
+
+Before B04 public activation, require approved data notices, appropriate processing basis, retention decisions and secure operational access.
+
+## 29. SECRET AND DATA ISOLATION
+
+Ensure .gitignore protects:
+
+- Local Wrangler state.
+- Local SQLite database files.
+- Private .dev.vars files.
+- Private environment configuration.
+- Database dumps.
+- Backup archives.
+- Private keys.
+- Temporary test artifacts.
+
+Do not commit database files containing records.
+
+Do not commit customer data.
+
+Do not expose internal database code in frontend assets.
+
+Do not commit confidential signed contracts or rate cards.
+
+Keep example configurations safe and free of secrets.
+
+## 30. REQUIRED DOCUMENTATION
+
+Create:
+
+docs/B03-DATABASE-IMPLEMENTATION-REPORT.md
+
+docs/B03-BACKEND-IMPLEMENTATION-CHECKPOINT.md
+
+docs/DATABASE-SCHEMA-REFERENCE.md
+
+docs/DATABASE-MIGRATION-GUIDE.md
+
+docs/DATABASE-DATA-INTEGRITY-AND-RETENTION.md
+
+Update:
+
+docs/DATABASE-SCHEMA-PLAN.md
+
+docs/BACKEND-IMPLEMENTATION-ROADMAP.md
+
+docs/BACKEND-LOCAL-DEVELOPMENT-GUIDE.md
+
+docs/BACKEND-ENVIRONMENT-CONFIGURATION.md
+
+docs/BACKEND-API-CONVENTIONS.md
+
+docs/BACKEND-COMPLIANCE-GATES.md
+
+README.md
+
+Include an accurate entity-relationship diagram using Mermaid or another maintainable text-based format.
+
+Document actual tables, columns, relationships, constraints, indexes, migration commands, repositories, seed rules and privacy boundaries.
+
+Avoid duplicate documentation.
+
+## 31. FINAL VERIFICATION
+
+Run available actual checks:
+
+- Dependency installation.
+- Drizzle schema validation.
+- Migration generation and review.
+- Local D1 migration application.
+- Safe seed execution.
+- Worker environment type generation.
+- Worker TypeScript checking.
+- Backend automated tests.
+- Database persistence and concurrency tests.
+- Wrangler dry-run bundle.
+- Local Worker smoke tests.
+- Dependency security audits.
+- Frontend TypeScript checking.
+- Frontend production build.
+- Existing 58-route Playwright regression suite where executable.
+- Frontend bundle confidentiality audit.
+
+Keep the approved frontend unaffected.
+
+Do not report unexecuted tests as passed.
+
+Record exact commands, outputs and known limitations.
+
+## 32. GITHUB SYNCHRONIZATION
+
+Official repository:
+
+https://github.com/SUVRATECHPVTLTD/suvra-technologies
+
+Suggested commit message:
+
+feat(database): implement local D1 schema, Drizzle migrations and persistent security repositories
+
+Preserve all completed source and documentation changes.
+
+If .git metadata is unavailable, prepare manual Google AI Studio GitHub synchronization.
+
+Do not initialize an unrelated repository.
+
+Do not force push.
+
+Do not change repository visibility.
+
+## 33. FINAL COMPLETION REPORT
+
+Report:
+
+1. Verified B02 baseline.
+2. B02 security corrections completed.
+3. Database architecture implemented.
+4. Actual dependency versions.
+5. Tables created.
+6. Columns and constraints.
+7. Migration files and applied versions.
+8. Local D1 binding status.
+9. Seed data verification.
+10. Repository implementation.
+11. Persistent idempotency guarantees and limitations.
+12. Admin identity mapping status.
+13. Audit persistence status.
+14. Database readiness results.
+15. Automated test counts and actual results.
+16. Frontend regression status.
+17. CI verification status.
+18. Security and privacy findings.
+19. Infrastructure and cost status.
+20. Remaining production activation gates.
+21. GitHub synchronization status.
+22. Recommended B04 scope.
+
+## 34. STRICT STOP CONDITIONS
+
+Do not begin B04 automatically.
+
+Do not activate public enquiry submission.
+
+Do not activate public pricing APIs.
+
+Do not publish commercial prices.
+
+Do not collect actual customer information.
+
+Do not provision remote D1 databases.
+
+Do not deploy remote Workers.
+
+Do not provision R2.
+
+Do not activate Workers AI.
+
+Do not activate payment gateways.
+
+Do not create real admin accounts.
+
+Do not purchase domains.
+
+Do not activate paid services.
+
+Do not enable production indexing.
+
+Do not redesign approved frontend pages.
+
+Do not fabricate test results, legal approvals or infrastructure readiness.
+
+Complete B03 local database implementation, verify persistence, update the checkpoint and stop.
+
+EXECUTE PHASE B03 NOW.

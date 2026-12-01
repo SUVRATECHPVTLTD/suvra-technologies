@@ -23,4 +23,10 @@ workers/**/coverage/
 *.sqlite-wal
 *.sqlite-shm
 *.db
-
+*.sql.gz
+*.sql.zst
+*.dump
+*.bak
+*.age
+*.pem
+*.key

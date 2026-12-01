@@ -16,9 +16,9 @@
 3. **Data Minimization & Validation**:
    - Enforce strict Zod schemas rejecting oversize strings, malformed emails/phones, and unexpected extra JSON keys. Never log raw PII payloads (`name`, `email`, `phone`, `description`) in plaintext console/worker logs.
 4. **Automated Retention Cron**:
-   - Implement scheduled D1 purge/anonymization cron for unconverted enquiries past the approved retention period (`[e.g., 12 months]`).
+   - Implement scheduled D1 purge/anonymization cron for unconverted enquiries past the approved retention period (`PROPOSED_RETENTION_DEFAULTS` in `src/db/repositories/retention.ts` defines a `365`-day engineering default pending formal Owner & Legal sign-off; see `docs/DATABASE-DATA-INTEGRITY-AND-RETENTION.md`).
 5. **Sync Public Privacy Policy**:
-   - Update `src/data/legalPolicies.ts` (`privacy-policy` Sections 03, 04, 06, 09) prior to deployment so visitors never read outdated "no server database" language once D1 is live.
+   - Update `src/data/legalPolicies.ts` (`privacy-policy` Sections 03, 04, 06, 09) prior to deployment so visitors never read outdated "no server database" language once D1 is live. *(Note: Phase B03 implements the `enquiries` consent columns, `retention_until`, `legal_hold`, and `audit_logs` locally; `POST /api/enquiries` remains inactive until Phase B04 and this Gate 1 checklist passes.)*
 
 ---
 

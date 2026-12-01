@@ -1,4 +1,22 @@
+import type { SecurityAuditSink } from '../lib/security/audit';
+
 export type AppEnvironment = 'local' | 'staging' | 'production';
+
+export type DatabaseProvisionState =
+  | 'local_ready'
+  | 'provisioned_ready'
+  | 'not_provisioned'
+  | 'unavailable'
+  | 'invalid_binding';
+
+export type CanonicalRouteId =
+  | 'public.health'
+  | 'public.ready'
+  | 'public.version'
+  | 'diagnostic.verify_request'
+  | 'admin.me'
+  | 'admin.security_context'
+  | 'unknown_route';
 
 export type ApiErrorCode =
   | 'VALIDATION_ERROR'
@@ -12,6 +30,7 @@ export type ApiErrorCode =
   | 'PAYLOAD_TOO_LARGE'
   | 'RATE_LIMITED'
   | 'CONFIG_ERROR'
+  | 'SERVICE_UNAVAILABLE'
   | 'INTERNAL_ERROR';
 
 export interface ApiSuccessResponse<T> {
@@ -46,6 +65,7 @@ export type AdminPermission =
   | 'security:inspect';
 
 export interface AuthenticatedActor {
+  identityId?: string;
   email: string;
   role: AdminRole;
   permissions: readonly AdminPermission[];
@@ -56,6 +76,10 @@ export interface AuthenticatedActor {
 }
 
 export type RouteScope = 'public_meta' | 'public_intake' | 'admin_protected' | 'unknown';
+
+export interface CloudflareRateLimiterBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
 
 export interface WorkerBindings {
   APP_ENV?: string;
@@ -77,6 +101,8 @@ export interface WorkerBindings {
   ADMIN_OWNER_EMAILS?: string;
   ADMIN_EDITOR_EMAILS?: string;
   IP_HASH_SALT?: string;
+  DB?: D1Database;
+  RATE_LIMITER?: CloudflareRateLimiterBinding;
 }
 
 export interface RuntimeConfig {
@@ -105,11 +131,13 @@ export interface AppVariables {
   requestId: string;
   clientCorrelationId?: string;
   routeScope: RouteScope;
+  canonicalRouteId: CanonicalRouteId;
   runtimeConfig: RuntimeConfig;
   rawBodyBytes?: Uint8Array;
   actor?: AuthenticatedActor;
   clientIpHash?: string;
   idempotencyReplayed?: boolean;
+  requestAuditSink?: SecurityAuditSink;
 }
 
 export interface AppContextEnv {

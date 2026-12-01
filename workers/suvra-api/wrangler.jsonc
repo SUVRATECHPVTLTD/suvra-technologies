@@ -8,10 +8,21 @@
     "enabled": true,
     "head_sampling_rate": 1
   },
+  // Local-only D1 emulation binding (Miniflare / wrangler dev --local).
+  // The database_id below is an explicit local-only sentinel — NEVER deploy it remotely.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "suvra-d1-local",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+      "migrations_table": "d1_migrations"
+    }
+  ],
   "vars": {
     "APP_ENV": "local",
     "APP_NAME": "suvra-api",
-    "APP_VERSION": "0.2.0-b02",
+    "APP_VERSION": "0.3.0-b03",
     "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
     "ADMIN_ALLOWED_ORIGINS": "http://localhost:3000",
     "ENABLE_ASSISTANT_AI": "false",
@@ -24,10 +35,12 @@
   "env": {
     "staging": {
       "name": "suvra-api-staging",
+      // Isolated: no local D1 database inherited; remote staging D1 binding provisioned only after compliance gate approval.
+      "d1_databases": [],
       "vars": {
         "APP_ENV": "staging",
         "APP_NAME": "suvra-api",
-        "APP_VERSION": "0.2.0-b02",
+        "APP_VERSION": "0.3.0-b03",
         "ALLOWED_ORIGINS": "",
         "ADMIN_ALLOWED_ORIGINS": "",
         "ENABLE_ASSISTANT_AI": "false",
@@ -40,10 +53,12 @@
     },
     "production": {
       "name": "suvra-api-prod",
+      // Isolated: no local D1 database inherited; remote production D1 binding provisioned only after compliance gate approval.
+      "d1_databases": [],
       "vars": {
         "APP_ENV": "production",
         "APP_NAME": "suvra-api",
-        "APP_VERSION": "0.2.0-b02",
+        "APP_VERSION": "0.3.0-b03",
         "ALLOWED_ORIGINS": "",
         "ADMIN_ALLOWED_ORIGINS": "",
         "ENABLE_ASSISTANT_AI": "false",
@@ -55,11 +70,10 @@
       }
     }
   }
-  // Future Bindings (Deferred to B03/B04/B05 — NOT provisioned in B02):
-  // "d1_databases": [{ "binding": "DB", "database_name": "suvra-d1-staging", "database_id": "<PROVISION_IN_B03>" }],
+  // Future Bindings (Deferred to B05+ — NOT provisioned in B03):
   // "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "suvra-public-media" }],
   // "ai": { "binding": "AI" }
-  // Secrets (configured solely via `wrangler secret put` or local untracked `.dev.vars`):
+  // Rate Limiting binding (`RATE_LIMITER`) & Secrets configured per staging/production deploy rules:
   // TURNSTILE_SECRET_KEY, CLOUDFLARE_ACCESS_AUD, CLOUDFLARE_ACCESS_TEAM_DOMAIN,
   // ADMIN_OWNER_EMAILS, ADMIN_EDITOR_EMAILS, IP_HASH_SALT
 }

@@ -60,8 +60,9 @@ Optional field-level validation issues (added in Phase B02+ write endpoints):
 | `413` | `PAYLOAD_TOO_LARGE` | Request payload exceeds `MAX_BODY_BYTES` (enforced via header & byte stream) |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | Missing or non-JSON `Content-Type` on JSON-only endpoints |
 | `429` | `RATE_LIMITED` | Sliding-window IP-hash quota exceeded (includes `X-RateLimit-*` and `Retry-After`) |
-| `500` | `CONFIG_ERROR` | Missing or unsafe runtime configuration in staging/production (fail-closed) |
+| `500` | `CONFIG_ERROR` | Missing or unsafe runtime configuration or missing D1/rate-limiter bindings in staging/production (fail-closed) |
 | `500` | `INTERNAL_ERROR` | Unexpected runtime failure (sanitized; never leaks stack traces, SQL, or bindings) |
+| `503` | `SERVICE_UNAVAILABLE` | Downstream D1 database readiness check failure (`GET /api/ready`) or identity directory outage |
 
 ---
 
@@ -88,13 +89,15 @@ Optional field-level validation issues (added in Phase B02+ write endpoints):
 
 ---
 
-## 5. B01 + B02 Live Endpoints vs. Deferred Endpoints
+## 5. B01–B03 Live Endpoints vs. Deferred Endpoints
 
 | Endpoint | Phase Status | Contract |
 |---|---|---|
-| `GET /api/health` | **Implemented (`B01`)** | `{ "success": true, "data": { "status": "ok" } }` — rate-limited (`health`), never fabricates `d1Connected` before B03 |
-| `GET /api/version` | **Implemented (`B01/B02`)** | `{ "success": true, "data": { "service", "version", "environment" } }` — zero secret/account leakage |
-| `POST /api/security/verify-request` | **Implemented (`B02`)** | Exercises rate limit, Turnstile verification, `Idempotency-Key`, strict JSON security parser, and Zod validation (no D1 writes) |
-| `GET /api/admin/me` | **Implemented (`B02`)** | Requires Zero Trust JWT + `owner` or `editor` allowlist (`enquiries:read`) |
-| `GET /api/admin/security/context` | **Implemented (`B02`)** | Requires Zero Trust JWT + **`owner` role only** (`security:inspect`) |
-| `POST /api/enquiries`, `GET /api/pricing`, `POST /api/chat`, `/api/admin/enquiries/*` | **Deferred (`B03–B05`)** | Deferred until Cloudflare D1 + Drizzle schema, R2, and Workers AI phases |
+| `GET /api/health` | **Implemented (`B01`)** | `{ "success": true, "data": { "status": "ok" } }` — lightweight liveness probe (`health` rate limit) |
+| `GET /api/ready` | **Implemented (`B03`)** | Executes real `SELECT 1` probe against bound D1 (`200 { "status": "ready", "database": "connected" }`, or `503 SERVICE_UNAVAILABLE` + `DB_READINESS_FAILED` audit event) |
+| `GET /api/version` | **Implemented (`B01/B03`)** | `{ "success": true, "data": { "service", "version", "environment" } }` — zero secret/account leakage |
+| `POST /api/security/verify-request` | **Implemented (`B02/B03`)** | **Local-only diagnostic probe** (`404 NOT_FOUND` in staging/production); exercises rate limit, Turnstile, `D1IdempotencyAdapter` (stripping Turnstile token before fingerprinting), and JSON parser |
+| `GET /api/admin/me` | **Implemented (`B02/B03`)** | Requires Zero Trust JWT (`jose`) + active `admin_identities` / allowlist RBAC (`owner` or `editor`, `enquiries:read`) |
+| `GET /api/admin/security/context` | **Implemented (`B02/B03`)** | Requires Zero Trust JWT + **`owner` role only** (`security:inspect`); dynamically reports live `databaseState` (`'connected'`, `'unavailable'`, `'unbound'`) from `probeDatabaseReadiness()` |
+| `POST /api/enquiries`, `GET /api/pricing`, `POST /api/chat`, `/api/admin/enquiries/*` | **Deferred (`B04–B05`)** | Schemas & repositories ready in B03 D1 layer; HTTP endpoints remain inactive until Phase B04–B05 and `BACKEND-COMPLIANCE-GATES.md` |
+

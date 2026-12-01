@@ -1,5 +1,6 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { ZeroTrustJwtVerifier } from '../lib/auth/jwt';
+import { probeDatabaseReadiness } from '../lib/db/boundary';
 import { jsonErrorResponse } from '../lib/errors';
 import type { SecurityAuditSink } from '../lib/security/audit';
 import { recordSecurityAuditEvent } from '../lib/security/audit';
@@ -11,7 +12,8 @@ import type { AppContextEnv } from '../types/api';
 
 export interface AdminSecurityRoutesDeps {
   jwtVerifier: ZeroTrustJwtVerifier;
-  rateLimiter: RateLimiterAdapter;
+  rateLimiter?: RateLimiterAdapter;
+  resolveRateLimiter?: (c: Context<AppContextEnv>) => RateLimiterAdapter;
   auditSink?: SecurityAuditSink;
 }
 
@@ -19,7 +21,8 @@ export function createAdminSecurityRoutes(deps: AdminSecurityRoutesDeps): Hono<A
   const routes = new Hono<AppContextEnv>();
 
   const rateLimit = createRateLimitMiddleware({
-    adapter: deps.rateLimiter,
+    ...(deps.rateLimiter ? { adapter: deps.rateLimiter } : {}),
+    ...(deps.resolveRateLimiter ? { resolveAdapter: deps.resolveRateLimiter } : {}),
     policy: RATE_LIMIT_POLICIES.admin,
     ...(deps.auditSink ? { auditSink: deps.auditSink } : {}),
   });
@@ -38,6 +41,7 @@ export function createAdminSecurityRoutes(deps: AdminSecurityRoutesDeps): Hono<A
       {
         success: true,
         data: {
+          ...(actor.identityId ? { identityId: actor.identityId } : {}),
           email: actor.email,
           role: actor.role,
           permissions: actor.permissions,
@@ -59,12 +63,17 @@ export function createAdminSecurityRoutes(deps: AdminSecurityRoutesDeps): Hono<A
     async (c) => {
       const config = c.get('runtimeConfig');
       const actor = c.get('actor')!;
+      const dbStatus = await probeDatabaseReadiness(c.env?.DB, config.appEnv);
+      const sink = c.get('requestAuditSink') ?? deps.auditSink;
 
-      await recordSecurityAuditEvent(deps.auditSink, {
+      await recordSecurityAuditEvent(sink, {
         requestId: c.get('requestId'),
+        eventCategory: 'data_access',
         eventType: 'SECURITY_STATUS_INSPECTED',
-        target: '/api/admin/security/context',
+        targetCategory: 'route',
+        target: c.get('canonicalRouteId') ?? 'admin.security_context',
         outcome: 'allow',
+        ...(actor.identityId ? { actorIdentityId: actor.identityId } : {}),
         actorEmail: actor.email,
         actorRole: actor.role,
         ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
@@ -79,7 +88,7 @@ export function createAdminSecurityRoutes(deps: AdminSecurityRoutesDeps): Hono<A
             turnstileEnforced: config.enforceTurnstile,
             adminCorsIsolated: true,
             assistantAiEnabled: config.enableAssistantAi,
-            databaseState: 'not_provisioned',
+            databaseState: dbStatus.state,
             actorRole: actor.role,
           },
         },

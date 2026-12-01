@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { jsonErrorResponse } from '../lib/errors';
 import { parseSecureJsonBody } from '../lib/http/json';
@@ -20,10 +20,13 @@ const SecurityProbeSchema = z
   .strict();
 
 export interface SecurityCheckRoutesDeps {
-  rateLimiter: RateLimiterAdapter;
-  idempotencyAdapter: IdempotencyAdapter;
+  rateLimiter?: RateLimiterAdapter;
+  resolveRateLimiter?: (c: Context<AppContextEnv>) => RateLimiterAdapter;
+  idempotencyAdapter?: IdempotencyAdapter;
+  resolveIdempotencyAdapter?: (c: Context<AppContextEnv>) => IdempotencyAdapter;
   turnstileVerifier: TurnstileVerifier;
   auditSink?: SecurityAuditSink;
+  allowDiagnosticRoutesInIsolatedTest?: boolean;
 }
 
 export function createSecurityCheckRoutes(
@@ -31,9 +34,29 @@ export function createSecurityCheckRoutes(
 ): Hono<AppContextEnv> {
   const routes = new Hono<AppContextEnv>();
 
+  const diagnosticGate = async (c: Context<AppContextEnv>, next: () => Promise<void>) => {
+    const config = c.get('runtimeConfig');
+    const isAllowed =
+      config.appEnv === 'local' || deps.allowDiagnosticRoutesInIsolatedTest === true;
+    if (!isAllowed) {
+      return jsonErrorResponse(c, 404, 'NOT_FOUND', 'Requested API endpoint was not found.');
+    }
+    await next();
+    return;
+  };
+
   const rateLimit = createRateLimitMiddleware({
-    adapter: deps.rateLimiter,
+    ...(deps.rateLimiter ? { adapter: deps.rateLimiter } : {}),
+    ...(deps.resolveRateLimiter ? { resolveAdapter: deps.resolveRateLimiter } : {}),
     policy: RATE_LIMIT_POLICIES.securityCheck,
+    ...(deps.auditSink ? { auditSink: deps.auditSink } : {}),
+  });
+
+  const idempotency = createIdempotencyMiddleware({
+    ...(deps.idempotencyAdapter ? { adapter: deps.idempotencyAdapter } : {}),
+    ...(deps.resolveIdempotencyAdapter
+      ? { resolveAdapter: deps.resolveIdempotencyAdapter }
+      : {}),
     ...(deps.auditSink ? { auditSink: deps.auditSink } : {}),
   });
 
@@ -43,26 +66,26 @@ export function createSecurityCheckRoutes(
     ...(deps.auditSink ? { auditSink: deps.auditSink } : {}),
   });
 
-  const idempotency = createIdempotencyMiddleware({
-    adapter: deps.idempotencyAdapter,
-    ...(deps.auditSink ? { auditSink: deps.auditSink } : {}),
-  });
+  routes.use('/security/verify-request', diagnosticGate);
 
   routes.post(
     '/security/verify-request',
     rateLimit,
-    turnstile,
     idempotency,
+    turnstile,
     async (c) => {
       const payload = await parseSecureJsonBody(c, SecurityProbeSchema, {
         ...(deps.auditSink ? { auditSink: deps.auditSink } : {}),
       });
 
       const requestId = c.get('requestId');
-      await recordSecurityAuditEvent(deps.auditSink, {
+      const sink = c.get('requestAuditSink') ?? deps.auditSink;
+      await recordSecurityAuditEvent(sink, {
         requestId,
+        eventCategory: 'security',
         eventType: 'REQUEST_INTEGRITY_VERIFIED',
-        target: '/api/security/verify-request',
+        targetCategory: 'route',
+        target: c.get('canonicalRouteId') ?? 'diagnostic.verify_request',
         outcome: 'allow',
         ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
       });

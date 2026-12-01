@@ -1,0 +1,94 @@
+import type { InferInsertModel, InferSelectModel } from 'drizzle-orm';
+import type {
+  adminIdentities,
+  assistantConfig,
+  assistantUsageLogs,
+  auditLogs,
+  enquiries,
+  idempotencyKeys,
+  pricingConfigs,
+} from './schema';
+
+export type EnquiryRow = InferSelectModel<typeof enquiries>;
+export type NewEnquiryRow = InferInsertModel<typeof enquiries>;
+
+export interface PublicSafeEnquiryConfirmation {
+  referenceCode: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface AdminEnquirySummary {
+  id: string;
+  referenceCode: string;
+  sourceChannel: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  companyName: string | null;
+  services: string[];
+  projectDescription: string | null;
+  budgetRange: string;
+  timeline: string;
+  lawfulBasis: string;
+  enquiryNoticeAcknowledged: boolean;
+  marketingConsent: boolean;
+  privacyNoticeVersion: string;
+  consentRecordedAt: string | null;
+  status: string;
+  internalNotes: string | null;
+  notificationStatus: string;
+  retentionUntil: string | null;
+  deletionRequestedAt: string | null;
+  legalHold: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PricingConfigRow = InferSelectModel<typeof pricingConfigs>;
+export type NewPricingConfigRow = InferInsertModel<typeof pricingConfigs>;
+
+export interface PublicSafePricingProjection {
+  serviceId: string;
+  pricingType: string;
+  startingPrice: number | null;
+  currency: 'INR';
+  locale: 'en-IN';
+  billingInterval: string;
+  estimatedDuration: string | null;
+  includedDeliverables: string[];
+  exclusions: string[];
+  updatedAt: string;
+}
+
+export type AdminIdentityRow = InferSelectModel<typeof adminIdentities>;
+export type NewAdminIdentityRow = InferInsertModel<typeof adminIdentities>;
+
+export type IdempotencyKeyRow = InferSelectModel<typeof idempotencyKeys>;
+export type NewIdempotencyKeyRow = InferInsertModel<typeof idempotencyKeys>;
+
+export type AuditLogRow = InferSelectModel<typeof auditLogs>;
+export type NewAuditLogRow = InferInsertModel<typeof auditLogs>;
+
+export type AssistantConfigRow = InferSelectModel<typeof assistantConfig>;
+export type NewAssistantConfigRow = InferInsertModel<typeof assistantConfig>;
+
+export interface PublicSafeAssistantConfig {
+  enabled: boolean;
+  aiBackendEnabled: boolean;
+  maxInputChars: number;
+  maxOutputTokens: number;
+  maxSessionAiRequests: number;
+  welcomeMessage: string;
+  fallbackMessage: string;
+}
+
+export type AssistantUsageLogRow = InferSelectModel<typeof assistantUsageLogs>;
+export type NewAssistantUsageLogRow = InferInsertModel<typeof assistantUsageLogs>;
+
+export interface PaginatedResult<T> {
+  items: T[];
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}

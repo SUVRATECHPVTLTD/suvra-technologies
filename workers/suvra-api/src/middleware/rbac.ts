@@ -12,13 +12,15 @@ export function requirePermission(
   return async (c, next) => {
     const actor = c.get('actor');
     const requestId = c.get('requestId');
-    const pathname = new URL(c.req.url).pathname;
+    const canonicalRouteId = c.get('canonicalRouteId') ?? 'unknown_route';
 
     if (!actor) {
-      await recordSecurityAuditEvent(auditSink, {
+      await recordSecurityAuditEvent(c.get('requestAuditSink') ?? auditSink, {
         requestId,
+        eventCategory: 'rbac',
         eventType: 'RBAC_DENIED',
-        target: pathname,
+        targetCategory: 'route',
+        target: canonicalRouteId,
         outcome: 'deny',
         reasonCode: 'MISSING_ACTOR_CONTEXT',
       });
@@ -26,12 +28,15 @@ export function requirePermission(
     }
 
     if (!hasPermission(actor.permissions, permission)) {
-      await recordSecurityAuditEvent(auditSink, {
+      await recordSecurityAuditEvent(c.get('requestAuditSink') ?? auditSink, {
         requestId,
+        eventCategory: 'rbac',
         eventType: 'RBAC_DENIED',
-        target: pathname,
+        targetCategory: 'route',
+        target: canonicalRouteId,
         outcome: 'deny',
         reasonCode: `MISSING_PERMISSION_${permission.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`,
+        ...(actor.identityId ? { actorIdentityId: actor.identityId } : {}),
         actorEmail: actor.email,
         actorRole: actor.role,
         ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),

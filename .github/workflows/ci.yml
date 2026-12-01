@@ -90,8 +90,22 @@ jobs:
       - name: Worker TypeScript typecheck
         run: bun run --cwd workers/suvra-api typecheck
 
-      - name: Run Worker B01 + B02 security & integration tests
+      - name: Verify local D1 migrations apply cleanly and idempotently
+        run: |
+          bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
+          bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
+
+      - name: Verify local D1 baseline seed script is repeatable
+        run: |
+          bun run --cwd workers/suvra-api db:seed:local
+          bun run --cwd workers/suvra-api db:seed:local
+
+      - name: Run Worker B01 + B02 + B03 security & D1 database tests
         run: bun run --cwd workers/suvra-api test
 
-      - name: Verify Wrangler bundle dry-run (validation only, no deploy)
-        run: bun run --cwd workers/suvra-api build && rm -rf workers/suvra-api/dist-check
+      - name: Verify Wrangler bundle dry-run for default and staging envs (no deploy)
+        run: |
+          bun x --cwd workers/suvra-api wrangler deploy --dry-run --env="" --outdir dist-check
+          bun x --cwd workers/suvra-api wrangler deploy --dry-run --env staging --outdir dist-check-staging
+          rm -rf workers/suvra-api/dist-check workers/suvra-api/dist-check-staging
+

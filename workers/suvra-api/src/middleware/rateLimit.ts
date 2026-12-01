@@ -11,7 +11,8 @@ import {
 import type { AppContextEnv } from '../types/api';
 
 export interface RateLimitMiddlewareOptions {
-  adapter: RateLimiterAdapter;
+  adapter?: RateLimiterAdapter;
+  resolveAdapter?: (c: Parameters<MiddlewareHandler<AppContextEnv>>[0]) => RateLimiterAdapter;
   policy: RateLimitPolicy;
   auditSink?: SecurityAuditSink;
   failClosedOnAdapterError?: boolean;
@@ -21,9 +22,18 @@ export function createRateLimitMiddleware(
   options: RateLimitMiddlewareOptions
 ): MiddlewareHandler<AppContextEnv> {
   return async (c, next) => {
+    const adapter = options.resolveAdapter ? options.resolveAdapter(c) : options.adapter;
+    if (!adapter) {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'Rate limiter adapter is not configured for this environment.'
+      );
+    }
+
     const runtimeConfig = c.get('runtimeConfig');
     const requestId = c.get('requestId');
-    const pathname = new URL(c.req.url).pathname;
+    const canonicalRouteId = c.get('canonicalRouteId') ?? 'unknown_route';
 
     let ipHash = c.get('clientIpHash');
     if (!ipHash) {
@@ -36,13 +46,15 @@ export function createRateLimitMiddleware(
 
     let decision;
     try {
-      decision = await options.adapter.consume(bucketKey, options.policy);
+      decision = await adapter.consume(bucketKey, options.policy);
     } catch {
       if (options.failClosedOnAdapterError ?? true) {
-        await recordSecurityAuditEvent(options.auditSink, {
+        await recordSecurityAuditEvent(c.get('requestAuditSink') ?? options.auditSink, {
           requestId,
+          eventCategory: 'security',
           eventType: 'RATE_LIMIT_EXCEEDED',
-          target: pathname,
+          targetCategory: 'route',
+          target: canonicalRouteId,
           outcome: 'error',
           reasonCode: 'RATE_LIMITER_UNAVAILABLE',
           ipHash,
@@ -59,10 +71,12 @@ export function createRateLimitMiddleware(
 
     if (!decision.allowed) {
       c.header('Retry-After', String(decision.retryAfterSeconds));
-      await recordSecurityAuditEvent(options.auditSink, {
+      await recordSecurityAuditEvent(c.get('requestAuditSink') ?? options.auditSink, {
         requestId,
+        eventCategory: 'security',
         eventType: 'RATE_LIMIT_EXCEEDED',
-        target: pathname,
+        targetCategory: 'route',
+        target: canonicalRouteId,
         outcome: 'deny',
         reasonCode: `POLICY_${options.policy.routeGroup.toUpperCase()}`,
         ipHash,

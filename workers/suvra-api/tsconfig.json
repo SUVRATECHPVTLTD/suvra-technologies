@@ -15,6 +15,6 @@
     "noEmit": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "vitest.config.ts", "worker-configuration.d.ts"],
+  "include": ["src/**/*.ts", "tests/**/*.ts", "tests/**/*.d.ts", "vitest.config.ts", "worker-configuration.d.ts"],
   "exclude": ["node_modules", "dist", "dist-check", ".wrangler"]
 }

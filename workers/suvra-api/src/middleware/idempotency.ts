@@ -11,9 +11,30 @@ import {
 import type { AppContextEnv } from '../types/api';
 
 export interface IdempotencyMiddlewareOptions {
-  adapter: IdempotencyAdapter;
+  adapter?: IdempotencyAdapter;
+  resolveAdapter?: (c: Parameters<MiddlewareHandler<AppContextEnv>>[0]) => IdempotencyAdapter;
   auditSink?: SecurityAuditSink;
   ttlMs?: number;
+}
+
+async function ensureRawBodyBytes(
+  c: Parameters<MiddlewareHandler<AppContextEnv>>[0]
+): Promise<Uint8Array | undefined> {
+  const cached = c.get('rawBodyBytes');
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  if (c.req.method === 'GET' || c.req.method === 'HEAD' || c.req.method === 'OPTIONS') {
+    return undefined;
+  }
+
+  const buffer = await c.req.raw.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  if (bytes.byteLength > 0) {
+    c.set('rawBodyBytes', bytes);
+  }
+  return bytes;
 }
 
 export function createIdempotencyMiddleware(
@@ -26,25 +47,49 @@ export function createIdempotencyMiddleware(
       return;
     }
 
-    const requestId = c.get('requestId');
-    const pathname = new URL(c.req.url).pathname;
-    const method = c.req.method.toUpperCase();
-    const ipScope = c.get('clientIpHash') ?? 'global';
-    const scopedKey = `${method}:${pathname}:${ipScope}:${idempotencyKey}`;
+    const adapter = options.resolveAdapter ? options.resolveAdapter(c) : options.adapter;
+    if (!adapter) {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'Persistent idempotency adapter is not configured for this environment.'
+      );
+    }
 
-    const fingerprint = await computeRequestFingerprint(
-      method,
-      pathname,
-      c.get('rawBodyBytes')
+    const requestId = c.get('requestId');
+    const canonicalRouteId = c.get('canonicalRouteId') ?? 'unknown_route';
+    const method = c.req.method.toUpperCase();
+    const actor = c.get('actor');
+    const scopeHash = actor?.identityId
+      ? `actor:${actor.identityId}`
+      : c.get('clientIpHash')
+        ? `ip:${c.get('clientIpHash')}`
+        : 'global';
+    const operation = `${method}:${canonicalRouteId}`;
+    const scopedKey = `${operation}:${scopeHash}:${idempotencyKey}`;
+
+    const rawBodyBytes = await ensureRawBodyBytes(c);
+    const fingerprint = await computeRequestFingerprint(method, operation, rawBodyBytes);
+
+    const outcome = await adapter.begin(
+      scopedKey,
+      fingerprint,
+      options.ttlMs,
+      undefined,
+      {
+        operation,
+        scopeHash,
+        idempotencyKey,
+      }
     );
 
-    const outcome = await options.adapter.begin(scopedKey, fingerprint, options.ttlMs);
-
     if (outcome.status === 'payload_mismatch') {
-      await recordSecurityAuditEvent(options.auditSink, {
+      await recordSecurityAuditEvent(c.get('requestAuditSink') ?? options.auditSink, {
         requestId,
+        eventCategory: 'security',
         eventType: 'IDEMPOTENCY_CONFLICT',
-        target: pathname,
+        targetCategory: 'route',
+        target: canonicalRouteId,
         outcome: 'deny',
         reasonCode: 'PAYLOAD_MISMATCH',
         ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
@@ -57,10 +102,12 @@ export function createIdempotencyMiddleware(
     }
 
     if (outcome.status === 'in_flight') {
-      await recordSecurityAuditEvent(options.auditSink, {
+      await recordSecurityAuditEvent(c.get('requestAuditSink') ?? options.auditSink, {
         requestId,
+        eventCategory: 'security',
         eventType: 'IDEMPOTENCY_CONFLICT',
-        target: pathname,
+        targetCategory: 'route',
+        target: canonicalRouteId,
         outcome: 'deny',
         reasonCode: 'CONCURRENT_IN_FLIGHT',
         ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
@@ -73,10 +120,12 @@ export function createIdempotencyMiddleware(
     }
 
     if (outcome.status === 'replay') {
-      await recordSecurityAuditEvent(options.auditSink, {
+      await recordSecurityAuditEvent(c.get('requestAuditSink') ?? options.auditSink, {
         requestId,
+        eventCategory: 'security',
         eventType: 'IDEMPOTENCY_REPLAYED',
-        target: pathname,
+        targetCategory: 'route',
+        target: canonicalRouteId,
         outcome: 'allow',
         ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
       });
@@ -95,21 +144,22 @@ export function createIdempotencyMiddleware(
       if (status >= 200 && status < 300) {
         const cloned = c.res.clone();
         const bodyText = await cloned.text();
-        await options.adapter.complete(
+        await adapter.complete(
           scopedKey,
           fingerprint,
           {
             status,
             bodyText,
             contentType: cloned.headers.get('Content-Type') || 'application/json',
+            responseRef: `req:${requestId}`,
           },
           options.ttlMs
         );
       } else {
-        await options.adapter.release(scopedKey, fingerprint);
+        await adapter.release(scopedKey, fingerprint, 'failed');
       }
     } catch (err) {
-      await options.adapter.release(scopedKey, fingerprint);
+      await adapter.release(scopedKey, fingerprint, 'failed');
       throw err;
     }
 
