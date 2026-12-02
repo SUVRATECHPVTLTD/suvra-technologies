@@ -3,6 +3,7 @@ import type { CanonicalRouteId, RouteScope } from '../../types/api';
 export interface CanonicalRouteSpec {
   id: CanonicalRouteId;
   path: string;
+  pathPattern?: RegExp;
   scope: RouteScope;
   corsProfile: 'public' | 'admin';
   allowedMethods: readonly string[];
@@ -40,6 +41,24 @@ const CANONICAL_ROUTES: readonly CanonicalRouteSpec[] = [
     allowCredentials: false,
   },
   {
+    id: 'public.enquiries',
+    path: '/api/enquiries',
+    scope: 'public_intake',
+    corsProfile: 'public',
+    allowedMethods: ['POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'X-Request-Id', 'Idempotency-Key', 'CF-Turnstile-Response'],
+    allowCredentials: false,
+  },
+  {
+    id: 'public.contact',
+    path: '/api/contact',
+    scope: 'public_intake',
+    corsProfile: 'public',
+    allowedMethods: ['POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'X-Request-Id', 'Idempotency-Key', 'CF-Turnstile-Response'],
+    allowCredentials: false,
+  },
+  {
     id: 'diagnostic.verify_request',
     path: '/api/security/verify-request',
     scope: 'public_intake',
@@ -67,17 +86,52 @@ const CANONICAL_ROUTES: readonly CanonicalRouteSpec[] = [
     allowedHeaders: ['Content-Type', 'Authorization', 'CF-Access-Jwt-Assertion', 'X-Request-Id'],
     allowCredentials: true,
   },
+  {
+    id: 'admin.enquiries_list',
+    path: '/api/admin/enquiries',
+    scope: 'admin_protected',
+    corsProfile: 'admin',
+    allowedMethods: ['GET', 'HEAD', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'CF-Access-Jwt-Assertion', 'X-Request-Id'],
+    allowCredentials: true,
+  },
+  {
+    id: 'admin.enquiry_status',
+    path: '/api/admin/enquiries/:id/status',
+    pathPattern: /^\/api\/admin\/enquiries\/[^/]+\/status$/,
+    scope: 'admin_protected',
+    corsProfile: 'admin',
+    allowedMethods: ['PATCH', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'CF-Access-Jwt-Assertion', 'X-Request-Id'],
+    allowCredentials: true,
+  },
+  {
+    id: 'admin.enquiry_detail',
+    path: '/api/admin/enquiries/:id',
+    pathPattern: /^\/api\/admin\/enquiries\/[^/]+$/,
+    scope: 'admin_protected',
+    corsProfile: 'admin',
+    allowedMethods: ['GET', 'HEAD', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'CF-Access-Jwt-Assertion', 'X-Request-Id'],
+    allowCredentials: true,
+  },
 ] as const;
 
 export interface RouteLookupOptions {
   allowDiagnosticRoutes: boolean;
 }
 
+function matchRoute(pathname: string): CanonicalRouteSpec | undefined {
+  return CANONICAL_ROUTES.find((route) =>
+    route.pathPattern ? route.pathPattern.test(pathname) : route.path === pathname
+  );
+}
+
 export function resolveCanonicalRoute(
   pathname: string,
   options: RouteLookupOptions
 ): CanonicalRouteSpec | undefined {
-  const matched = CANONICAL_ROUTES.find((route) => route.path === pathname);
+  const matched = matchRoute(pathname);
   if (!matched) {
     return undefined;
   }
@@ -95,7 +149,7 @@ export function resolveCanonicalRouteId(
 }
 
 export function resolveRouteScope(pathname: string): RouteScope {
-  const exact = CANONICAL_ROUTES.find((route) => route.path === pathname);
+  const exact = matchRoute(pathname);
   if (exact) {
     return exact.scope;
   }

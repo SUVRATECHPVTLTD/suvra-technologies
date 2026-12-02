@@ -23,6 +23,14 @@ export type EnquiryChannel = (typeof ENQUIRY_CHANNELS)[number];
 export const ENQUIRY_STATUSES = ['new', 'reviewing', 'contacted', 'archived', 'spam'] as const;
 export type EnquiryStatus = (typeof ENQUIRY_STATUSES)[number];
 
+export const ENQUIRY_STATUS_TRANSITIONS: Record<EnquiryStatus, readonly EnquiryStatus[]> = {
+  new: ['new', 'reviewing', 'contacted', 'archived', 'spam'],
+  reviewing: ['reviewing', 'contacted', 'archived', 'spam'],
+  contacted: ['contacted', 'reviewing', 'archived', 'spam'],
+  archived: ['archived', 'reviewing'],
+  spam: ['spam', 'archived'],
+};
+
 export const ENQUIRY_TIMELINES = [
   'Flexible / Exploratory',
   '4 – 8 Weeks',
@@ -40,6 +48,9 @@ export type LawfulBasis = (typeof LAWFUL_BASES)[number];
 
 export const NOTIFICATION_STATUSES = ['pending', 'sent', 'failed', 'skipped'] as const;
 export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
+
+export const NOTIFICATION_CHANNELS = ['email_founder', 'whatsapp_alert', 'webhook_internal'] as const;
+export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 
 export const PRICING_TYPES = [
   'starting_price',
@@ -79,6 +90,7 @@ export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
 export const AUDIT_TARGET_CATEGORIES = [
   'route',
   'enquiry',
+  'enquiry_notification',
   'pricing',
   'admin_identity',
   'assistant_config',
@@ -106,9 +118,16 @@ export const AUDIT_EVENT_TYPES = [
   'REQUEST_INTEGRITY_VERIFIED',
   'DB_READINESS_FAILED',
   'RETENTION_CLEANUP_EXECUTED',
+  'ENQUIRY_CREATED',
+  'ENQUIRY_DUPLICATE_REPLAYED',
+  'ENQUIRY_ACCESSED',
+  'ENQUIRY_STATUS_UPDATED',
+  'ENQUIRY_NOTIFICATION_FAILED',
+  'ENQUIRY_RETENTION_CLEANUP',
 ] as const;
 
 export const PRIVACY_NOTICE_DEFAULT_VERSION = 'v0.2.0-draft';
+export const LOCAL_TEST_PRIVACY_NOTICE_VERSION = 'b04-local-test-v1';
 
 export const PRICING_CURRENCY = 'INR' as const;
 export const PRICING_LOCALE = 'en-IN' as const;

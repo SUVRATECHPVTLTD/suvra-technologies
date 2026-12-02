@@ -1,6 +1,6 @@
-import { and, count, eq, lte } from 'drizzle-orm';
+import { and, count, eq, inArray, lte, or, sql } from 'drizzle-orm';
 import type { SuvraDatabase } from '../client';
-import { auditLogs, enquiries, idempotencyKeys } from '../schema';
+import { auditLogs, enquiries, enquiryNotifications, idempotencyKeys } from '../schema';
 import { createAuditLogsRepository } from './auditLogsRepository';
 import { createEnquiriesRepository } from './enquiriesRepository';
 import { createIdempotencyRepository } from './idempotencyRepository';
@@ -35,6 +35,7 @@ export interface RetentionCleanupReport {
   eligibleOrPurged: {
     idempotencyKeys: number;
     enquiries: number;
+    enquiryNotifications: number;
     auditLogs: number;
   };
 }
@@ -42,6 +43,44 @@ export interface RetentionCleanupReport {
 function subtractDaysIso(nowIso: string, days: number): string {
   const ms = Date.parse(nowIso) - days * 86_400_000;
   return new Date(ms).toISOString();
+}
+
+async function purgeObsoleteNotifications(
+  db: SuvraDatabase,
+  cutoffIso: string,
+  limit: number
+): Promise<{ purgedCount: number }> {
+  const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 50);
+  const candidates = await db
+    .select({ id: enquiryNotifications.id })
+    .from(enquiryNotifications)
+    .innerJoin(enquiries, eq(enquiryNotifications.enquiryId, enquiries.id))
+    .where(
+      and(
+        eq(enquiries.legalHold, 0),
+        lte(enquiryNotifications.updatedAt, cutoffIso),
+        or(
+          inArray(enquiryNotifications.status, ['sent', 'skipped']),
+          and(
+            eq(enquiryNotifications.status, 'failed'),
+            sql`${enquiryNotifications.attemptCount} >= ${enquiryNotifications.maxAttempts}`
+          )
+        )
+      )
+    )
+    .limit(safeLimit);
+
+  if (candidates.length === 0) {
+    return { purgedCount: 0 };
+  }
+
+  const ids = candidates.map((c) => c.id);
+  const deleted = await db
+    .delete(enquiryNotifications)
+    .where(inArray(enquiryNotifications.id, ids))
+    .returning({ id: enquiryNotifications.id });
+
+  return { purgedCount: deleted.length };
 }
 
 export async function runBoundedRetentionCleanup(
@@ -59,7 +98,7 @@ export async function runBoundedRetentionCleanup(
     subtractDaysIso(nowIso, PROPOSED_RETENTION_DEFAULTS.auditLogRetentionDays);
 
   if (dryRun) {
-    const [idemCountRow, enquiryCountRow, auditCountRow] = await db.batch([
+    const [idemCountRow, enquiryCountRow, notificationCountRow, auditCountRow] = await db.batch([
       db
         .select({ total: count() })
         .from(idempotencyKeys)
@@ -68,6 +107,23 @@ export async function runBoundedRetentionCleanup(
         .select({ total: count() })
         .from(enquiries)
         .where(and(eq(enquiries.legalHold, 0), lte(enquiries.retentionUntil, enquiryCutoffIso))),
+      db
+        .select({ total: count() })
+        .from(enquiryNotifications)
+        .innerJoin(enquiries, eq(enquiryNotifications.enquiryId, enquiries.id))
+        .where(
+          and(
+            eq(enquiries.legalHold, 0),
+            lte(enquiryNotifications.updatedAt, enquiryCutoffIso),
+            or(
+              inArray(enquiryNotifications.status, ['sent', 'skipped']),
+              and(
+                eq(enquiryNotifications.status, 'failed'),
+                sql`${enquiryNotifications.attemptCount} >= ${enquiryNotifications.maxAttempts}`
+              )
+            )
+          )
+        ),
       db
         .select({ total: count() })
         .from(auditLogs)
@@ -80,6 +136,7 @@ export async function runBoundedRetentionCleanup(
       eligibleOrPurged: {
         idempotencyKeys: idemCountRow[0]?.total ?? 0,
         enquiries: enquiryCountRow[0]?.total ?? 0,
+        enquiryNotifications: notificationCountRow[0]?.total ?? 0,
         auditLogs: auditCountRow[0]?.total ?? 0,
       },
     };
@@ -89,14 +146,25 @@ export async function runBoundedRetentionCleanup(
   const enquiriesRepo = createEnquiriesRepository(db);
   const auditLogsRepo = createAuditLogsRepository(db);
 
+  // Purge obsolete notifications before deleting parent enquiries so accurate pre-cascade counts are recorded
+  const notificationResult = await purgeObsoleteNotifications(db, enquiryCutoffIso, maxBatch);
   const [idemResult, enquiryResult, auditResult] = await Promise.all([
     idempotencyRepo.purgeExpired(idempotencyCutoffIso, maxBatch),
     enquiriesRepo.purgeExpiredEligible(enquiryCutoffIso, maxBatch),
     auditLogsRepo.purgeOlderThan(auditCutoffIso, maxBatch),
   ]);
 
+  const requestId = options.requestId ?? crypto.randomUUID();
+  const auditMetadata = {
+    purgedIdempotencyKeys: idemResult.purgedCount,
+    purgedEnquiries: enquiryResult.purgedCount,
+    purgedEnquiryNotifications: notificationResult.purgedCount,
+    purgedAuditLogs: auditResult.purgedCount,
+    batchCap: maxBatch,
+  };
+
   await auditLogsRepo.append({
-    requestId: options.requestId ?? crypto.randomUUID(),
+    requestId,
     eventCategory: 'system',
     eventType: 'RETENTION_CLEANUP_EXECUTED',
     actorIdentityId: options.actorIdentityId ?? null,
@@ -105,14 +173,29 @@ export async function runBoundedRetentionCleanup(
     targetCategory: 'database',
     targetId: 'retention_cleanup',
     outcome: 'allow',
-    metadata: {
-      purgedIdempotencyKeys: idemResult.purgedCount,
-      purgedEnquiries: enquiryResult.purgedCount,
-      purgedAuditLogs: auditResult.purgedCount,
-      batchCap: maxBatch,
-    },
+    metadata: auditMetadata,
     createdAt: nowIso,
   });
+
+  if (enquiryResult.purgedCount > 0 || notificationResult.purgedCount > 0) {
+    await auditLogsRepo.append({
+      requestId,
+      eventCategory: 'system',
+      eventType: 'ENQUIRY_RETENTION_CLEANUP',
+      actorIdentityId: options.actorIdentityId ?? null,
+      actorEmail: options.actorEmail ?? null,
+      actorRole: options.actorRole ?? null,
+      targetCategory: 'enquiry',
+      targetId: 'enquiry_retention_cleanup',
+      outcome: 'allow',
+      metadata: {
+        purgedEnquiries: enquiryResult.purgedCount,
+        purgedEnquiryNotifications: notificationResult.purgedCount,
+        batchCap: maxBatch,
+      },
+      createdAt: nowIso,
+    });
+  }
 
   return {
     dryRun: false,
@@ -120,6 +203,7 @@ export async function runBoundedRetentionCleanup(
     eligibleOrPurged: {
       idempotencyKeys: idemResult.purgedCount,
       enquiries: enquiryResult.purgedCount,
+      enquiryNotifications: notificationResult.purgedCount,
       auditLogs: auditResult.purgedCount,
     },
   };

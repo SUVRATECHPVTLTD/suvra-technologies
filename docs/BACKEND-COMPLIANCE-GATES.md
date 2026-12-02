@@ -18,7 +18,7 @@
 4. **Automated Retention Cron**:
    - Implement scheduled D1 purge/anonymization cron for unconverted enquiries past the approved retention period (`PROPOSED_RETENTION_DEFAULTS` in `src/db/repositories/retention.ts` defines a `365`-day engineering default pending formal Owner & Legal sign-off; see `docs/DATABASE-DATA-INTEGRITY-AND-RETENTION.md`).
 5. **Sync Public Privacy Policy**:
-   - Update `src/data/legalPolicies.ts` (`privacy-policy` Sections 03, 04, 06, 09) prior to deployment so visitors never read outdated "no server database" language once D1 is live. *(Note: Phase B03 implements the `enquiries` consent columns, `retention_until`, `legal_hold`, and `audit_logs` locally; `POST /api/enquiries` remains inactive until Phase B04 and this Gate 1 checklist passes.)*
+   - Update `src/data/legalPolicies.ts` (`privacy-policy` Sections 02, 04, 08, 10, 13) prior to production deployment so visitors never read outdated "no server database" language once D1 is live. *(Note: Phase B04 implements the local D1 intake pipeline, inline Privacy Notice, separate `processing_consent` / `marketing_consent`, `enquiry_notifications` outbox, and bounded retention locally; public intake remains disabled by default via `ENABLE_ENQUIRY_INTAKE="false"` and `VITE_ENABLE_ENQUIRY_API="false"` until formal Founder & Legal Counsel sign-off.)*
 
 ---
 

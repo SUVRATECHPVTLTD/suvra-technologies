@@ -27,14 +27,6 @@ function extractCookieToken(cookieHeader: string | undefined, name: string): str
   return undefined;
 }
 
-function extractAccessToken(headers: Headers): string | undefined {
-  const headerToken = headers.get('CF-Access-Jwt-Assertion')?.trim();
-  if (headerToken) {
-    return headerToken;
-  }
-  return extractCookieToken(headers.get('Cookie') ?? undefined, 'CF_Authorization');
-}
-
 function isMissingTableError(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
   return /no such table:\s*admin_identities/i.test(message);
@@ -60,6 +52,23 @@ export function createZeroTrustAuthMiddleware(
         }
 
         try {
+          if (isValidD1DatabaseBinding(c.env?.DB)) {
+            try {
+              const identitiesRepo = createAdminIdentitiesRepository(createDatabaseClient(c.env.DB));
+              const persistedByEmail = await identitiesRepo.findByEmail(config.devAuthEmail);
+              if (persistedByEmail && !persistedByEmail.isActive) {
+                throw new ApiError(403, 'FORBIDDEN', 'Admin identity has been deactivated.');
+              }
+            } catch (dbErr) {
+              if (dbErr instanceof ApiError) {
+                throw dbErr;
+              }
+              if (!isMissingTableError(dbErr)) {
+                throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Admin identity directory check failed.');
+              }
+            }
+          }
+
           const role = resolveAdminRole(config.devAuthEmail, config);
           const actor: AuthenticatedActor = {
             email: config.devAuthEmail,
@@ -107,7 +116,12 @@ export function createZeroTrustAuthMiddleware(
       }
     }
 
-    const token = extractAccessToken(c.req.raw.headers);
+    const headerToken = c.req.raw.headers.get('CF-Access-Jwt-Assertion')?.trim();
+    const cookieToken = extractCookieToken(
+      c.req.raw.headers.get('Cookie') ?? undefined,
+      'CF_Authorization'
+    );
+    const token = headerToken || cookieToken;
     if (!token) {
       await recordSecurityAuditEvent(auditSink, {
         requestId,
@@ -122,29 +136,75 @@ export function createZeroTrustAuthMiddleware(
       throw new ApiError(401, 'UNAUTHORIZED', 'Cloudflare Access authentication assertion is required.');
     }
 
+    const isMutatingMethod = !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method.toUpperCase());
+    if (isMutatingMethod) {
+      const secFetchSite = c.req.header('Sec-Fetch-Site')?.trim().toLowerCase();
+      const origin = c.req.header('Origin')?.trim();
+      const missingCookieOrigin = !headerToken && Boolean(cookieToken) && (!origin || !config.adminAllowedOrigins.includes(origin));
+
+      if (secFetchSite === 'cross-site' || missingCookieOrigin) {
+        await recordSecurityAuditEvent(auditSink, {
+          requestId,
+          eventCategory: 'security',
+          eventType: 'AUTH_FAILURE',
+          targetCategory: 'route',
+          target: canonicalRouteId,
+          outcome: 'deny',
+          reasonCode: secFetchSite === 'cross-site' ? 'CSRF_CROSS_SITE_BLOCKED' : 'CSRF_ORIGIN_REQUIRED',
+          ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
+        });
+        throw new ApiError(
+          403,
+          'FORBIDDEN',
+          'Cross-site or unverified origin admin state mutation is not permitted.'
+        );
+      }
+    }
+
     try {
       const claims = await options.jwtVerifier.verify(token, config);
       let role: AdminRole | undefined;
       let identityId: string | undefined;
 
-      if (claims.sub && config.cloudflareAccessTeamDomain && isValidD1DatabaseBinding(c.env?.DB)) {
+      if (isValidD1DatabaseBinding(c.env?.DB)) {
         try {
           const identitiesRepo = createAdminIdentitiesRepository(createDatabaseClient(c.env.DB));
-          const persisted = await identitiesRepo.findBySubject({
-            provider: 'cloudflare_access',
-            issuer: config.cloudflareAccessTeamDomain,
-            providerSubject: claims.sub,
-          });
+          const persistedBySubject =
+            claims.sub && config.cloudflareAccessTeamDomain
+              ? await identitiesRepo.findBySubject({
+                  provider: 'cloudflare_access',
+                  issuer: config.cloudflareAccessTeamDomain,
+                  providerSubject: claims.sub,
+                })
+              : null;
 
-          if (persisted) {
-            if (!persisted.isActive) {
+          if (persistedBySubject) {
+            if (!persistedBySubject.isActive) {
               throw new ApiError(403, 'FORBIDDEN', 'Admin identity has been deactivated.');
             }
-            if (persisted.verifiedEmail.toLowerCase() !== claims.email.toLowerCase()) {
+            if (persistedBySubject.verifiedEmail.toLowerCase() !== claims.email.toLowerCase()) {
               throw new ApiError(403, 'FORBIDDEN', 'Admin identity email does not match registered binding.');
             }
-            role = persisted.role;
-            identityId = persisted.identityId;
+            role = persistedBySubject.role;
+            identityId = persistedBySubject.identityId;
+          } else {
+            const persistedByEmail = await identitiesRepo.findByEmail(claims.email);
+            if (persistedByEmail) {
+              if (!persistedByEmail.isActive) {
+                throw new ApiError(403, 'FORBIDDEN', 'Admin identity has been deactivated.');
+              }
+              if (
+                config.cloudflareAccessTeamDomain &&
+                persistedByEmail.issuer !== config.cloudflareAccessTeamDomain
+              ) {
+                throw new ApiError(403, 'FORBIDDEN', 'Admin identity issuer does not match configuration.');
+              }
+              if (claims.sub && persistedByEmail.providerSubject !== claims.sub) {
+                throw new ApiError(403, 'FORBIDDEN', 'Admin identity subject does not match registered binding.');
+              }
+              role = persistedByEmail.role;
+              identityId = persistedByEmail.identityId;
+            }
           }
         } catch (dbErr) {
           if (dbErr instanceof ApiError) {

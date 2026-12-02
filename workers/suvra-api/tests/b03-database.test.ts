@@ -93,6 +93,7 @@ describe('Suvra API Worker — B03 D1 Database, Drizzle ORM, Constraints & Persi
       'assistant_usage_logs',
       'audit_logs',
       'enquiries',
+      'enquiry_notifications',
       'idempotency_keys',
       'pricing_configs',
     ]);

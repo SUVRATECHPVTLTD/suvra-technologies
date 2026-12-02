@@ -21,8 +21,16 @@ export {
   clampPagination,
   createEnquiriesRepository,
   type CreateEnquiryInput,
+  type UpdateEnquiryStatusConcurrencyInput,
+  type UpdateEnquiryStatusConcurrencyOutcome,
   type UpdateEnquiryStatusInput,
 } from './enquiriesRepository';
+export {
+  D1EnquiryTransactionService,
+  ENQUIRY_INTAKE_OPERATION,
+  type SubmitAtomicEnquiryParams,
+  type SubmitAtomicEnquiryResult,
+} from './enquiryTransactionService';
 export {
   createIdempotencyRepository,
   D1IdempotencyAdapter,

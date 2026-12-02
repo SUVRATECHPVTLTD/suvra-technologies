@@ -47,7 +47,13 @@ export const auditLogs = sqliteTable(
         'SECURITY_STATUS_INSPECTED',
         'REQUEST_INTEGRITY_VERIFIED',
         'DB_READINESS_FAILED',
-        'RETENTION_CLEANUP_EXECUTED'
+        'RETENTION_CLEANUP_EXECUTED',
+        'ENQUIRY_CREATED',
+        'ENQUIRY_DUPLICATE_REPLAYED',
+        'ENQUIRY_ACCESSED',
+        'ENQUIRY_STATUS_UPDATED',
+        'ENQUIRY_NOTIFICATION_FAILED',
+        'ENQUIRY_RETENTION_CLEANUP'
       )`
     ),
     check(
@@ -60,7 +66,7 @@ export const auditLogs = sqliteTable(
     ),
     check(
       'chk_audit_logs_target_category',
-      sql`${table.targetCategory} IN ('route', 'enquiry', 'pricing', 'admin_identity', 'assistant_config', 'idempotency', 'database', 'system')`
+      sql`${table.targetCategory} IN ('route', 'enquiry', 'enquiry_notification', 'pricing', 'admin_identity', 'assistant_config', 'idempotency', 'database', 'system')`
     ),
     check('chk_audit_logs_target_id_len', sql`length(${table.targetId}) BETWEEN 1 AND 128`),
     check('chk_audit_logs_outcome', sql`${table.outcome} IN ('allow', 'deny', 'error')`),

@@ -37,3 +37,21 @@ export function getB03PersistencePhaseStatus(): PersistencePhaseStatus {
     r2AndWorkersAi: 'deferred_to_b05',
   };
 }
+
+export interface EnquiryPhaseStatus {
+  publicEnquiryIntake: 'implemented_b04_local_gated';
+  atomicD1IdempotencyTransaction: 'implemented_b04';
+  adminLeadManagementApi: 'implemented_b04_backend_only';
+  notificationOutboxNoopLocal: 'implemented_b04_local_noop';
+  productionDataCollection: 'disabled_pending_compliance_gates';
+}
+
+export function getB04EnquiryPhaseStatus(): EnquiryPhaseStatus {
+  return {
+    publicEnquiryIntake: 'implemented_b04_local_gated',
+    atomicD1IdempotencyTransaction: 'implemented_b04',
+    adminLeadManagementApi: 'implemented_b04_backend_only',
+    notificationOutboxNoopLocal: 'implemented_b04_local_noop',
+    productionDataCollection: 'disabled_pending_compliance_gates',
+  };
+}

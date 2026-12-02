@@ -43,8 +43,11 @@ bun run --cwd workers/suvra-api db:seed:local
 # 4. Run Worker bundle dry-run check (no remote deployment)
 bun run --cwd workers/suvra-api build
 
-# 5. Run local Worker dev server on port 8787
+# Run local Worker dev server on port 8787 (intake disabled by default)
 bun run --cwd workers/suvra-api dev
+
+# Optional local-only intake test override (never enable in default wrangler.jsonc)
+bun x --cwd workers/suvra-api wrangler dev --port 8787 --local --var ENABLE_ENQUIRY_INTAKE:true
 ```
 
 ---
@@ -58,6 +61,7 @@ curl -i http://127.0.0.1:8787/api/health
 curl -i http://127.0.0.1:8787/api/ready
 curl -i http://127.0.0.1:8787/api/version
 curl -i http://127.0.0.1:8787/api/admin/me           # Expect HTTP 401 UNAUTHORIZED (Zero Trust required)
+curl -i http://127.0.0.1:8787/api/admin/enquiries    # Expect HTTP 401 UNAUTHORIZED
 curl -i -H "Origin: https://evil.example" http://127.0.0.1:8787/api/admin/me  # Expect HTTP 403 FORBIDDEN
 curl -i -X POST http://127.0.0.1:8787/api/security/verify-request \
   -H "Content-Type: application/json" \
@@ -65,6 +69,15 @@ curl -i -X POST http://127.0.0.1:8787/api/security/verify-request \
   -d '{"probe":"local-smoke"}'                       # Expect HTTP 200 (replay returns X-Idempotency-Replayed: true)
 curl -i -X POST http://127.0.0.1:8787/api/health      # Expect HTTP 405 METHOD_NOT_ALLOWED
 curl -i http://127.0.0.1:8787/api/does-not-exist       # Expect HTTP 404 NOT_FOUND
+
+# With --var ENABLE_ENQUIRY_INTAKE:true (expect HTTP 503 when disabled):
+curl -i -X POST http://127.0.0.1:8787/api/enquiries \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: smoke-enq-0001" \
+  -d '{"sourceChannel":"start_project","fullName":"Local Tester","email":"tester@example.in","services":["website-development"],"budgetRange":"Custom Pricing — Request a Quote","timeline":"Flexible / Exploratory","enquiryNoticeAcknowledged":true,"processingConsent":true,"privacyNoticeVersion":"b04-local-test-v1"}'
+
+# End-to-end Playwright integration check (frontend VITE_ENABLE_ENQUIRY_API=true + local Worker + D1)
+node scripts/verify-b04-e2e.mjs
 ```
 
 ---
@@ -73,5 +86,5 @@ curl -i http://127.0.0.1:8787/api/does-not-exist       # Expect HTTP 404 NOT_FOU
 
 - **Missing `ALLOWED_ORIGINS` or `DB` / `RATE_LIMITER` in Staging/Prod Tests**: `src/config/env.ts` and `src/app.ts` intentionally fail closed (`500 CONFIG_ERROR`) if `APP_ENV` is `'staging'` or `'production'` with blank/wildcard `ALLOWED_ORIGINS`, missing Turnstile/Zero Trust/Owner RBAC settings, or unbound `DB` / `RATE_LIMITER`. Local dev (`APP_ENV="local"`) uses local D1 (`suvra-d1-local`) and local rate-limiter fallback.
 - **Root `tsc --noEmit` vs. Worker `typecheck`**: Root `tsconfig.json` compiles `src/` (React/DOM), while `workers/suvra-api/tsconfig.json` compiles Worker code against `worker-configuration.d.ts`. Keep both checks passing independently.
-- **No Cloud Provisioning in B01–B03**: All D1 migrations (`wrangler d1 migrations apply DB --local`) and seeds execute strictly against Miniflare/Wrangler local SQLite. Do not run `wrangler deploy`, remote `wrangler d1 create`, or `wrangler r2 bucket create` without authorization.
+- **No Cloud Provisioning in B01–B04**: All D1 migrations (`wrangler d1 migrations apply DB --local`), baseline seeds, and synthetic enquiry E2E tests execute strictly against Miniflare/Wrangler local SQLite (`ENABLE_ENQUIRY_INTAKE="false"` and `VITE_ENABLE_ENQUIRY_API="false"` by default). Do not run `wrangler deploy`, remote `wrangler d1 create`, or `wrangler r2 bucket create` without authorization.
 

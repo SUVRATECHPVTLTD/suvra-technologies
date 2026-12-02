@@ -13,9 +13,14 @@ export type CanonicalRouteId =
   | 'public.health'
   | 'public.ready'
   | 'public.version'
+  | 'public.enquiries'
+  | 'public.contact'
   | 'diagnostic.verify_request'
   | 'admin.me'
   | 'admin.security_context'
+  | 'admin.enquiries_list'
+  | 'admin.enquiry_detail'
+  | 'admin.enquiry_status'
   | 'unknown_route';
 
 export type ApiErrorCode =
@@ -77,6 +82,8 @@ export interface AuthenticatedActor {
 
 export type RouteScope = 'public_meta' | 'public_intake' | 'admin_protected' | 'unknown';
 
+export type PublicProcessingBasis = 'consent' | 'pre_contractual_request';
+
 export interface CloudflareRateLimiterBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
@@ -88,6 +95,10 @@ export interface WorkerBindings {
   ALLOWED_ORIGINS?: string;
   ADMIN_ALLOWED_ORIGINS?: string;
   ENABLE_ASSISTANT_AI?: string;
+  ENABLE_ENQUIRY_INTAKE?: string;
+  ENQUIRY_PROCESSING_BASIS?: string;
+  ALLOWED_PRIVACY_NOTICE_VERSIONS?: string;
+  ENQUIRY_RETENTION_DAYS?: string;
   MAX_BODY_BYTES?: string;
   ENFORCE_TURNSTILE?: string;
   ENABLE_DEV_TURNSTILE_BYPASS?: string;
@@ -112,6 +123,10 @@ export interface RuntimeConfig {
   allowedOrigins: readonly string[];
   adminAllowedOrigins: readonly string[];
   enableAssistantAi: boolean;
+  enableEnquiryIntake: boolean;
+  enquiryProcessingBasis: PublicProcessingBasis;
+  allowedPrivacyNoticeVersions: readonly string[];
+  enquiryRetentionDays?: number;
   maxBodyBytes: number;
   enforceTurnstile: boolean;
   enableDevTurnstileBypass: boolean;

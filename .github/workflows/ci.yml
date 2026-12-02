@@ -18,20 +18,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: '22'
-          cache: 'npm'
+          bun-version: latest
 
       - name: Install frontend dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
 
       - name: Frontend TypeScript typecheck
-        run: npm run lint
+        run: bun run lint
 
       - name: Production Vite build
-        run: npm run build
+        run: bun run build
 
       - name: Verify no unpublished draft pricing, backend code, or secrets leaked in dist
         run: |
@@ -43,11 +42,14 @@ jobs:
             echo "ERROR: Forbidden copy pattern found in production JS bundle!"
             exit 1
           fi
-          if grep -rnE "TURNSTILE_SECRET_KEY|CLOUDFLARE_ACCESS_AUD|suvra-api" dist/assets/*.js; then
+          if grep -rnE "TURNSTILE_SECRET_KEY|CLOUDFLARE_ACCESS_AUD|suvra-api|ENABLE_ENQUIRY_INTAKE" dist/assets/*.js; then
             echo "ERROR: Backend-only configuration identifier leaked into frontend JS bundle!"
             exit 1
           fi
           echo "Frontend bundle confidentiality and isolation checks passed."
+
+      - name: Audit frontend production dependencies
+        run: bun audit --prod --audit-level=moderate
 
   verify-backend:
     name: Worker Security, Typecheck, Tests & Dry-Run Bundle
@@ -100,7 +102,7 @@ jobs:
           bun run --cwd workers/suvra-api db:seed:local
           bun run --cwd workers/suvra-api db:seed:local
 
-      - name: Run Worker B01 + B02 + B03 security & D1 database tests
+      - name: Run Worker B01-B04 security, D1 & enquiry integration tests
         run: bun run --cwd workers/suvra-api test
 
       - name: Verify Wrangler bundle dry-run for default and staging envs (no deploy)

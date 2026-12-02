@@ -2,8 +2,8 @@
 
 **Engine**: Cloudflare D1 (Distributed SQLite)  
 **ORM / Schema Layer**: Drizzle ORM (`drizzle-orm/sqlite-core` `0.45.4`)  
-**Migration Baseline**: `workers/suvra-api/migrations/0000_friendly_excalibur.sql`  
-**Phase Status**: **Phase B03 Verified Locally** (Local D1 + Miniflare D1 Test Suite; Remote Cloudflare D1 provisioning deferred until post-B03 cloud cutover).
+**Migration Baseline**: `workers/suvra-api/migrations/0000_friendly_excalibur.sql` + `workers/suvra-api/migrations/0001_true_kulan_gath.sql`  
+**Phase Status**: **Phase B04 Verified Locally** (`8` tables in Local D1 + Miniflare D1 Test Suite; Remote Cloudflare D1 provisioning remains deferred until founder-authorized cloud cutover).
 
 ---
 
@@ -86,6 +86,7 @@ erDiagram
     text timeline
     text lawful_basis
     integer enquiry_notice_acknowledged
+    integer processing_consent
     integer marketing_consent
     text privacy_notice_version
     text consent_recorded_at
@@ -93,9 +94,25 @@ erDiagram
     text internal_notes
     text ip_hash
     text notification_status
+    integer version
     text retention_until
     text deletion_requested_at
     integer legal_hold
+    text created_at
+    text updated_at
+  }
+
+  enquiry_notifications {
+    text id PK
+    text enquiry_id FK
+    text channel
+    text status
+    integer attempt_count
+    integer max_attempts
+    text next_retry_at
+    text provider_ref
+    text last_error_code
+    text dedupe_key UK
     text created_at
     text updated_at
   }
@@ -108,6 +125,7 @@ erDiagram
     text scope_hash
     text request_fingerprint
     text status
+    text reservation_token
     integer response_status
     text response_content_type
     text response_ref
@@ -129,6 +147,7 @@ erDiagram
   admin_identities ||--o{ pricing_configs : "updated_by_identity_id (SET NULL)"
   admin_identities ||--o{ assistant_config : "updated_by_identity_id (SET NULL)"
   admin_identities ||--o{ audit_logs : "actor_identity_id (SET NULL)"
+  enquiries ||--o{ enquiry_notifications : "enquiry_id (CASCADE)"
 ```
 
 ---
@@ -147,19 +166,21 @@ Stores customer project enquiries with explicit privacy consent metadata, legal 
   - `email` (`TEXT NOT NULL`): Lowercased email (`length BETWEEN 5 AND 160`).
   - `phone` (`TEXT`): Nullable (`length BETWEEN 7 AND 32` when non-null).
   - `company_name` (`TEXT`): Nullable (`length <= 160`).
-  - `services_json` (`TEXT NOT NULL`): Valid JSON array with at least 1 entry (`json_valid = 1 AND json_type = 'array' AND json_array_length >= 1`).
+  - `services_json` (`TEXT NOT NULL`): Valid JSON array (`json_valid = 1 AND json_type = 'array'`); requires `>= 1` entry for `'start_project'` and permits `>= 0` entries for `'contact_page' | 'contact_quick'`.
   - `project_description` (`TEXT`): Nullable (`length BETWEEN 15 AND 4000` when non-null).
   - `budget_range` (`TEXT NOT NULL`): INR range label (`length BETWEEN 2 AND 120`).
   - `timeline` (`TEXT NOT NULL`): `length BETWEEN 2 AND 80`.
-  - `lawful_basis` (`TEXT NOT NULL`): `'consent' | 'pre_contractual_request' | 'legitimate_interest'`.
+  - `lawful_basis` (`TEXT NOT NULL`): Server-determined `'consent' | 'pre_contractual_request' | 'legitimate_interest'`.
   - `enquiry_notice_acknowledged` (`INTEGER NOT NULL`): Boolean `0 | 1`.
+  - `processing_consent` (`INTEGER NOT NULL DEFAULT 0`): Boolean `0 | 1` (`chk_enquiries_processing_consent`).
   - `marketing_consent` (`INTEGER NOT NULL DEFAULT 0`): Boolean `0 | 1`.
-  - `privacy_notice_version` (`TEXT NOT NULL`): Notice version snapshot (default `'v0.2.0-draft'`).
+  - `privacy_notice_version` (`TEXT NOT NULL`): Notice version snapshot (configured via `ALLOWED_PRIVACY_NOTICE_VERSIONS`).
   - `consent_recorded_at` (`TEXT`): Nullable ISO-8601 UTC (`GLOB '????-??-??T??:??:??*Z'`).
   - `status` (`TEXT NOT NULL DEFAULT 'new'`): `'new' | 'reviewing' | 'contacted' | 'archived' | 'spam'`.
   - `internal_notes` (`TEXT`): Admin triage notes (`length <= 4000`).
-  - `ip_hash` (`TEXT`): Nullable 64-char SHA-256 hex digest (raw IP is never stored).
+  - `ip_hash` (`TEXT`): Nullable 64-char salted SHA-256 hex digest (raw IP is never stored).
   - `notification_status` (`TEXT NOT NULL DEFAULT 'pending'`): `'pending' | 'sent' | 'failed' | 'skipped'`.
+  - `version` (`INTEGER NOT NULL DEFAULT 1`): Optimistic concurrency control counter (`chk_enquiries_version_pos`: `>= 1`).
   - `retention_until` (`TEXT`): Nullable ISO-8601 UTC timestamp for retention expiry.
   - `deletion_requested_at` (`TEXT`): Nullable ISO-8601 UTC timestamp for user erasure workflow.
   - `legal_hold` (`INTEGER NOT NULL DEFAULT 0`): Boolean `0 | 1`; prevents automated retention purge while `1`.
@@ -231,6 +252,7 @@ Atomic request deduplication and replay cache supporting concurrent reservation 
   - `scope_hash` (`TEXT NOT NULL`): `actor:<id>` or `ip:<hash>` (`length BETWEEN 6 AND 128`).
   - `request_fingerprint` (`TEXT NOT NULL`): 64-char SHA-256 of canonical payload + method + operation (single-use Turnstile tokens stripped before hashing).
   - `status` (`TEXT NOT NULL`): `'in_progress' | 'completed' | 'failed'`.
+  - `reservation_token` (`TEXT`): Nullable opaque fencing token (`length BETWEEN 16 AND 64` when non-null) preventing stale workers from overwriting/releasing a reclaimed reservation.
   - `response_status` (`INTEGER`): Nullable HTTP status (`200..599`).
   - `response_content_type` (`TEXT`)
   - `response_ref` (`TEXT`): Safe request reference (`req:<uuid>` or release reason).
@@ -253,11 +275,11 @@ Application-level append-only security and governance audit trail (`createAuditL
   - `id` (`TEXT PRIMARY KEY`)
   - `request_id` (`TEXT NOT NULL`): Server-generated UUIDv4 (`length BETWEEN 8 AND 64`).
   - `event_category` (`TEXT NOT NULL`): `'security' | 'auth' | 'rbac' | 'data_access' | 'commercial' | 'system'`.
-  - `event_type` (`TEXT NOT NULL`): One of 14 canonical audit events (`AUTH_SUCCESS`, `AUTH_FAILURE`, `RBAC_DENIED`, `TURNSTILE_VERIFIED`, `TURNSTILE_REJECTED`, `RATE_LIMIT_EXCEEDED`, `IDEMPOTENCY_REPLAYED`, `IDEMPOTENCY_CONFLICT`, `CORS_REJECTED`, `JSON_REJECTED`, `SECURITY_STATUS_INSPECTED`, `REQUEST_INTEGRITY_VERIFIED`, `DB_READINESS_FAILED`, `RETENTION_CLEANUP_EXECUTED`).
+  - `event_type` (`TEXT NOT NULL`): One of `20` canonical audit events (`AUTH_SUCCESS`, `AUTH_FAILURE`, `RBAC_DENIED`, `TURNSTILE_VERIFIED`, `TURNSTILE_REJECTED`, `RATE_LIMIT_EXCEEDED`, `IDEMPOTENCY_REPLAYED`, `IDEMPOTENCY_CONFLICT`, `CORS_REJECTED`, `JSON_REJECTED`, `SECURITY_STATUS_INSPECTED`, `REQUEST_INTEGRITY_VERIFIED`, `DB_READINESS_FAILED`, `RETENTION_CLEANUP_EXECUTED`, `ENQUIRY_CREATED`, `ENQUIRY_DUPLICATE_REPLAYED`, `ENQUIRY_ACCESSED`, `ENQUIRY_STATUS_UPDATED`, `ENQUIRY_NOTIFICATION_FAILED`, `ENQUIRY_RETENTION_CLEANUP`).
   - `actor_identity_id` (`TEXT REFERENCES admin_identities(id) ON DELETE SET NULL`)
   - `actor_email_masked` (`TEXT`)
   - `actor_role` (`TEXT`): Nullable `'owner' | 'editor'`.
-  - `target_category` (`TEXT NOT NULL`): `'route' | 'enquiry' | 'pricing' | 'admin_identity' | 'assistant_config' | 'idempotency' | 'database' | 'system'`.
+  - `target_category` (`TEXT NOT NULL`): `'route' | 'enquiry' | 'enquiry_notification' | 'pricing' | 'admin_identity' | 'assistant_config' | 'idempotency' | 'database' | 'system'`.
   - `target_id` (`TEXT NOT NULL`): Canonical route ID or entity ID (`length BETWEEN 1 AND 128`).
   - `outcome` (`TEXT NOT NULL`): `'allow' | 'deny' | 'error'`.
   - `reason_code` (`TEXT`)
@@ -301,6 +323,29 @@ Zero-PII daily aggregate usage counters keyed by `YYYY-MM-DD` UTC bucket. Stores
   - `quota_rejected_count` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
   - `neurons_estimated` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
   - `updated_at` (`TEXT NOT NULL`): ISO-8601 UTC.
+
+---
+
+### 2.8 `enquiry_notifications` (`src/db/schema/enquiryNotifications.ts`)
+
+Transactional notification outbox created atomically inside `D1EnquiryTransactionService` alongside `enquiries` rows, preventing lost or duplicate founder alerts while keeping public intake responses resilient to provider errors.
+
+- **Columns**:
+  - `id` (`TEXT PRIMARY KEY`): UUIDv4 (`length BETWEEN 8 AND 64`).
+  - `enquiry_id` (`TEXT NOT NULL REFERENCES enquiries(id) ON DELETE CASCADE`)
+  - `channel` (`TEXT NOT NULL DEFAULT 'email_founder'`): `'email_founder' | 'whatsapp_alert' | 'webhook_internal'`.
+  - `status` (`TEXT NOT NULL DEFAULT 'pending'`): `'pending' | 'sent' | 'failed' | 'skipped'`. (`NoopLocalTestNotificationAdapter` records `'skipped'`).
+  - `attempt_count` (`INTEGER NOT NULL DEFAULT 0`): `BETWEEN 0 AND 10`.
+  - `max_attempts` (`INTEGER NOT NULL DEFAULT 3`): `BETWEEN 1 AND 10`.
+  - `next_retry_at` (`TEXT`): Nullable ISO-8601 UTC timestamp.
+  - `provider_ref` (`TEXT`): Nullable non-PII provider reference (`length <= 128`).
+  - `last_error_code` (`TEXT`): Nullable sanitized error code (`length <= 80`).
+  - `dedupe_key` (`TEXT NOT NULL`): Unique idempotent notification key (`length BETWEEN 8 AND 128`).
+  - `created_at`, `updated_at` (`TEXT NOT NULL`): ISO-8601 UTC.
+- **Indexes**:
+  - `uidx_enquiry_notifications_dedupe_key` (`UNIQUE(dedupe_key)`)
+  - `idx_enquiry_notifications_status_retry` (`(status, next_retry_at)`)
+  - `idx_enquiry_notifications_enquiry_id` (`(enquiry_id)`)
 
 ---
 

@@ -54,6 +54,7 @@ export class D1IdempotencyAdapter implements IdempotencyAdapter {
     metadata?: { operation?: string; scopeHash?: string; idempotencyKey?: string }
   ): Promise<IdempotencyBeginOutcome> {
     const reservationId = crypto.randomUUID();
+    const reservationToken = crypto.randomUUID();
     const reservedAtIso = new Date(nowMs).toISOString();
     const expiresAtIso = new Date(nowMs + Math.max(1_000, ttlMs)).toISOString();
     const parts = deriveScopeParts(scopedKey, metadata);
@@ -69,6 +70,7 @@ export class D1IdempotencyAdapter implements IdempotencyAdapter {
           scopeHash: parts.scopeHash,
           requestFingerprint: fingerprint,
           status: 'in_progress',
+          reservationToken,
           responseStatus: null,
           responseContentType: null,
           responseRef: null,
@@ -86,6 +88,7 @@ export class D1IdempotencyAdapter implements IdempotencyAdapter {
             scopeHash: parts.scopeHash,
             requestFingerprint: fingerprint,
             status: 'in_progress',
+            reservationToken,
             responseStatus: null,
             responseContentType: null,
             responseRef: null,
@@ -101,6 +104,7 @@ export class D1IdempotencyAdapter implements IdempotencyAdapter {
           id: idempotencyKeys.id,
           requestFingerprint: idempotencyKeys.requestFingerprint,
           status: idempotencyKeys.status,
+          reservationToken: idempotencyKeys.reservationToken,
           responseStatus: idempotencyKeys.responseStatus,
           responseContentType: idempotencyKeys.responseContentType,
           responseRef: idempotencyKeys.responseRef,
@@ -202,6 +206,7 @@ export function createIdempotencyRepository(db: SuvraDatabase) {
           scopeHash: idempotencyKeys.scopeHash,
           requestFingerprint: idempotencyKeys.requestFingerprint,
           status: idempotencyKeys.status,
+          reservationToken: idempotencyKeys.reservationToken,
           responseStatus: idempotencyKeys.responseStatus,
           responseContentType: idempotencyKeys.responseContentType,
           responseRef: idempotencyKeys.responseRef,

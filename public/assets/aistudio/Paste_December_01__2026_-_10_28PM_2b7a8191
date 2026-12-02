@@ -1,0 +1,1162 @@
+# SUVRA TECHNOLOGIES — B04: SECURE CUSTOMER ENQUIRIES, LEAD MANAGEMENT & FRONTEND-BACKEND INTEGRATION
+
+## 1. PRIMARY OBJECTIVE
+
+Implement Phase B04 of the Suvra Technologies backend engineering roadmap.
+
+Build an actual end-to-end, database-backed customer enquiry workflow using the existing Cloudflare Workers, Hono, D1, Drizzle ORM, Zod and B02 security infrastructure.
+
+Integrate the approved website enquiry experience with the local backend while preserving the frozen frontend design.
+
+Prepare sustainable, scalable and secure business operations for Indian and international markets.
+
+B04 must remain local-development and synthetic-testing only.
+
+Do not activate production customer data collection.
+
+## 2. VERIFIED BASELINE
+
+Official repository:
+
+https://github.com/SUVRATECHPVTLTD/suvra-technologies
+
+Latest independently source-verified B03 commit:
+
+53b7ce10fbf79ede961ac06d6ddc1f9f2b5b7915
+
+Commit message:
+
+feat(database): implement D1 persistence, Drizzle migrations and database security
+
+Backend package:
+
+workers/suvra-api/
+
+Existing verified dependency ranges:
+
+- Hono ^4.13.2
+- Zod ^4.3.6
+- Drizzle ORM ^0.45.4
+- Drizzle Kit ^0.31.11
+- JOSE ^6.2.18
+- Wrangler ^4.169.1
+- TypeScript ^5.8.3
+- Vitest ^4.1.12
+
+These are existing dependency ranges, not instructions to upgrade packages.
+
+B03 reported 33 passing Worker tests across four suites, successful local D1 migrations, repeatable seed execution, Worker builds and 58-route frontend regression verification.
+
+Treat historical reports as evidence, not automatic proof that new implementation is correct.
+
+## 3. MANDATORY SOURCE REVIEW
+
+Inspect:
+
+workers/suvra-api/src/app.ts
+
+workers/suvra-api/src/config/env.ts
+
+workers/suvra-api/src/types/api.ts
+
+workers/suvra-api/src/db/client.ts
+
+workers/suvra-api/src/db/constants.ts
+
+workers/suvra-api/src/db/types.ts
+
+workers/suvra-api/src/db/schema/enquiries.ts
+
+workers/suvra-api/src/db/schema/idempotencyKeys.ts
+
+workers/suvra-api/src/db/schema/auditLogs.ts
+
+workers/suvra-api/src/db/repositories/enquiriesRepository.ts
+
+workers/suvra-api/src/db/repositories/idempotencyRepository.ts
+
+workers/suvra-api/src/db/repositories/auditLogsRepository.ts
+
+workers/suvra-api/src/db/repositories/adminIdentitiesRepository.ts
+
+workers/suvra-api/src/db/repositories/retention.ts
+
+workers/suvra-api/src/lib/security/routes.ts
+
+workers/suvra-api/src/lib/security/idempotency.ts
+
+workers/suvra-api/src/lib/security/rateLimit.ts
+
+workers/suvra-api/src/lib/security/turnstile.ts
+
+workers/suvra-api/src/middleware/
+
+workers/suvra-api/src/routes/
+
+workers/suvra-api/tests/
+
+workers/suvra-api/wrangler.jsonc
+
+src/services/apiClient.ts
+
+src/types/cms.ts
+
+src/components/forms/MultiStepEnquiryForm.tsx
+
+src/pages/ResourcesAndContactPages.tsx
+
+src/data/legalPolicies.ts
+
+src/data/services.ts
+
+src/config/site.ts
+
+.github/workflows/ci.yml
+
+Identify all actual enquiry entry points before integrating them.
+
+Do not invent source paths or duplicate existing forms.
+
+## 4. MANDATORY DOCUMENTATION REVIEW
+
+Review:
+
+- AGENTS.md, if present.
+- README.md.
+- docs/B03-DATABASE-IMPLEMENTATION-REPORT.md.
+- docs/B03-BACKEND-IMPLEMENTATION-CHECKPOINT.md.
+- docs/DATABASE-SCHEMA-REFERENCE.md.
+- docs/DATABASE-SCHEMA-PLAN.md.
+- docs/DATABASE-MIGRATION-GUIDE.md.
+- docs/DATABASE-DATA-INTEGRITY-AND-RETENTION.md.
+- docs/BACKEND-INTEGRATION-CONTRACT.md.
+- docs/BACKEND-API-CONVENTIONS.md.
+- docs/API-ENDPOINT-INVENTORY.md.
+- docs/BACKEND-MASTER-ARCHITECTURE.md.
+- docs/BACKEND-IMPLEMENTATION-ROADMAP.md.
+- docs/SECURITY-AND-ACCESS-CONTROL-PLAN.md.
+- docs/BACKEND-COMPLIANCE-GATES.md.
+- docs/PRIVACY-AND-DATA-GOVERNANCE-PLAN.md.
+- docs/COMMERCIAL-POLICY-DECISIONS.md.
+- docs/LEGAL-POLICY-PUBLICATION-CHECKLIST.md.
+- docs/ADMIN-DASHBOARD-SPECIFICATION.md.
+- docs/FRONTEND-DESIGN-FREEZE.md.
+
+Reconcile the actual implementation with documented business requirements.
+
+## 5. CHECKPOINT-BASED EXECUTION
+
+Create:
+
+docs/B04-BACKEND-IMPLEMENTATION-CHECKPOINT.md
+
+Track each workstream as:
+
+- COMPLETED
+- PARTIALLY COMPLETED
+- NOT STARTED
+- REQUIRES VERIFICATION
+- BLOCKED
+
+Record source changes, migration versions, completed tests, remaining requirements and the next executable task.
+
+Update the checkpoint after each meaningful implementation stage.
+
+If Google AI Studio quota is exhausted, preserve the exact recovery state.
+
+Do not repeat completed work during subsequent sessions.
+
+## 6. PRESERVE APPROVED DESIGN AND BRAND
+
+Preserve:
+
+- All 58 runtime routes.
+- Original immutable ST logo.
+- Cyan Suvra wordmark.
+- Approved homepage hierarchy.
+- Enterprise mega menus.
+- All 14 services.
+- All 10 industries.
+- All 22 geographic service coverage entries.
+- Muzaffarpur as the sole verified headquarters.
+- Photo-free Founder presentation.
+- Premium corporate footer.
+- Four draft legal policies.
+- HTML/XML Sitemap.
+- WhatsApp integration.
+- Offline FAQ assistant.
+- Light and dark themes.
+- Existing responsive design.
+- INR-only pricing.
+- Unpublished pricing confidentiality.
+
+Only modify existing enquiry form functionality, validation, privacy notices, submission states and necessary API integration.
+
+Do not redesign unrelated frontend components.
+
+## 7. CURRENT OFFICIAL DOCUMENTATION
+
+Verify applicable runtime behavior using:
+
+https://developers.cloudflare.com/d1/
+
+https://developers.cloudflare.com/d1/worker-api/d1-database/
+
+https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
+
+https://developers.cloudflare.com/turnstile/troubleshooting/testing/
+
+https://developers.cloudflare.com/workers/testing/
+
+https://orm.drizzle.team/docs/connect-cloudflare-d1
+
+https://orm.drizzle.team/docs/batch-api
+
+https://hono.dev/
+
+Use official current documentation for transactional behavior, D1 batch guarantees, Turnstile token requirements and Worker compatibility.
+
+Do not invent transaction support.
+
+## 8. B03 CARRY-FORWARD CORRECTIONS
+
+Address the following findings from independent source inspection:
+
+### API Envelope
+
+The frontend apiClient currently expects EnquirySubmissionResponse directly.
+
+The Worker API uses:
+
+{ success: true, data: ... }
+
+Reconcile actual frontend parsing with the canonical Worker response contract.
+
+Validate runtime response structures.
+
+### Feature Activation
+
+The existing frontend can attempt remote submission merely because VITE_API_BASE_URL is configured.
+
+Add an explicit enquiry API activation flag.
+
+The presence of an API URL alone must never enable real customer submission.
+
+### Service Validation
+
+The existing enquiries repository accepts arbitrary strings in the services array.
+
+Restrict accepted service identifiers to the actual verified service registry.
+
+Deduplicate selections and verify frontend identifier parity.
+
+### Reference Generation
+
+The current reference generator uses six hexadecimal characters.
+
+Improve it using a sufficiently collision-resistant cryptographic identifier within the existing database length constraints.
+
+Add bounded unique-conflict recovery.
+
+A reference number must never act as authorization to access private enquiry information.
+
+### Processing Basis
+
+Do not accept arbitrary lawfulBasis values from public requests.
+
+Determine appropriate processing grounds using approved server-side policy configuration.
+
+Do not assume the GDPR concept of legitimate interest directly constitutes a general lawful basis under India's DPDP framework.
+
+Record jurisdictional and legal applicability for counsel review.
+
+### Idempotency
+
+The current general middleware completes idempotency separately after handler execution.
+
+For actual business writes, prevent the failure window between successful enquiry insertion and idempotency completion.
+
+Use a D1-supported atomic persistence strategy and verified ownership of the reservation.
+
+Do not rely on separate uncoordinated writes.
+
+### Consent Evidence
+
+A privacy notice acknowledgement is not automatically equivalent to legally valid consent.
+
+Where consent is used, record explicit consent for the stated purpose.
+
+Keep optional marketing consent separate and disabled by default.
+
+### Dependency Advisory
+
+Inspect the exact installed esbuild version and advisory affecting drizzle-kit.
+
+Verify advisory identifiers, affected versions and practical exposure.
+
+Apply a compatible remediation if available and tested.
+
+If unresolved, document the limitation, affected development workflow and mitigation.
+
+Do not suppress the advisory or claim zero vulnerabilities across all dependencies when a known advisory remains.
+
+Do not force-upgrade unrelated packages.
+
+## 9. FEATURE ACTIVATION AND ENVIRONMENT SAFETY
+
+Introduce explicit typed activation boundaries such as:
+
+ENABLE_ENQUIRY_INTAKE
+
+VITE_ENABLE_ENQUIRY_API
+
+Use existing naming conventions where possible.
+
+Default all public submission activation flags to false.
+
+Support explicit local synthetic testing only.
+
+Production submission must remain disabled until the relevant compliance and operational approvals are complete.
+
+Ensure the server independently checks its own activation gates.
+
+Do not rely on frontend feature flags as security controls.
+
+Require appropriate configuration for:
+
+- Database availability.
+- Turnstile enforcement.
+- Rate-limit enforcement.
+- Persistent idempotency.
+- Approved privacy notice version.
+- Approved processing basis.
+- Retention configuration.
+- Operational access.
+
+Do not enable production indexing or live AI.
+
+## 10. CANONICAL ENQUIRY REQUEST CONTRACT
+
+Design one shared canonical request contract based on the actual frontend EnquiryPayload.
+
+Support:
+
+- fullName.
+- email.
+- phone, where optional.
+- companyName, where optional.
+- verified service identifiers.
+- projectDescription.
+- budgetRange.
+- timeline.
+- explicit privacy notice acknowledgement.
+- privacy notice version or supported version negotiation.
+- optional separate consent fields only where justified.
+- Turnstile verification token.
+
+Determine sourceChannel server-side from the validated entry-point mapping or explicitly allowlisted client field.
+
+Do not accept caller-supplied:
+
+- Database record IDs.
+- Reference codes.
+- Internal status.
+- Internal notes.
+- Admin roles.
+- Lawful basis decisions.
+- Consent timestamps.
+- Retention deadlines.
+- IP hash values.
+- Notification status.
+- Legal hold values.
+
+Use strict Zod validation.
+
+Normalize optional empty strings consistently.
+
+Support reasonable international contact formats.
+
+Do not unnecessarily restrict names to English characters.
+
+Do not require Indian phone numbers for international clients.
+
+## 11. IMPLEMENT POST /api/enquiries
+
+Build the actual enquiry intake endpoint.
+
+Register it in the existing canonical route-security registry.
+
+Apply:
+
+- Activation gate.
+- Route-specific CORS.
+- Request size limits.
+- Secure JSON parsing.
+- Strict validation.
+- Rate limiting.
+- Required high-entropy idempotency key.
+- Turnstile verification.
+- Privacy notice validation.
+- Server-determined processing metadata.
+- Atomic D1 persistence.
+- Sanitized audit events.
+
+Return HTTP 201 only after confirmed persistence.
+
+Use the canonical response envelope.
+
+Example:
+
+{
+  "success": true,
+  "data": {
+    "mode": "submitted",
+    "referenceCode": "SUV-2026-8F3K7P2M9X",
+    "status": "new",
+    "timestampIso": "ACTUAL_SERVER_TIMESTAMP",
+    "notice": "Your enquiry has been received."
+  }
+}
+
+This is an illustrative contract, not a fabricated live response.
+
+Return minimal information.
+
+Do not expose full database records, customer details, internal notes or private identifiers unnecessarily.
+
+## 12. IMPLEMENT POST /api/contact
+
+Support the existing Contact page enquiry flow through the same validated intake service.
+
+Inspect actual Contact page requirements.
+
+Use a dedicated adapter or alias where appropriate.
+
+Do not duplicate business logic.
+
+Map sourceChannel correctly.
+
+Support general contact enquiries without forcing users to invent a service selection.
+
+If general enquiries require a schema adjustment, document and migrate the schema deliberately.
+
+Do not fabricate service identifiers to satisfy database constraints.
+
+Preserve existing Email and WhatsApp contact actions.
+
+Ensure duplicate prevention works consistently for logically equivalent submissions across supported aliases.
+
+## 13. ATOMIC BUSINESS TRANSACTION
+
+Implement an enquiry-specific transaction service.
+
+Use actual supported D1 atomic batch or equivalent guarded SQL semantics.
+
+The operation must coordinate:
+
+- Idempotency reservation ownership.
+- Enquiry insertion.
+- Minimal successful response reference.
+- Idempotency completion.
+- Relevant business audit record where required.
+- Notification outbox record if implemented.
+
+Introduce a reservation token or fencing mechanism to prevent a stale request from completing a newer reservation.
+
+Verify affected rows and transaction outcomes.
+
+Ensure conditional failures cannot result in an enquiry insert without matching idempotency completion.
+
+Document any required migration, trigger or constraint.
+
+Test:
+
+- Concurrent identical submissions.
+- Payload mismatch.
+- Expired reservation.
+- Stale reservation ownership.
+- Database failure.
+- Failure immediately before commit.
+- Failure after commit but before HTTP response delivery.
+- Safe replay following a lost response.
+
+Do not claim unlimited exactly-once execution guarantees.
+
+Document the actual idempotency retention window.
+
+## 14. IDEMPOTENCY SECURITY
+
+Require a cryptographically random client-generated idempotency key for transactional enquiry submission.
+
+Generate it once per intended submission and retain it across legitimate retries.
+
+Use a canonical normalized business payload fingerprint.
+
+Exclude transient security tokens from the business fingerprint.
+
+Do not rely exclusively on a rotating IP hash for durable operation scope.
+
+Prevent one customer's request from replaying another customer's response.
+
+Use safe scoped keys, minimal replay data and appropriate proof of possession.
+
+Do not store unnecessary raw enquiry bodies in idempotency records.
+
+Ensure expired records cannot create uncontrolled duplicate writes.
+
+Retain current successful duplicate-protection tests.
+
+## 15. TURNSTILE INTEGRATION
+
+Reuse B02 Turnstile server verification.
+
+Verify:
+
+- Token validity.
+- Expected hostname.
+- Expected action.
+- Provider response success.
+- Token expiration.
+- Duplicate-token behavior.
+- Network failure handling.
+- Server-only secret protection.
+
+Coordinate token verification with idempotency.
+
+Completed legitimate replays must not attempt to consume an already-used verification token unnecessarily.
+
+An unverified caller must not obtain another customer's response.
+
+Use official test keys or injected verification providers in isolated local tests.
+
+Never permit test keys or bypasses in staging/production.
+
+Do not provision real Turnstile widgets during B04.
+
+## 16. PRIVACY NOTICE AND DATA GOVERNANCE
+
+Implement clear enquiry-form privacy notices.
+
+Explain:
+
+- The purpose of collecting enquiry information.
+- The identity of Suvra Technologies.
+- How submitted information will be used.
+- Relevant service providers where applicable.
+- How to contact the company about privacy concerns.
+- The link to the Privacy Policy.
+
+Use separate, explicit consent where the chosen legal basis requires it.
+
+Marketing consent must remain optional and unchecked.
+
+Do not collect unnecessary sensitive information.
+
+Warn users not to provide passwords, payment credentials, government identification numbers or sensitive personal information in free-text descriptions.
+
+Record server-side timestamps and the applicable notice version.
+
+Use actual policy metadata.
+
+Do not treat an unpublished draft as an approved production notice.
+
+Local test workflows may use clearly identified test notice versions.
+
+Prepare production policy wording and activation checklists without claiming unimplemented or unapproved processing is live.
+
+## 17. FRONTEND API CLIENT
+
+Update src/services/apiClient.ts.
+
+Preserve existing local fixture read operations.
+
+Implement explicit modes:
+
+- preview-draft.
+- local backend testing.
+- submitted, when a real backend persistence operation has succeeded.
+
+Use typed request and response validation.
+
+Implement:
+
+- Canonical API envelope parsing.
+- Idempotency-Key header.
+- Configured request timeout.
+- Safe error mapping.
+- Abort handling.
+- Explicit backend activation checks.
+- Controlled retry behavior.
+
+Handle:
+
+- 400 validation errors.
+- 403 security failures.
+- 409 conflicts or in-progress duplicate operations.
+- 413 oversized submissions.
+- 415 unsupported payload formats.
+- 429 rate limits.
+- 503 unavailable dependencies.
+
+Do not silently claim a successful preview submission after a failed backend write.
+
+When the network outcome is uncertain, retain the same idempotency key and explain that delivery could not be confirmed.
+
+Do not automatically switch to email or WhatsApp and send duplicate customer data without user action.
+
+## 18. EXISTING ENQUIRY FORM INTEGRATION
+
+Update the existing MultiStepEnquiryForm without redesigning it.
+
+Preserve the approved four-step experience.
+
+Implement:
+
+- Accessible field validation.
+- Server field-error mapping.
+- Submission-in-progress state.
+- Double-submit prevention.
+- Conditional Turnstile widget integration where configured.
+- Privacy notice acknowledgement.
+- Explicit submission mode.
+- Safe retry handling.
+- Successful database-backed confirmation.
+- Clear failure states.
+
+Keep form data in component memory only.
+
+Do not store personal enquiry data in localStorage or sessionStorage.
+
+Do not log form data to the browser console.
+
+Do not display a success toast until successful persistence is confirmed.
+
+Preserve preview-mode wording when the backend is disabled.
+
+Support clear mobile layouts and keyboard accessibility.
+
+## 19. CUSTOMER CONFIRMATION EXPERIENCE
+
+After confirmed persistence, display:
+
+- Enquiry successfully submitted.
+- Actual unique enquiry reference.
+- Received status.
+- Appropriate next-step guidance.
+- Existing contact options.
+
+Allow users to copy their reference number.
+
+Do not promise a specific response time unless approved by the owner.
+
+Do not fabricate a project quotation, payment status or scheduled consultation.
+
+Do not expose private enquiry data unnecessarily.
+
+No public enquiry-status lookup endpoint in B04.
+
+Any future tracking feature must require appropriate authorization or secure scoped access.
+
+## 20. PROTECTED ADMIN LEAD MANAGEMENT API
+
+Prepare a minimal backend-only enquiry management foundation.
+
+Implement where appropriate:
+
+GET /api/admin/enquiries
+
+GET /api/admin/enquiries/:id
+
+PATCH /api/admin/enquiries/:id/status
+
+Use existing Zero Trust JWT and RBAC architecture.
+
+Require explicit permissions.
+
+Support bounded pagination and status filters.
+
+Use strict validated identifiers.
+
+Use minimal list projections and separate authorized detail projections.
+
+Allow only approved status transitions:
+
+- new
+- reviewing
+- contacted
+- archived
+- spam
+
+Record authorized administrative changes.
+
+Prevent lost updates using appropriate concurrency controls.
+
+Do not expose unrestricted exports.
+
+Do not activate actual production admin identities.
+
+Do not build the full Admin Dashboard UI.
+
+Persistent admin identity onboarding and production access remain subject to B08 and applicable activation gates.
+
+Test with synthetic users only.
+
+## 21. ADMIN ACCESS CONTROL
+
+Reuse verified cryptographic JWT validation.
+
+Use server-side role resolution.
+
+Apply least privilege.
+
+Do not trust client-supplied roles or identity headers.
+
+Review whether existing admin role mappings are appropriately connected to persistent admin identity records.
+
+Define clear precedence and revocation behavior.
+
+Prevent inactive identities from retaining access through fallback email allowlists.
+
+Protect all administrative responses with no-store cache policy.
+
+Use origin and CSRF protections appropriate to credentialed browser-admin requests.
+
+Do not activate development authentication bypasses outside isolated local tests.
+
+## 22. NOTIFICATION ARCHITECTURE
+
+Prepare a reliable notification boundary for future founder/team enquiry alerts.
+
+Prefer a durable outbox or recoverable notification job where justified.
+
+Persist the enquiry before attempting notification.
+
+Use a minimal notification payload.
+
+Avoid including unnecessary personal information in notification logs or third-party payloads.
+
+Support:
+
+- Pending.
+- Sent.
+- Failed.
+- Skipped.
+- Controlled retries.
+- Duplicate-notification prevention.
+
+If introducing an outbox table, use a version-controlled migration and document the reason.
+
+Use an injected local test notification adapter.
+
+Do not send real emails or WhatsApp messages.
+
+Do not activate paid transactional email providers.
+
+Do not mark notificationStatus as sent unless actual delivery criteria are satisfied.
+
+A notification failure must not incorrectly report that an already-saved enquiry failed to submit.
+
+## 23. RETENTION AND DELETION FOUNDATION
+
+Review existing retention repository.
+
+Implement bounded, testable cleanup operations for:
+
+- Expired idempotency records.
+- Approved retention-expired enquiries.
+- Obsolete notification jobs.
+- Appropriate security records.
+
+Preserve legal hold protections.
+
+Avoid deleting records subject to unresolved legal or contractual requirements.
+
+Use explicit approved configuration for actual operational retention.
+
+The proposed 365-day retention value is not owner-approved production policy.
+
+Do not activate automatic production deletion schedules.
+
+Test cleanup using synthetic data.
+
+Document how data deletion must account for dependent references and future backup copies.
+
+## 24. AUDIT LOGGING
+
+Record appropriate business and security events.
+
+Extend event type constraints through a versioned migration when required.
+
+Examples:
+
+- ENQUIRY_CREATED.
+- ENQUIRY_DUPLICATE_REPLAYED.
+- ENQUIRY_ACCESSED.
+- ENQUIRY_STATUS_UPDATED.
+- ENQUIRY_NOTIFICATION_FAILED.
+- ENQUIRY_RETENTION_CLEANUP.
+
+Use trusted request IDs, timestamps, stable event identifiers and minimal actor references.
+
+Do not store raw personal payloads, access tokens, Turnstile tokens, private notes or complete before-and-after customer records in audit metadata.
+
+Use allowlisted metadata.
+
+Distinguish durable business audit requirements from best-effort operational telemetry.
+
+## 25. DATABASE MIGRATIONS
+
+Preserve existing B03 migration history.
+
+Create additional migrations only for necessary B04 changes.
+
+Potential changes include:
+
+- Idempotency reservation fencing.
+- Atomic enquiry operation constraints.
+- Notification outbox.
+- Audit event types.
+- General contact enquiry support.
+- Concurrency-control fields.
+
+Review actual schema requirements before adding tables.
+
+Do not destructively reset the database to apply ordinary migrations.
+
+Test existing-data preservation and repeatable migration execution.
+
+Run migrations locally only.
+
+Never execute remote D1 migration commands.
+
+## 26. ERROR HANDLING AND RELIABILITY
+
+Preserve canonical JSON error envelopes.
+
+Return safe, meaningful HTTP status codes.
+
+Do not expose internal stack traces, SQL errors or private infrastructure details.
+
+Distinguish:
+
+- Validation rejection.
+- Security rejection.
+- Duplicate request conflict.
+- In-progress request.
+- Confirmed success.
+- Uncertain delivery outcome.
+- Temporary backend outage.
+
+Use no-store caching for enquiry and administrative responses.
+
+Maintain trusted server request IDs.
+
+Do not leak whether an unrelated person's enquiry exists.
+
+## 27. AUTOMATED BACKEND TESTING
+
+Preserve B01, B02 and B03 regression coverage.
+
+Add meaningful B04 tests covering:
+
+### Enquiry Validation
+
+- Valid synthetic enquiry.
+- Invalid email.
+- International phone format.
+- Optional empty fields.
+- Invalid service identifier.
+- Duplicate services.
+- Invalid timeline.
+- Oversized project description.
+- Unexpected administrative fields.
+- Missing privacy notice acknowledgement.
+- Incorrect notice version.
+
+### Security
+
+- Intake disabled by default.
+- Missing idempotency key.
+- Invalid Turnstile token.
+- Provider timeout.
+- Rejected CORS origin.
+- Rate limiting.
+- Unavailable database.
+- Production bypass rejection.
+
+### Persistence
+
+- Successful committed enquiry.
+- Unique reference generation.
+- Concurrent duplicate submission.
+- Canonical equivalent-payload replay.
+- Different-payload conflict.
+- Retry with a fresh Turnstile token.
+- Network failure after commit.
+- Stale reservation rejection.
+- Atomic failure recovery.
+- No duplicate enquiry or notification record.
+
+### Admin
+
+- Missing authentication.
+- Invalid authentication.
+- Inactive identity.
+- Unauthorized role.
+- Bounded pagination.
+- Authorized detail access.
+- Valid status update.
+- Invalid status transition.
+- Concurrent update conflict.
+- Audit event creation.
+
+### Privacy
+
+- No raw PII in operational logs.
+- Minimal public responses.
+- Separate optional marketing consent.
+- Server-determined processing metadata.
+- Legal hold protection.
+
+Use actual local D1 integration tests for persistence and concurrency.
+
+Do not inflate test counts with meaningless assertions.
+
+## 28. FRONTEND END-TO-END TESTING
+
+Run the existing browser regression suite.
+
+Add local-only end-to-end tests covering:
+
+- Preview mode with backend disabled.
+- Explicit local API activation.
+- Successful synthetic enquiry submission.
+- Correct response-envelope parsing.
+- Actual database persistence verification.
+- Duplicate-click prevention.
+- Retry using the original idempotency key.
+- Validation error display.
+- Network outage state.
+- Rate-limit state.
+- Mobile form behavior.
+- Light and dark themes.
+- Privacy notice links.
+- No personal data in browser storage.
+
+Do not use real customer data.
+
+Test both local frontend port 3000 and local Worker port 8787 where appropriate.
+
+Keep all existing 58 website routes functional.
+
+## 29. CI AND DEPENDENCY SECURITY
+
+Extend the existing GitHub Actions validation workflow.
+
+Ensure:
+
+- Reproducible dependency installation.
+- Worker type generation.
+- Worker TypeScript.
+- Local D1 migrations.
+- Backend security and integration tests.
+- Wrangler dry-run bundling.
+- Frontend TypeScript and build.
+- Frontend bundle isolation.
+- Tracked-secret checks.
+
+Review the known drizzle-kit/esbuild development dependency advisory.
+
+Report production and development dependency audits separately.
+
+Do not use automatic deployment or remote migration steps.
+
+Do not claim GitHub Actions execution passed without actual evidence.
+
+## 30. COST AND INFRASTRUCTURE CONTROL
+
+B04 remains local-only.
+
+Do not:
+
+- Provision remote Workers.
+- Create remote D1 databases.
+- Provision real Turnstile widgets.
+- Activate Zero Trust applications.
+- Provision R2.
+- Activate Workers AI.
+- Activate Oracle resources.
+- Create payment gateways.
+- Subscribe to paid email services.
+- Purchase a domain.
+- Collect actual customer enquiries.
+
+Document future infrastructure activation requirements.
+
+Do not guarantee that production services will remain permanently free.
+
+## 31. LEGAL AND COMMERCIAL SAFEGUARDS
+
+Preserve:
+
+- Four draft legal policies.
+- Pending legal review status.
+- Approved milestone-based refund principle.
+- INR currency rules.
+- Unpublished pricing confidentiality.
+
+Prepare accurate privacy-policy updates for future database and Turnstile activation.
+
+Keep current public policy statements truthful while production processing remains inactive.
+
+Do not invent legal entity registration, tax identifiers, counsel approval, approved retention periods or effective dates.
+
+Ensure no production personal-data intake occurs before the applicable compliance gates are satisfied.
+
+## 32. REQUIRED DOCUMENTATION
+
+Create:
+
+docs/B04-ENQUIRY-LEAD-MANAGEMENT-REPORT.md
+
+docs/B04-BACKEND-IMPLEMENTATION-CHECKPOINT.md
+
+docs/ENQUIRY-API-CONTRACT.md
+
+docs/ENQUIRY-TRANSACTION-AND-IDEMPOTENCY.md
+
+docs/LEAD-MANAGEMENT-WORKFLOW.md
+
+docs/ENQUIRY-PRIVACY-AND-RETENTION-GUIDE.md
+
+Update:
+
+docs/API-ENDPOINT-INVENTORY.md
+
+docs/BACKEND-INTEGRATION-CONTRACT.md
+
+docs/DATABASE-SCHEMA-REFERENCE.md
+
+docs/BACKEND-IMPLEMENTATION-ROADMAP.md
+
+docs/BACKEND-COMPLIANCE-GATES.md
+
+docs/BACKEND-LOCAL-DEVELOPMENT-GUIDE.md
+
+README.md
+
+Document the actual architecture, API contracts, database changes, transaction guarantees, frontend integration, notification behavior, privacy requirements, test evidence and remaining activation gates.
+
+Avoid unnecessary duplication.
+
+## 33. FINAL VERIFICATION
+
+Run actual available checks:
+
+- Worker dependency installation.
+- Worker type generation.
+- Worker TypeScript.
+- Local D1 migrations.
+- Existing seed verification.
+- Full backend automated tests.
+- Atomic transaction concurrency tests.
+- Wrangler dry-run bundle.
+- Local Worker smoke tests.
+- Local frontend/backend integration tests.
+- Frontend TypeScript.
+- Frontend production build.
+- Existing 58-route Playwright regression suite.
+- Frontend bundle confidentiality.
+- Brand asset integrity.
+- Dependency security audits.
+
+Verify that all 14 service pricing records remain unpublished.
+
+Verify live AI remains disabled.
+
+Verify remote production intake remains disabled.
+
+Record actual commands and results.
+
+Do not report unexecuted tests as passed.
+
+## 34. GITHUB SYNCHRONIZATION
+
+Official repository:
+
+https://github.com/SUVRATECHPVTLTD/suvra-technologies
+
+Suggested commit message:
+
+feat(enquiries): implement secure D1-backed intake, lead management and frontend integration
+
+Preserve all completed source and documentation.
+
+If .git metadata is unavailable, prepare changes for manual Google AI Studio GitHub synchronization.
+
+Do not initialize an unrelated repository.
+
+Do not force push.
+
+Do not change repository visibility without owner authorization.
+
+## 35. FINAL COMPLETION REPORT
+
+Report:
+
+1. Verified B03 baseline.
+2. Carry-forward corrections.
+3. Enquiry and contact endpoints.
+4. Actual request and response contracts.
+5. Database schema and migration changes.
+6. Atomic transaction behavior.
+7. Persistent idempotency guarantees and limitations.
+8. Turnstile and rate-limit integration.
+9. Frontend integration.
+10. Customer confirmation experience.
+11. Protected lead-management APIs.
+12. Notification architecture.
+13. Privacy and retention safeguards.
+14. Backend automated test counts.
+15. Local end-to-end verification.
+16. Frontend regression results.
+17. Dependency advisory status.
+18. CI configuration and execution status.
+19. Infrastructure and cost status.
+20. Remaining production activation gates.
+21. GitHub synchronization status.
+22. Recommended B05 scope.
+
+## 36. STRICT STOP CONDITIONS
+
+Do not begin B05 automatically.
+
+Do not implement full CMS.
+
+Do not publish service prices.
+
+Do not build the full Admin Dashboard UI.
+
+Do not provision remote infrastructure.
+
+Do not collect real customer data.
+
+Do not send real notifications.
+
+Do not activate live AI.
+
+Do not activate payment processing.
+
+Do not purchase domains.
+
+Do not activate paid services.
+
+Do not enable production indexing.
+
+Do not fabricate legal approval.
+
+Do not redesign unrelated approved frontend pages.
+
+Complete the actual B04 local enquiry and lead-management implementation, verify it, update the checkpoint and stop.
+
+EXECUTE PHASE B04 NOW.

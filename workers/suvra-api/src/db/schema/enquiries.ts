@@ -17,6 +17,7 @@ export const enquiries = sqliteTable(
     timeline: text('timeline').notNull(),
     lawfulBasis: text('lawful_basis').notNull(),
     enquiryNoticeAcknowledged: integer('enquiry_notice_acknowledged').notNull(),
+    processingConsent: integer('processing_consent').notNull().default(0),
     marketingConsent: integer('marketing_consent').notNull().default(0),
     privacyNoticeVersion: text('privacy_notice_version').notNull(),
     consentRecordedAt: text('consent_recorded_at'),
@@ -24,6 +25,7 @@ export const enquiries = sqliteTable(
     internalNotes: text('internal_notes'),
     ipHash: text('ip_hash'),
     notificationStatus: text('notification_status').notNull().default('pending'),
+    version: integer('version').notNull().default(1),
     retentionUntil: text('retention_until'),
     deletionRequestedAt: text('deletion_requested_at'),
     legalHold: integer('legal_hold').notNull().default(0),
@@ -53,7 +55,7 @@ export const enquiries = sqliteTable(
     ),
     check(
       'chk_enquiries_services_json',
-      sql`json_valid(${table.servicesJson}) = 1 AND json_type(${table.servicesJson}) = 'array' AND json_array_length(${table.servicesJson}) >= 1`
+      sql`json_valid(${table.servicesJson}) = 1 AND json_type(${table.servicesJson}) = 'array' AND ((${table.sourceChannel} IN ('contact_page', 'contact_quick') AND json_array_length(${table.servicesJson}) >= 0) OR json_array_length(${table.servicesJson}) >= 1)`
     ),
     check(
       'chk_enquiries_desc_len',
@@ -68,6 +70,10 @@ export const enquiries = sqliteTable(
     check(
       'chk_enquiries_notice_ack',
       sql`${table.enquiryNoticeAcknowledged} IN (0, 1)`
+    ),
+    check(
+      'chk_enquiries_processing_consent',
+      sql`${table.processingConsent} IN (0, 1)`
     ),
     check('chk_enquiries_marketing_consent', sql`${table.marketingConsent} IN (0, 1)`),
     check(
@@ -94,6 +100,7 @@ export const enquiries = sqliteTable(
       'chk_enquiries_notification_status',
       sql`${table.notificationStatus} IN ('pending', 'sent', 'failed', 'skipped')`
     ),
+    check('chk_enquiries_version_pos', sql`${table.version} >= 1`),
     check(
       'chk_enquiries_retention_utc',
       sql`${table.retentionUntil} IS NULL OR ${table.retentionUntil} GLOB '????-??-??T??:??:??*Z'`

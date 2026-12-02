@@ -5,6 +5,7 @@ import type {
   assistantUsageLogs,
   auditLogs,
   enquiries,
+  enquiryNotifications,
   idempotencyKeys,
   pricingConfigs,
 } from './schema';
@@ -12,10 +13,39 @@ import type {
 export type EnquiryRow = InferSelectModel<typeof enquiries>;
 export type NewEnquiryRow = InferInsertModel<typeof enquiries>;
 
+export type EnquiryNotificationRow = InferSelectModel<typeof enquiryNotifications>;
+export type NewEnquiryNotificationRow = InferInsertModel<typeof enquiryNotifications>;
+
 export interface PublicSafeEnquiryConfirmation {
+  mode: 'submitted';
+  referenceCode: string;
+  status: string;
+  timestampIso: string;
+  notice: string;
+}
+
+export interface LegacyPublicEnquiryConfirmation {
   referenceCode: string;
   status: string;
   createdAt: string;
+}
+
+export interface AdminEnquiryListItem {
+  id: string;
+  referenceCode: string;
+  sourceChannel: string;
+  fullName: string;
+  email: string;
+  companyName: string | null;
+  services: string[];
+  budgetRange: string;
+  timeline: string;
+  status: string;
+  notificationStatus: string;
+  version: number;
+  legalHold: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AdminEnquirySummary {
@@ -32,12 +62,14 @@ export interface AdminEnquirySummary {
   timeline: string;
   lawfulBasis: string;
   enquiryNoticeAcknowledged: boolean;
+  processingConsent: boolean;
   marketingConsent: boolean;
   privacyNoticeVersion: string;
   consentRecordedAt: string | null;
   status: string;
   internalNotes: string | null;
   notificationStatus: string;
+  version: number;
   retentionUntil: string | null;
   deletionRequestedAt: string | null;
   legalHold: boolean;

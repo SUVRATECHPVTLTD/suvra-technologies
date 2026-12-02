@@ -11,6 +11,7 @@ export const idempotencyKeys = sqliteTable(
     scopeHash: text('scope_hash').notNull(),
     requestFingerprint: text('request_fingerprint').notNull(),
     status: text('status').notNull(),
+    reservationToken: text('reservation_token'),
     responseStatus: integer('response_status'),
     responseContentType: text('response_content_type'),
     responseRef: text('response_ref'),
@@ -34,6 +35,10 @@ export const idempotencyKeys = sqliteTable(
     check(
       'chk_idempotency_status',
       sql`${table.status} IN ('in_progress', 'completed', 'failed')`
+    ),
+    check(
+      'chk_idempotency_reservation_token_len',
+      sql`${table.reservationToken} IS NULL OR length(${table.reservationToken}) BETWEEN 16 AND 64`
     ),
     check(
       'chk_idempotency_response_status',

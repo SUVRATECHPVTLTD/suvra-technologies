@@ -308,7 +308,7 @@ export function ContactPage() {
               </a>
             </div>
             <div className="lg:col-span-8">
-              <MultiStepEnquiryForm />
+              <MultiStepEnquiryForm entryPoint="contact_page" />
             </div>
           </div>
         </Container>
@@ -338,7 +338,7 @@ export function StartProjectPage() {
             description="Walk through four concise steps to organize your services, requirements, optional budget/timeline, and direct handoff draft."
           />
           <div className="mt-10">
-            <MultiStepEnquiryForm preselectedService={preselected} />
+            <MultiStepEnquiryForm entryPoint="start_project" preselectedService={preselected} />
           </div>
         </Container>
       </section>

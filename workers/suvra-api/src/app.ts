@@ -22,13 +22,16 @@ import {
   type RateLimiterAdapter,
 } from './lib/security/rateLimit';
 import { createTurnstileVerifier, type TurnstileVerifier } from './lib/security/turnstile';
+import type { EnquiryNotificationAdapter } from './lib/notifications/enquiryNotifier';
 import { bodyLimitMiddleware } from './middleware/bodyLimit';
 import { createCorsMiddleware } from './middleware/cors';
 import { createLoggerMiddleware } from './middleware/logger';
 import { createRateLimitMiddleware } from './middleware/rateLimit';
 import { requestIdMiddleware } from './middleware/requestId';
 import { securityHeadersMiddleware } from './middleware/securityHeaders';
+import { createAdminEnquiryRoutes } from './routes/adminEnquiries';
 import { createAdminSecurityRoutes } from './routes/adminSecurity';
+import { createEnquiryRoutes } from './routes/enquiries';
 import { healthRoutes } from './routes/health';
 import { createReadyRoutes } from './routes/ready';
 import { createSecurityCheckRoutes } from './routes/securityCheck';
@@ -42,6 +45,7 @@ export interface CreateAppOptions {
   idempotencyAdapter?: IdempotencyAdapter;
   turnstileVerifier?: TurnstileVerifier;
   jwtVerifier?: ZeroTrustJwtVerifier;
+  notificationAdapter?: EnquiryNotificationAdapter;
   allowDiagnosticRoutesInIsolatedTest?: boolean;
   allowTestAdaptersForTesting?: boolean;
 }
@@ -178,6 +182,25 @@ export function createApp(options?: CreateAppOptions): Hono<AppContextEnv> {
       ...(options?.allowDiagnosticRoutesInIsolatedTest !== undefined
         ? { allowDiagnosticRoutesInIsolatedTest: options.allowDiagnosticRoutesInIsolatedTest }
         : {}),
+    })
+  );
+  app.route(
+    '/api',
+    createEnquiryRoutes({
+      resolveRateLimiter,
+      turnstileVerifier,
+      auditSink: baseAuditSink,
+      ...(options?.notificationAdapter
+        ? { notificationAdapter: options.notificationAdapter }
+        : {}),
+    })
+  );
+  app.route(
+    '/api',
+    createAdminEnquiryRoutes({
+      jwtVerifier,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
     })
   );
   app.route(

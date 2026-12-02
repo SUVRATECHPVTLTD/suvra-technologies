@@ -13,6 +13,7 @@ export interface DatabaseBoundary {
 
 const REQUIRED_CORE_TABLES = [
   'enquiries',
+  'enquiry_notifications',
   'pricing_configs',
   'admin_identities',
   'idempotency_keys',

@@ -21,14 +21,15 @@
 1. **Worker & Database Bootstrap**:
    - **Phase B01 (Completed)**: Initialized isolated Hono + TypeScript + Zod Worker foundation (`workers/suvra-api/`) with `wrangler.jsonc`, security middleware, PII-safe logging, `/api/health` liveness, and `/api/version`.
    - **Phase B02 (Completed)**: Added cryptographic Cloudflare Access JWT verification, Owner/Editor RBAC, Turnstile verification, rate limiting, idempotency, strict JSON security parser, and fail-closed production safeguards.
-   - **Phase B03 (Completed Locally)**: Implemented local Cloudflare D1 + Drizzle ORM (`7` tables, SQL migrations, repeatable baseline seed of `14` unpublished INR services + `assistant_config` kill-switch OFF singleton, repositories, privacy retention helpers, atomic `D1IdempotencyAdapter`, `D1SecurityAuditSink`, `GET /api/ready`, and live `databaseState`). Remote `suvra-d1-staging` and `suvra-d1-prod` provisioning remain gated until founder authorization.
+   - **Phase B03 (Completed Locally)**: Implemented local Cloudflare D1 + Drizzle ORM (`7` tables, SQL migrations, repeatable baseline seed of `14` unpublished INR services + `assistant_config` kill-switch OFF singleton, repositories, privacy retention helpers, atomic `D1IdempotencyAdapter`, `D1SecurityAuditSink`, `GET /api/ready`, and live `databaseState`).
+   - **Phase B04 (Completed Locally — Intake Disabled by Default)**: Added SQL migration `0001`, `enquiry_notifications` outbox (`8` total D1 tables), `POST /api/enquiries` & `POST /api/contact` with `D1EnquiryTransactionService` (`reservation_token` fencing + atomic 4-statement `db.batch`), Crockford Base32 reference codes, `NoopLocalTestNotificationAdapter`, protected admin lead management (`GET /api/admin/enquiries`, `GET /api/admin/enquiries/:id`, `PATCH /api/admin/enquiries/:id/status`), and explicit-flag frontend integration (`VITE_ENABLE_ENQUIRY_API="false"` / `ENABLE_ENQUIRY_INTAKE="false"` by default).
 2. **Core API Endpoints**:
-   - `GET /api/health`, `GET /api/ready` (D1 `SELECT 1` probe), and `GET /api/version` (`B01–B03`)
-   - `GET /api/pricing` (**Next — B04**: returns strictly approved/published INR rows; unapproved rows remain `"Custom Pricing"`)
-   - `POST /api/enquiries` (+ optional `POST /api/contact` alias — **Next — B04**): Zod validation, Cloudflare Turnstile server check, IP rate limit, `Idempotency-Key` guard, D1 insert, async notification via `ctx.waitUntil()`.
+   - `GET /api/health`, `GET /api/ready` (D1 `SELECT 1` probe), and `GET /api/version` (`B01–B04`)
+   - `POST /api/enquiries` & `POST /api/contact` + Admin Lead Triage APIs (`B04` — verified locally with synthetic tests; production activation gated on Gate 1 compliance & Founder authorization)
+   - `GET /api/pricing` (**Next — B05**: returns strictly approved/published INR rows; unapproved rows remain `"Custom Pricing"`)
 3. **Frontend Staging & Production Deployment Gate**:
-   - Add Turnstile widget integration to `MultiStepEnquiryForm.tsx` when `VITE_TURNSTILE_SITE_KEY` is configured.
-   - Connect `VITE_API_BASE_URL` on staging `*.pages.dev` preview first; verify end-to-end submission, duplicate-guard, `429` error UX, and `GET /api/pricing` confidentiality (`0` unpublished draft leaks).
+   - Turnstile widget slot, inline Privacy Notice, separate consent checkboxes, idempotency key retention, and confirmed receipt UI are wired cleanly in `MultiStepEnquiryForm.tsx` behind `VITE_ENABLE_ENQUIRY_API`.
+   - Connect `VITE_API_BASE_URL` + `VITE_ENABLE_ENQUIRY_API="true"` on staging `*.pages.dev` preview only after provisioning remote D1 (`suvra-d1-staging`) and passing `GET /api/pricing` confidentiality checks (`0` unpublished draft leaks).
    - **Production Cutover Gate**: Purchase official custom domain, delegate DNS to Cloudflare, configure custom API route & TLS Full (Strict), flip production `ALLOW_INDEXING="true"` + custom `SITE_URL` once production smoke tests pass, submit `sitemap.xml` to Google Search Console, and run external `lighthouse` + `@axe-core/cli`.
 
 ---

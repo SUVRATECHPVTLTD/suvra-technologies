@@ -43,6 +43,17 @@ export interface PersistentAdminIdentityBoundary {
     verifiedEmail: string;
     isActive: boolean;
   } | null>;
+  findByEmail(
+    email: string,
+    provider?: 'cloudflare_access'
+  ): Promise<{
+    identityId: string;
+    role: AdminIdentityRole;
+    verifiedEmail: string;
+    issuer: string;
+    providerSubject: string;
+    isActive: boolean;
+  } | null>;
 }
 
 export function createAdminIdentitiesRepository(
@@ -87,6 +98,40 @@ export function createAdminIdentitiesRepository(
         identityId: row.id,
         role: row.role as AdminIdentityRole,
         verifiedEmail: row.verifiedEmail,
+        isActive: row.isActive === 1,
+      };
+    },
+
+    async findByEmail(email: string, provider: 'cloudflare_access' = 'cloudflare_access') {
+      const normalizedEmail = email.trim().toLowerCase();
+      const [row] = await db
+        .select({
+          id: adminIdentities.id,
+          role: adminIdentities.role,
+          verifiedEmail: adminIdentities.verifiedEmail,
+          issuer: adminIdentities.issuer,
+          providerSubject: adminIdentities.providerSubject,
+          isActive: adminIdentities.isActive,
+        })
+        .from(adminIdentities)
+        .where(
+          and(
+            eq(adminIdentities.provider, provider),
+            eq(adminIdentities.verifiedEmail, normalizedEmail)
+          )
+        )
+        .limit(1);
+
+      if (!row) {
+        return null;
+      }
+
+      return {
+        identityId: row.id,
+        role: row.role as AdminIdentityRole,
+        verifiedEmail: row.verifiedEmail,
+        issuer: row.issuer,
+        providerSubject: row.providerSubject,
         isActive: row.isActive === 1,
       };
     },

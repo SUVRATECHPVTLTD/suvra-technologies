@@ -3,6 +3,7 @@ import { ApiError } from '../lib/errors';
 import type { AppEnvironment, RuntimeConfig, WorkerBindings } from '../types/api';
 
 const DEFAULT_LOCAL_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000'] as const;
+const DEFAULT_LOCAL_PRIVACY_NOTICE_VERSIONS = ['b04-local-test-v1', 'v0.2.0-local-test'] as const;
 const DEFAULT_MAX_BODY_BYTES = 65_536;
 const MIN_BODY_BYTES = 1_024;
 const MAX_ALLOWED_BODY_BYTES = 1_048_576;
@@ -18,10 +19,14 @@ function getIsolateFallbackSalt(): string {
 const RawEnvSchema = z.object({
   APP_ENV: z.enum(['local', 'staging', 'production']).default('local'),
   APP_NAME: z.string().trim().min(1).max(64).default('suvra-api'),
-  APP_VERSION: z.string().trim().min(1).max(40).default('0.3.0-b03'),
+  APP_VERSION: z.string().trim().min(1).max(40).default('0.4.0-b04'),
   ALLOWED_ORIGINS: z.string().optional(),
   ADMIN_ALLOWED_ORIGINS: z.string().optional(),
   ENABLE_ASSISTANT_AI: z.enum(['true', 'false']).default('false'),
+  ENABLE_ENQUIRY_INTAKE: z.enum(['true', 'false']).default('false'),
+  ENQUIRY_PROCESSING_BASIS: z.enum(['consent', 'pre_contractual_request']).default('consent'),
+  ALLOWED_PRIVACY_NOTICE_VERSIONS: z.string().optional(),
+  ENQUIRY_RETENTION_DAYS: z.string().optional(),
   MAX_BODY_BYTES: z.string().optional(),
   ENFORCE_TURNSTILE: z.enum(['true', 'false']).optional(),
   ENABLE_DEV_TURNSTILE_BYPASS: z.enum(['true', 'false']).default('false'),
@@ -147,6 +152,52 @@ function parseHostnameList(raw: string | undefined): string[] {
   return Array.from(new Set(hostnames));
 }
 
+function parsePrivacyNoticeVersions(
+  raw: string | undefined,
+  appEnv: AppEnvironment
+): string[] {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) {
+    return appEnv === 'local' ? [...DEFAULT_LOCAL_PRIVACY_NOTICE_VERSIONS] : [];
+  }
+
+  const versionPattern = /^[a-zA-Z0-9._-]{2,40}$/;
+  const versions: string[] = [];
+  for (const item of trimmed.split(',')) {
+    const entry = item.trim();
+    if (!entry) {
+      continue;
+    }
+    if (!versionPattern.test(entry)) {
+      throw new ApiError(500, 'CONFIG_ERROR', 'Invalid privacy notice version identifier configured.');
+    }
+    if (appEnv !== 'local' && /(?:draft|local-test)/i.test(entry)) {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'Draft or local-test privacy notice versions cannot be configured outside local development.'
+      );
+    }
+    versions.push(entry);
+  }
+  return Array.from(new Set(versions));
+}
+
+function parseRetentionDays(raw: string | undefined): number | undefined {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) {
+    return undefined;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    throw new ApiError(500, 'CONFIG_ERROR', 'Invalid enquiry retention days configuration.');
+  }
+  const days = Number.parseInt(trimmed, 10);
+  if (days < 1 || days > 3650) {
+    throw new ApiError(500, 'CONFIG_ERROR', 'Enquiry retention days configuration is out of safe bounds.');
+  }
+  return days;
+}
+
 function validateAccessTeamDomain(raw: string | undefined): string | undefined {
   const trimmed = raw?.trim();
   if (!trimmed) {
@@ -179,6 +230,10 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     ALLOWED_ORIGINS: bindings.ALLOWED_ORIGINS,
     ADMIN_ALLOWED_ORIGINS: bindings.ADMIN_ALLOWED_ORIGINS,
     ENABLE_ASSISTANT_AI: bindings.ENABLE_ASSISTANT_AI,
+    ENABLE_ENQUIRY_INTAKE: bindings.ENABLE_ENQUIRY_INTAKE,
+    ENQUIRY_PROCESSING_BASIS: bindings.ENQUIRY_PROCESSING_BASIS,
+    ALLOWED_PRIVACY_NOTICE_VERSIONS: bindings.ALLOWED_PRIVACY_NOTICE_VERSIONS,
+    ENQUIRY_RETENTION_DAYS: bindings.ENQUIRY_RETENTION_DAYS,
     MAX_BODY_BYTES: bindings.MAX_BODY_BYTES,
     ENFORCE_TURNSTILE: bindings.ENFORCE_TURNSTILE,
     ENABLE_DEV_TURNSTILE_BYPASS: bindings.ENABLE_DEV_TURNSTILE_BYPASS,
@@ -242,6 +297,14 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
         : [];
 
   const maxBodyBytes = parseMaxBodyBytes(data.MAX_BODY_BYTES);
+  const enableEnquiryIntake = data.ENABLE_ENQUIRY_INTAKE === 'true';
+  const enquiryProcessingBasis = data.ENQUIRY_PROCESSING_BASIS;
+  const allowedPrivacyNoticeVersions = parsePrivacyNoticeVersions(
+    data.ALLOWED_PRIVACY_NOTICE_VERSIONS,
+    appEnv
+  );
+  const enquiryRetentionDays = parseRetentionDays(data.ENQUIRY_RETENTION_DAYS);
+
   const enforceTurnstile =
     data.ENFORCE_TURNSTILE !== undefined ? data.ENFORCE_TURNSTILE === 'true' : isNonLocal;
   const enforceZeroTrust =
@@ -279,6 +342,23 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     }
   }
 
+  if (isNonLocal && enableEnquiryIntake) {
+    if (!enforceTurnstile || !enforceZeroTrust) {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'Enquiry intake cannot be enabled without Turnstile and Zero Trust enforcement.'
+      );
+    }
+    if (allowedPrivacyNoticeVersions.length === 0 || enquiryRetentionDays === undefined) {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'Approved privacy notice versions and explicit retention configuration are required before enabling intake outside local development.'
+      );
+    }
+  }
+
   const rawSalt = data.IP_HASH_SALT?.trim();
   if (rawSalt !== undefined && rawSalt.length > 0 && rawSalt.length < 16) {
     throw new ApiError(500, 'CONFIG_ERROR', 'Configured client IP hashing salt must be at least 16 characters.');
@@ -297,6 +377,10 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     allowedOrigins,
     adminAllowedOrigins,
     enableAssistantAi: false,
+    enableEnquiryIntake,
+    enquiryProcessingBasis,
+    allowedPrivacyNoticeVersions,
+    ...(enquiryRetentionDays !== undefined ? { enquiryRetentionDays } : {}),
     maxBodyBytes,
     enforceTurnstile,
     enableDevTurnstileBypass: !isNonLocal && data.ENABLE_DEV_TURNSTILE_BYPASS === 'true',

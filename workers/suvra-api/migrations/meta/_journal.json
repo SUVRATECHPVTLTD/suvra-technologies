@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796135559294,
+      "tag": "0000_friendly_excalibur",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796144688375,
+      "tag": "0001_true_kulan_gath",
+      "breakpoints": true
+    }
+  ]
+}

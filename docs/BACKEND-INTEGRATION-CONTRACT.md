@@ -16,7 +16,7 @@ This handoff specification connects the completed React frontend (`src/services/
 
 ## 2. Frontend Client Abstraction (`src/services/apiClient.ts`)
 
-`suvraApi` currently reads from typed local fixtures (`src/data/*`, including `LOCATION_DIRECTORY_ENTRIES` covering `22` markets) and executes `POST ${VITE_API_BASE_URL}/api/enquiries` only when `VITE_API_BASE_URL` is configured. Without `VITE_API_BASE_URL`, `submitEnquiry()` operates strictly in validated frontend preview mode without storing personal data in browser storage.
+`suvraApi` reads from typed local fixtures (`src/data/*`, including `LOCATION_DIRECTORY_ENTRIES` covering `22` markets) and executes `POST ${VITE_API_BASE_URL}/api/${endpoint}` **only when both `VITE_ENABLE_ENQUIRY_API="true"` and `VITE_API_BASE_URL` are explicitly configured**. Without both flags enabled, `submitEnquiry()` operates strictly in validated frontend preview mode (`preview-draft`) without storing personal data in browser storage.
 
 > **Phase 4 Planning Suite**: For complete static-vs-dynamic justifications, normalized DDL/indexes, RBAC, Zero Trust JWT verification, free-tier budgets, and phased rollout gates, see [`BACKEND-MASTER-ARCHITECTURE.md`](./BACKEND-MASTER-ARCHITECTURE.md), [`API-ENDPOINT-INVENTORY.md`](./API-ENDPOINT-INVENTORY.md), [`DATABASE-SCHEMA-PLAN.md`](./DATABASE-SCHEMA-PLAN.md), [`CLOUDFLARE-INFRASTRUCTURE-PLAN.md`](./CLOUDFLARE-INFRASTRUCTURE-PLAN.md), [`ADMIN-DASHBOARD-SPECIFICATION.md`](./ADMIN-DASHBOARD-SPECIFICATION.md), [`SECURITY-AND-ACCESS-CONTROL-PLAN.md`](./SECURITY-AND-ACCESS-CONTROL-PLAN.md), [`FREE-TIER-COST-CONTROL.md`](./FREE-TIER-COST-CONTROL.md), and [`BACKEND-IMPLEMENTATION-ROADMAP.md`](./BACKEND-IMPLEMENTATION-ROADMAP.md).
 
@@ -29,24 +29,11 @@ This handoff specification connects the completed React frontend (`src/services/
 - `GET /api/projects` & `GET /api/projects/:slug` — Maps to `ProjectConcept` / authorized case studies (`client_authorized = 1` gate in Phase 2)
 - `GET /api/articles` & `GET /api/articles/:slug` — Maps to `BlogArticle` (`Phase 2` editorial CMS)
 
-### Public Submission Endpoint (`POST /api/enquiries` & Unified `POST /api/contact`)
-- `POST /api/enquiries` (and optional `POST /api/contact` quick-contact alias feeding the unified D1 `enquiries` table via `sourceChannel: 'start_project' | 'contact_page' | 'contact_quick'`)
-  - **Request Body (`EnquiryPayload`)**:
-    ```json
-    {
-      "fullName": "string (min 2)",
-      "email": "string (valid email)",
-      "phone": "string (optional; min 7 digits if provided)",
-      "companyName": "string (optional)",
-      "services": ["string (min 1)"],
-      "projectDescription": "string (optional; min 15 chars if provided)",
-      "budgetRange": "string (INR ₹ options)",
-      "timeline": "string",
-      "consent": true,
-      "turnstileToken": "string (optional in preview, required in production Worker)"
-    }
-    ```
-  - **Server Requirements**: Verify Turnstile token with `TURNSTILE_SECRET_KEY`, rate-limit by IP/ASN, support optional `Idempotency-Key`, sanitize/validate payload with Zod, persist record in D1, optionally dispatch notification email/webhook asynchronously via `ctx.waitUntil()`, and return `{ mode: "submitted", referenceCode, timestampIso, notice }`.
+### Public Intake Endpoints (`POST /api/enquiries` & Unified `POST /api/contact` — Implemented Locally in B04)
+- **Activation Gate**: Disabled by default (`ENABLE_ENQUIRY_INTAKE="false"` -> `HTTP 503 SERVICE_UNAVAILABLE`). Canonical request/response schemas and idempotency semantics are documented in [`ENQUIRY-API-CONTRACT.md`](./ENQUIRY-API-CONTRACT.md).
+- `POST /api/enquiries` (`sourceChannel: 'start_project'`, requires `>= 1` verified service slug) & `POST /api/contact` (`sourceChannel: 'contact_page' | 'contact_quick'`, permits `services: []` general consultation):
+  - **Canonical Envelope (`201 Created`)**: `{ success: true, data: { mode: "submitted", referenceCode: "SUV-YYYY-<10chars>", status: "new", timestampIso, notice } }`.
+  - **Server Pipeline**: Validates strict Zod schema (`enquiryNoticeAcknowledged`, `processingConsent`, `marketingConsent`, `privacyNoticeVersion`), reserves idempotency in D1 (`reservation_token` fencing), verifies single-use `turnstileToken`, atomically persists `enquiries` + `enquiry_notifications` + `idempotency_keys` + `audit_logs` via `db.batch()`, and dispatches non-blocking notification adapter (`NoopLocalTestNotificationAdapter` in local testing).
 
 ### Public AI Assistant Endpoint (`POST /api/chat`)
 - **Purpose**: Grounded Cloudflare Workers AI endpoint powering **Suvra AI Assistant** when `VITE_ENABLE_ASSISTANT_AI="true"`.
@@ -68,8 +55,8 @@ This handoff specification connects the completed React frontend (`src/services/
   - Inject only verified Suvra knowledge context + approved/published pricing rows (`isPublished === true && pricingStatus === 'approved'`). Never pass secrets or unpublished draft prices into AI system prompts.
 
 ### Protected Admin Endpoints (`/api/admin/*` via Cloudflare Zero Trust)
-- `GET /api/admin/enquiries`, `PATCH /api/admin/enquiries/:id` (status triage: `new | reviewing | contacted | archived`)
-- `GET /api/admin/pricing`, `PATCH /api/admin/pricing/:serviceId` (`owner`-only explicit INR quotation edit + `pricingStatus: 'approved'` / `isPublished` publication toggle)
+- `GET /api/admin/enquiries`, `GET /api/admin/enquiries/:id`, `PATCH /api/admin/enquiries/:id/status` (**Implemented Locally in B04**: Owner/Editor triage `new | reviewing | contacted | archived | spam` with optimistic `expectedVersion` locking)
+- `GET /api/admin/pricing`, `PATCH /api/admin/pricing/:serviceId` (*Planned Phase B05+* — `owner`-only INR quotation edit + `pricingStatus: 'approved'` / `isPublished` publication toggle)
 - `GET /api/admin/assistant`, `PATCH /api/admin/assistant` (`owner`-only toggle `enabled`, `aiBackendEnabled`, daily/session limits, welcome/fallback copy)
 - `POST/PATCH/DELETE /api/admin/projects` (authorized client case studies — requires explicit `clientAuthorized = true` before public display)
 - `POST/PATCH/DELETE /api/admin/articles` & `GET/POST/PATCH/DELETE /api/admin/ai-knowledge` (Phase 2 CMS)
@@ -79,12 +66,12 @@ This handoff specification connects the completed React frontend (`src/services/
 - **Edge SEO / Non-JS Crawler Meta Note**: Pair Cloudflare Pages static hosting (`dist/`) with a future Cloudflare Pages Function / Worker `HTMLRewriter` pass (or static pre-rendering) prior to production indexing so inner routes serve route-specific `<title>`, `<meta>`, `og:*`, and `<link rel="canonical">` tags on initial HTTP response.
 - **Founder & Leadership CMS Note**: The Founder & CEO profile intentionally uses a professional, photo-free, typography-based executive presentation. A personal photograph is not required, and missing founder photography must not be treated as an outstanding implementation requirement. Any future `founder_profile` CMS media field must remain strictly optional (`optionalMedia.enabled = false` by default).
 
-## 4. Planned D1 Relational Entities (Drizzle Schema Outline — `DATABASE-SCHEMA-PLAN.md`)
+## 4. Implemented & Planned D1 Relational Entities (`DATABASE-SCHEMA-REFERENCE.md`)
 
-- **Phase 1 Core**: `enquiries` (includes `source_channel` & daily-salted `ip_hash`), `pricing_configs` (`currency = 'INR'` constraint), `assistant_config`, `assistant_usage_logs`, `audit_logs`
+- **B03–B04 Implemented (`8` Tables)**: `enquiries` (consent/version/legal-hold), `enquiry_notifications` (transactional outbox), `pricing_configs` (`currency = 'INR'` constraint), `admin_identities`, `idempotency_keys` (`reservation_token` fencing), `assistant_config`, `assistant_usage_logs`, `audit_logs`
 - **Phase 2 CMS & R2**: `case_studies` (`client_authorized` gate), `articles`, `media_assets`, `ai_knowledge_entries`
 
-## 5. Required Environment Variables (Future Backend Phase)
+## 5. Required Environment Variables
 
-- Frontend: `VITE_SITE_URL`, `VITE_ALLOW_INDEXING`, `VITE_API_BASE_URL`, `VITE_TURNSTILE_SITE_KEY`, `VITE_ENABLE_ASSISTANT_AI` (defaults `"false"`)
-- Worker Secrets & Bindings (`workers/suvra-api/wrangler.jsonc` / `wrangler secret put`): `AI` (Workers AI binding), `WORKERS_AI_MODEL`, `TURNSTILE_SECRET_KEY`, `CLOUDFLARE_ACCESS_AUD`, `NOTIFICATION_WEBHOOK_URL` / mail provider key, `OCI_BACKUP_ENDPOINT`
+- Frontend: `VITE_SITE_URL`, `VITE_ALLOW_INDEXING`, `VITE_API_BASE_URL`, `VITE_ENABLE_ENQUIRY_API` (defaults `"false"`), `VITE_TURNSTILE_SITE_KEY`, `VITE_PRIVACY_NOTICE_VERSION`, `VITE_ENABLE_ASSISTANT_AI` (defaults `"false"`)
+- Worker Secrets & Bindings (`workers/suvra-api/wrangler.jsonc` / `wrangler secret put`): `ENABLE_ENQUIRY_INTAKE` (defaults `"false"`), `ENQUIRY_PROCESSING_BASIS`, `ALLOWED_PRIVACY_NOTICE_VERSIONS`, `ENQUIRY_RETENTION_DAYS`, `TURNSTILE_SECRET_KEY`, `CLOUDFLARE_ACCESS_AUD`, `CLOUDFLARE_ACCESS_TEAM_DOMAIN`, `ADMIN_OWNER_EMAILS`, `IP_HASH_SALT`, and future `AI` / `WORKERS_AI_MODEL` / `NOTIFICATION_WEBHOOK_URL` / `OCI_BACKUP_ENDPOINT`

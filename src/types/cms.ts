@@ -133,6 +133,7 @@ export interface CareerRole {
 }
 
 export interface EnquiryPayload {
+  sourceChannel?: 'start_project' | 'contact_page' | 'contact_quick';
   fullName: string;
   email: string;
   phone: string;
@@ -142,6 +143,10 @@ export interface EnquiryPayload {
   budgetRange: string;
   timeline: string;
   consent: boolean;
+  enquiryNoticeAcknowledged?: boolean;
+  processingConsent?: boolean;
+  marketingConsent?: boolean;
+  privacyNoticeVersion?: string;
   turnstileToken?: string;
 }
 
@@ -170,4 +175,9 @@ export interface ApiResult<T> {
   source: 'local-fixture' | 'cloudflare-worker';
   data: T;
   message?: string;
+  status?: number;
+  code?: string;
+  fieldErrors?: Record<string, string[]>;
+  retryAfterSeconds?: number;
+  uncertainDelivery?: boolean;
 }

@@ -13,6 +13,7 @@ export type SecurityAuditEventCategory =
 export type SecurityAuditTargetCategory =
   | 'route'
   | 'enquiry'
+  | 'enquiry_notification'
   | 'pricing'
   | 'admin_identity'
   | 'assistant_config'
@@ -34,7 +35,13 @@ export type SecurityAuditEventType =
   | 'SECURITY_STATUS_INSPECTED'
   | 'REQUEST_INTEGRITY_VERIFIED'
   | 'DB_READINESS_FAILED'
-  | 'RETENTION_CLEANUP_EXECUTED';
+  | 'RETENTION_CLEANUP_EXECUTED'
+  | 'ENQUIRY_CREATED'
+  | 'ENQUIRY_DUPLICATE_REPLAYED'
+  | 'ENQUIRY_ACCESSED'
+  | 'ENQUIRY_STATUS_UPDATED'
+  | 'ENQUIRY_NOTIFICATION_FAILED'
+  | 'ENQUIRY_RETENTION_CLEANUP';
 
 export interface SecurityAuditEvent {
   id: string;
@@ -86,9 +93,14 @@ export function inferEventCategory(eventType: SecurityAuditEventType): SecurityA
     case 'RBAC_DENIED':
       return 'rbac';
     case 'SECURITY_STATUS_INSPECTED':
+    case 'ENQUIRY_ACCESSED':
+    case 'ENQUIRY_STATUS_UPDATED':
       return 'data_access';
     case 'DB_READINESS_FAILED':
     case 'RETENTION_CLEANUP_EXECUTED':
+    case 'ENQUIRY_CREATED':
+    case 'ENQUIRY_NOTIFICATION_FAILED':
+    case 'ENQUIRY_RETENTION_CLEANUP':
       return 'system';
     default:
       return 'security';
