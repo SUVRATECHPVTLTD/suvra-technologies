@@ -4,9 +4,8 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import { MOTION_EASING, TRANSITION_MICRO } from '../../config/motion';
 import { SITE_CONFIG } from '../../config/site';
+import { usePublicArticles, usePublicCaseStudies } from '../../context/PublicContentContext';
 import {
-  BLOG_ARTICLES,
-  CONCEPT_PROJECTS,
   GENERAL_FAQS,
   PRODUCT_DIRECTIONS,
 } from '../../data/company';
@@ -15,6 +14,7 @@ import { ProjectCard } from '../cards/DomainCards';
 import { FounderExecutiveProfile } from '../company/FounderExecutiveProfile';
 import { Container, SectionHeader } from '../ui/Container';
 import { FAQAccordion } from '../ui/FAQAccordion';
+import { EmptyState, ErrorState, LoadingState } from '../ui/FeedbackStates';
 import { RevealOnScroll } from '../ui/MotionPrimitives';
 
 export function ProductsPreview() {
@@ -91,10 +91,12 @@ const PORTFOLIO_FILTERS: Array<'All' | ProjectConcept['category']> = [
 export function PortfolioPreview() {
   const [filter, setFilter] = useState<'All' | ProjectConcept['category']>('All');
   const prefersReducedMotion = useReducedMotion();
+  const { status, items: allItems, errorMessage, retry, isCmsEnabled } = usePublicCaseStudies();
+
   const items =
     filter === 'All'
-      ? CONCEPT_PROJECTS
-      : CONCEPT_PROJECTS.filter((item) => item.category === filter);
+      ? allItems
+      : allItems.filter((item) => item.category === filter);
 
   return (
     <section className="py-12 sm:py-14 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)]">
@@ -147,22 +149,37 @@ export function PortfolioPreview() {
           })}
         </div>
 
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={filter}
-            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6 }}
-            transition={{ duration: 0.18, ease: MOTION_EASING }}
-            className="grid grid-cols-1 md:grid-cols-2 gap-6"
-          >
-            {items.map((project) => (
-              <div key={project.slug} className="flex">
-                <ProjectCard project={project} />
-              </div>
-            ))}
-          </motion.div>
-        </AnimatePresence>
+        {isCmsEnabled && status === 'loading' ? (
+          <LoadingState label="Loading published showcases..." />
+        ) : isCmsEnabled && status === 'error' ? (
+          <ErrorState
+            title="Unable to load published showcases"
+            description={errorMessage || 'Published case study records could not be retrieved right now.'}
+            onRetry={retry}
+          />
+        ) : items.length === 0 ? (
+          <EmptyState
+            title="No published showcases available"
+            description="Published architecture blueprints and authorized case studies will appear here once published."
+          />
+        ) : (
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={filter}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6 }}
+              transition={{ duration: 0.18, ease: MOTION_EASING }}
+              className="grid grid-cols-1 md:grid-cols-2 gap-6"
+            >
+              {items.map((project) => (
+                <div key={project.slug} className="flex">
+                  <ProjectCard project={project} />
+                </div>
+              ))}
+            </motion.div>
+          </AnimatePresence>
+        )}
       </Container>
     </section>
   );
@@ -179,7 +196,9 @@ export function FounderSection() {
 }
 
 export function BlogPreview() {
-  const [leadArticle, ...otherArticles] = BLOG_ARTICLES;
+  const { status, items, errorMessage, retry, isCmsEnabled } = usePublicArticles();
+  const [leadArticle, ...otherArticles] = items;
+  const previewHeadings = leadArticle?.sectionsPreview ?? [];
 
   return (
     <section className="py-12 sm:py-14 bg-[var(--bg-canvas)] border-t border-[var(--border-subtle)]">
@@ -200,79 +219,94 @@ export function BlogPreview() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-stretch">
-          {leadArticle && (
-            <Link
-              to={`/blog/${leadArticle.slug}`}
-              className="group lg:col-span-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-8 flex flex-col justify-between transition-all duration-200 hover:border-[#2563EB]/60 dark:hover:border-[#06B6D4]/60 hover:shadow-[var(--shadow-card)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-            >
-              <div>
-                <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                  <span>{leadArticle.category}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono">{leadArticle.readTime}</span>
-                </div>
-                <h3 className="mt-3 font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)] group-hover:text-[#2563EB] dark:group-hover:text-[#06B6D4] transition-colors">
-                  {leadArticle.title}
-                </h3>
-                <p className="mt-3 text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
-                  {leadArticle.summary}
-                </p>
-
-                {leadArticle.sections.length > 0 && (
-                  <div className="mt-5 pt-4 border-t border-[var(--border-subtle)]">
-                    <p className="font-mono text-[11px] text-[var(--text-muted)] mb-2">
-                      Inside This Essay
-                    </p>
-                    <ul className="space-y-1.5 text-xs sm:text-sm text-[var(--text-secondary)]">
-                      {leadArticle.sections.map((section) => (
-                        <li key={section.heading} className="flex items-baseline gap-2">
-                          <span className="font-mono text-[#2563EB] dark:text-[#06B6D4]" aria-hidden="true">
-                            —
-                          </span>
-                          <span>{section.heading}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-
-              <span className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-[#2563EB] dark:text-[#06B6D4]">
-                <span>Read Featured Essay</span>
-                <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true" />
-              </span>
-            </Link>
-          )}
-
-          <div className="lg:col-span-6 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)] flex flex-col justify-between">
-            {otherArticles.map((article) => (
+        {isCmsEnabled && status === 'loading' ? (
+          <LoadingState label="Loading published engineering insights..." />
+        ) : isCmsEnabled && status === 'error' ? (
+          <ErrorState
+            title="Unable to load published insights"
+            description={errorMessage || 'Published engineering articles could not be retrieved right now.'}
+            onRetry={retry}
+          />
+        ) : items.length === 0 ? (
+          <EmptyState
+            title="No published articles available"
+            description="Approved and published technical insights will appear here."
+          />
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-stretch">
+            {leadArticle && (
               <Link
-                key={article.slug}
-                to={`/blog/${article.slug}`}
-                className="group py-4 sm:py-5 flex items-start justify-between gap-4 hover:bg-[var(--bg-surface)]/75 px-3 -mx-3 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                to={`/blog/${leadArticle.slug}`}
+                className="group lg:col-span-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-8 flex flex-col justify-between transition-all duration-200 hover:border-[#2563EB]/60 dark:hover:border-[#06B6D4]/60 hover:shadow-[var(--shadow-card)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
               >
                 <div>
                   <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                    <span>{article.category}</span>
+                    <span>{leadArticle.category}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono">{article.readTime}</span>
+                    <span className="font-mono">{leadArticle.readTime}</span>
                   </div>
-                  <h3 className="mt-1.5 font-display text-base sm:text-lg font-semibold text-[var(--text-primary)] group-hover:text-[#2563EB] dark:group-hover:text-[#06B6D4] transition-colors">
-                    {article.title}
+                  <h3 className="mt-3 font-display text-2xl sm:text-3xl font-bold text-[var(--text-primary)] group-hover:text-[#2563EB] dark:group-hover:text-[#06B6D4] transition-colors">
+                    {leadArticle.title}
                   </h3>
-                  <p className="mt-1 text-xs sm:text-sm text-[var(--text-secondary)] line-clamp-2">
-                    {article.summary}
+                  <p className="mt-3 text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
+                    {leadArticle.summary}
                   </p>
+
+                  {previewHeadings.length > 0 && (
+                    <div className="mt-5 pt-4 border-t border-[var(--border-subtle)]">
+                      <p className="font-mono text-[11px] text-[var(--text-muted)] mb-2">
+                        Inside This Essay
+                      </p>
+                      <ul className="space-y-1.5 text-xs sm:text-sm text-[var(--text-secondary)]">
+                        {previewHeadings.map((heading) => (
+                          <li key={heading} className="flex items-baseline gap-2">
+                            <span className="font-mono text-[#2563EB] dark:text-[#06B6D4]" aria-hidden="true">
+                              —
+                            </span>
+                            <span>{heading}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
-                <ArrowRight
-                  className="w-4 h-4 shrink-0 mt-1 text-[#2563EB] dark:text-[#06B6D4] transition-transform duration-200 group-hover:translate-x-1"
-                  aria-hidden="true"
-                />
+
+                <span className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-[#2563EB] dark:text-[#06B6D4]">
+                  <span>Read Featured Essay</span>
+                  <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true" />
+                </span>
               </Link>
-            ))}
+            )}
+
+            <div className="lg:col-span-6 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)] flex flex-col justify-between">
+              {otherArticles.map((article) => (
+                <Link
+                  key={article.slug}
+                  to={`/blog/${article.slug}`}
+                  className="group py-4 sm:py-5 flex items-start justify-between gap-4 hover:bg-[var(--bg-surface)]/75 px-3 -mx-3 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                >
+                  <div>
+                    <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                      <span>{article.category}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono">{article.readTime}</span>
+                    </div>
+                    <h3 className="mt-1.5 font-display text-base sm:text-lg font-semibold text-[var(--text-primary)] group-hover:text-[#2563EB] dark:group-hover:text-[#06B6D4] transition-colors">
+                      {article.title}
+                    </h3>
+                    <p className="mt-1 text-xs sm:text-sm text-[var(--text-secondary)] line-clamp-2">
+                      {article.summary}
+                    </p>
+                  </div>
+                  <ArrowRight
+                    className="w-4 h-4 shrink-0 mt-1 text-[#2563EB] dark:text-[#06B6D4] transition-transform duration-200 group-hover:translate-x-1"
+                    aria-hidden="true"
+                  />
+                </Link>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </Container>
     </section>
   );

@@ -9,20 +9,22 @@
 
 | Table | Phase | Purpose | PII / Confidentiality Level |
 |---|---|---|---|
-| `enquiries` | Phase 1 (`B03 Implemented`) | Customer enquiries with consent version, lawful basis, legal hold & retention metadata | **High PII** (name, email, phone, project details) |
-| `pricing_configs` | Phase 1 (`B03 Implemented`) | Commercial INR service pricing & SQLite publication gate | **Commercial Confidential** until approved & published |
+| `enquiries` | Phase 1 (`B03/B04 Implemented`) | Customer enquiries with consent version, lawful basis, legal hold & retention metadata | **High PII** (name, email, phone, project details) |
+| `enquiry_notifications` | Phase 1 (`B04 Implemented`) | Atomic transactional founder notification outbox & retry state | Low (delivery state + channel ref; zero message PII) |
+| `pricing_configs` | Phase 1 (`B03/B05 Implemented`) | Commercial INR service pricing, live-snapshot pointer & SQLite publication gate | **Commercial Confidential** until approved & published |
+| `pricing_revisions` | Phase 2 (`B05 Implemented`) | Immutable revision history, review/approval stamps & SHA-256 content hashes | **Commercial Confidential** |
 | `admin_identities` | Phase 1 (`B03 Implemented`) | Persistent Cloudflare Access RBAC directory (`owner` / `editor`) | Low (verified corporate identity & role) |
-| `idempotency_keys` | Phase 1 (`B03 Implemented`) | Atomic `db.batch()` request deduplication & response replay cache | Low (route operation + request SHA-256 fingerprint) |
+| `idempotency_keys` | Phase 1 (`B03/B04 Implemented`) | Atomic fenced `db.batch()` request deduplication & response replay cache | Low (route operation + request SHA-256 fingerprint) |
 | `assistant_config` | Phase 1 (`B03 Implemented`) | Singleton (`id = 'default'`) kill-switch (`ai_backend_enabled = 0`), budgets & copy | Low (internal config) |
 | `assistant_usage_logs` | Phase 1 (`B03 Implemented`) | Daily atomic request/Neuron counters (`YYYY-MM-DD` bucket) | Zero PII (aggregate counts only) |
-| `audit_logs` | Phase 1 (`B03 Implemented`) | Application-level append-only security/auth/governance trail (email masked, redacted meta) | Low (masked email + action ID) |
-| `case_studies` | Phase 2 (CMS) | Concept blueprints & explicitly client-authorized case studies | Low (requires `client_authorized = 1` flag) |
-| `articles` | Phase 2 (CMS) | Technical blog posts & architectural notes | Public editorial |
-| `media_assets` | Phase 2 (R2) | R2 object key inventory, MIME type, size, alt text | Low / Scoped attachments |
-| `ai_knowledge_entries` | Phase 2 (AI) | Curated grounded FAQ snippets for Workers AI | Public knowledge |
+| `audit_logs` | Phase 1 (`B03/B04/B05 Implemented`) | Application-level append-only security/auth/commercial/CMS trail (email masked, redacted meta) | Low (masked email + action ID) |
+| `cms_articles` & `cms_article_revisions` | Phase 2 (`B05 Implemented`) | Versioned technical blog articles, structured JSON sections & approval/publish snapshots | Public editorial once published |
+| `cms_case_studies`, `cms_case_study_revisions` & `client_authorizations` | Phase 2 (`B05 Implemented`) | Versioned concept blueprints & client-authorized projects with explicit expiry/revocation gates | Low (`internal_evidence_ref` Owner-restricted) |
+| `media_assets` | Phase 2 (`B06+ Deferred`, R2) | R2 object key inventory, MIME type, size, alt text | Low / Scoped attachments |
+| `ai_knowledge_entries` | Phase 2 (`B07+ Deferred`, AI) | Curated grounded FAQ snippets for Workers AI | Public knowledge |
 
-> **Canonical Schema Reference**: See [`docs/DATABASE-SCHEMA-REFERENCE.md`](./DATABASE-SCHEMA-REFERENCE.md) for the exact B03 Drizzle DDL, SQLite `CHECK` constraints, indexes, and verified query plans, and [`docs/DATABASE-MIGRATION-GUIDE.md`](./DATABASE-MIGRATION-GUIDE.md) for local `wrangler d1` workflows.
-> **Design Decision**: `founder_profile` is **omitted as a standalone DB table** unless leadership later opts into CMS editing; even then, `optional_media_enabled` must remain `0` (`false`) per the permanent photo-free Founder & Leadership freeze. `services`, `industries`, and `locations` remain static TypeScript modules (`src/data/*`) in Phase 1 to conserve D1 reads (`5M/day` free limit).
+> **Canonical Schema Reference**: See [`docs/DATABASE-SCHEMA-REFERENCE.md`](./DATABASE-SCHEMA-REFERENCE.md) for the exact `14`-table B05 Drizzle DDL (`0000`–`0002`), SQLite `CHECK` constraints, indexes, and verified query plans, and [`docs/DATABASE-MIGRATION-GUIDE.md`](./DATABASE-MIGRATION-GUIDE.md) for local `wrangler d1` workflows.
+> **Design Decision**: `founder_profile` is **omitted as a standalone DB table** unless leadership later opts into CMS editing; even then, `optional_media_enabled` must remain `0` (`false`) per the permanent photo-free Founder & Leadership freeze. `services`, `industries`, and `locations` remain static TypeScript modules (`src/data/*`) in Phase 1–B05 to conserve D1 reads (`5M/day` free limit).
 
 ---
 
@@ -108,11 +110,10 @@
   - `idx_audit_logs_created ON audit_logs(created_at DESC)`
   - `idx_audit_logs_actor ON audit_logs(actor_email, created_at DESC)`
 
-### 2.6 Phase 2 Tables (`case_studies`, `articles`, `media_assets`, `ai_knowledge_entries`)
-- **`case_studies`**: `id PK`, `slug UNIQUE`, `title`, `category`, `label`, `is_concept INTEGER DEFAULT 1`, `client_authorized INTEGER DEFAULT 0`, `summary`, `challenge`, `approach`, `implementation_json`, `intended_outcomes_json`, `stack_json`, `cover_asset_id FK -> media_assets.id`, `is_published INTEGER DEFAULT 0`, `published_at`, `updated_at`. *(Constraint: Non-concept client work cannot be returned publicly unless `client_authorized = 1 AND is_published = 1`.)*
-- **`articles`**: `id PK`, `slug UNIQUE`, `title`, `category`, `read_time`, `summary`, `sections_json`, `related_slugs_json`, `is_published INTEGER DEFAULT 0`, `published_at`, `updated_at`.
-- **`media_assets`**: `id PK`, `r2_key UNIQUE`, `bucket_scope` (`'public_cms' | 'private_attachment'`), `mime_type`, `byte_size INTEGER`, `alt_text`, `uploaded_by`, `created_at`.
-- **`ai_knowledge_entries`**: `id PK`, `topic_key UNIQUE`, `language` (`'en' | 'hi' | 'hinglish'`), `question_patterns_json`, `verified_answer`, `route_href`, `is_active INTEGER DEFAULT 1`, `updated_by`, `updated_at`.
+### 2.6 B05 Implemented CMS Tables & Remaining B06+ Tables (`media_assets`, `ai_knowledge_entries`)
+- **Implemented in B05 (`0002_complex_silk_fever.sql`)**: `pricing_revisions`, `cms_articles`, `cms_article_revisions`, `cms_case_studies`, `cms_case_study_revisions`, and `client_authorizations`. See [`docs/DATABASE-SCHEMA-REFERENCE.md`](./DATABASE-SCHEMA-REFERENCE.md) and [`docs/CMS-CONTENT-MANAGEMENT-ARCHITECTURE.md`](./CMS-CONTENT-MANAGEMENT-ARCHITECTURE.md) for canonical definitions, revision hashes, approval timestamps, and immediate revocation semantics.
+- **`media_assets` (`B06+ Deferred` — R2)**: `id PK`, `r2_key UNIQUE`, `bucket_scope` (`'public_cms' | 'private_attachment'`), `mime_type`, `byte_size INTEGER`, `alt_text`, `uploaded_by`, `created_at`.
+- **`ai_knowledge_entries` (`B07+ Deferred` — Workers AI)**: `id PK`, `topic_key UNIQUE`, `language` (`'en' | 'hi' | 'hinglish'`), `question_patterns_json`, `verified_answer`, `route_href`, `is_active INTEGER DEFAULT 1`, `updated_by`, `updated_at`.
 
 ---
 

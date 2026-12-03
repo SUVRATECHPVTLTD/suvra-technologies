@@ -1,15 +1,21 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Check } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { ProductCard, ProjectCard } from '../components/cards/DomainCards';
 import { ContactCTA } from '../components/home/ProofAndConversion';
 import { Breadcrumbs } from '../components/ui/Breadcrumbs';
 import { Container, SectionHeader } from '../components/ui/Container';
-import { EmptyState } from '../components/ui/FeedbackStates';
+import { EmptyState, ErrorState, LoadingState } from '../components/ui/FeedbackStates';
 import { AnimatedHeading } from '../components/ui/MotionPrimitives';
 import { SeoHead } from '../components/ui/SeoHead';
-import { CONCEPT_PROJECTS, PRODUCT_DIRECTIONS, getProjectBySlug } from '../data/company';
-import type { ProjectConcept } from '../types/cms';
+import { usePublicCaseStudies } from '../context/PublicContentContext';
+import { PRODUCT_DIRECTIONS, getProjectBySlug } from '../data/company';
+import { suvraApi } from '../services/apiClient';
+import type {
+  AuthoritativeContentStatus,
+  ProjectConcept,
+  PublicCaseStudyDetail,
+} from '../types/cms';
 import { NotFoundPage } from './ResourcesAndContactPages';
 
 export function ProductsPage() {
@@ -57,13 +63,14 @@ const FILTERS: Array<'All' | ProjectConcept['category'] | 'Verified Client Work'
 
 export function PortfolioPage() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All');
+  const { status, items: allItems, errorMessage, retry, isCmsEnabled } = usePublicCaseStudies();
 
   const items =
     filter === 'Verified Client Work'
-      ? []
+      ? allItems.filter((p) => !p.isConcept)
       : filter === 'All'
-        ? CONCEPT_PROJECTS
-        : CONCEPT_PROJECTS.filter((p) => p.category === filter);
+        ? allItems
+        : allItems.filter((p) => p.category === filter);
 
   return (
     <>
@@ -101,18 +108,36 @@ export function PortfolioPage() {
           </div>
 
           <div className="mt-10">
-            {items.length === 0 ? (
+            {isCmsEnabled && status === 'loading' ? (
+              <LoadingState label="Loading published showcases..." />
+            ) : isCmsEnabled && status === 'error' ? (
+              <ErrorState
+                title="Unable to load portfolio showcases"
+                description={errorMessage || 'Published case studies could not be retrieved right now.'}
+                onRetry={retry}
+              />
+            ) : items.length === 0 ? (
               <EmptyState
-                title="Verified Public Client Case Studies Pending Authorization"
-                description="Suvra Technologies does not publish fabricated client logos or unverified project metrics. Public client case studies will appear here once authorized by clients."
+                title={
+                  filter === 'Verified Client Work'
+                    ? 'Verified Public Client Case Studies Pending Authorization'
+                    : 'No Published Showcases Available'
+                }
+                description={
+                  filter === 'Verified Client Work'
+                    ? 'Suvra Technologies does not publish fabricated client logos or unverified project metrics. Public client case studies will appear here once authorized by clients.'
+                    : 'Published architecture blueprints and authorized case studies will appear here.'
+                }
                 action={
-                  <button
-                    type="button"
-                    onClick={() => setFilter('All')}
-                    className="px-4 py-2 text-xs font-medium text-white bg-[#2563EB] rounded-lg"
-                  >
-                    View Architecture Blueprints
-                  </button>
+                  filter !== 'All' ? (
+                    <button
+                      type="button"
+                      onClick={() => setFilter('All')}
+                      className="px-4 py-2 text-xs font-medium text-white bg-[#2563EB] rounded-lg"
+                    >
+                      View Architecture Blueprints
+                    </button>
+                  ) : undefined
                 }
               />
             ) : (
@@ -131,6 +156,8 @@ export function PortfolioPage() {
 }
 
 export function CaseStudiesIndexPage() {
+  const { status, items, errorMessage, retry, isCmsEnabled } = usePublicCaseStudies();
+
   return (
     <>
       <SeoHead
@@ -148,10 +175,27 @@ export function CaseStudiesIndexPage() {
             description="Inspect our reusable case study structure applied to core architecture demonstrations."
           />
 
-          <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-6">
-            {CONCEPT_PROJECTS.map((project) => (
-              <ProjectCard key={project.slug} project={project} />
-            ))}
+          <div className="mt-10">
+            {isCmsEnabled && status === 'loading' ? (
+              <LoadingState label="Loading published case studies..." />
+            ) : isCmsEnabled && status === 'error' ? (
+              <ErrorState
+                title="Unable to load case studies"
+                description={errorMessage || 'Published case studies could not be retrieved right now.'}
+                onRetry={retry}
+              />
+            ) : items.length === 0 ? (
+              <EmptyState
+                title="No Published Case Studies Available"
+                description="Approved architecture blueprints and authorized client case studies will appear here once published."
+              />
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {items.map((project) => (
+                  <ProjectCard key={project.slug} project={project} />
+                ))}
+              </div>
+            )}
           </div>
         </Container>
       </section>
@@ -160,17 +204,144 @@ export function CaseStudiesIndexPage() {
   );
 }
 
+function toStaticCaseStudyDetail(slug: string): PublicCaseStudyDetail | null {
+  const staticMatch = getProjectBySlug(slug);
+  if (!staticMatch) return null;
+  return {
+    slug: staticMatch.slug,
+    title: staticMatch.title,
+    category: staticMatch.category,
+    projectClassification:
+      staticMatch.label === 'Architecture Blueprint'
+        ? 'architecture_blueprint'
+        : 'concept_demonstration',
+    label: staticMatch.label,
+    isConcept: true,
+    summary: staticMatch.summary,
+    challenge: staticMatch.challenge,
+    approach: staticMatch.approach,
+    implementation: staticMatch.implementation,
+    intendedOutcomes: staticMatch.intendedOutcomes,
+    stack: staticMatch.stack,
+    publishedAt: null,
+    updatedAt: '',
+    seoTitle: staticMatch.title,
+    seoDescription: staticMatch.summary,
+    canonicalPath: `/case-studies/${staticMatch.slug}`,
+    noindex: false,
+  };
+}
+
 export function CaseStudyDetailPage() {
   const { slug } = useParams<{ slug: string }>();
-  const project = slug ? getProjectBySlug(slug) : undefined;
+  const isCmsEnabled = suvraApi.isCmsApiEnabled();
 
-  if (!project) {
+  const [remoteState, setRemoteState] = useState<{
+    status: Exclude<AuthoritativeContentStatus, 'disabled'>;
+    detail: PublicCaseStudyDetail | null;
+    errorMessage?: string;
+  }>({ status: 'loading', detail: null });
+
+  const loadDetail = useCallback(
+    (signal?: AbortSignal) => {
+      if (!isCmsEnabled || !slug) return;
+      setRemoteState({ status: 'loading', detail: null });
+
+      void suvraApi.fetchPublicCaseStudyBySlug(slug, signal).then((res) => {
+        if (signal?.aborted || res.code === 'ABORTED') return;
+        if (res.ok && res.data) {
+          setRemoteState({ status: 'ready', detail: res.data });
+          return;
+        }
+        if (res.status === 404 || res.code === 'NOT_FOUND') {
+          setRemoteState({ status: 'not_found', detail: null });
+          return;
+        }
+        setRemoteState({
+          status: 'error',
+          detail: null,
+          errorMessage: res.message || 'Unable to load published case study.',
+        });
+      });
+    },
+    [isCmsEnabled, slug]
+  );
+
+  useEffect(() => {
+    if (!isCmsEnabled) return;
+    if (!slug) {
+      setRemoteState({ status: 'not_found', detail: null });
+      return;
+    }
+    const controller = new AbortController();
+    loadDetail(controller.signal);
+    return () => controller.abort();
+  }, [isCmsEnabled, slug, loadDetail]);
+
+  if (!isCmsEnabled) {
+    const staticProject = slug ? toStaticCaseStudyDetail(slug) : null;
+    if (!staticProject) {
+      return <NotFoundPage />;
+    }
+    return <CaseStudyDetailView project={staticProject} />;
+  }
+
+  if (remoteState.status === 'loading') {
+    return (
+      <>
+        <SeoHead
+          title="Case Study"
+          description="Loading published architectural case study from Suvra Technologies."
+          noIndex
+        />
+        <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
+          <Container>
+            <LoadingState label="Loading published case study..." />
+          </Container>
+        </section>
+      </>
+    );
+  }
+
+  if (remoteState.status === 'not_found') {
     return <NotFoundPage />;
   }
 
+  if (remoteState.status === 'error' || !remoteState.detail) {
+    return (
+      <>
+        <SeoHead
+          title="Case Study Unavailable"
+          description="Published case study content is temporarily unavailable."
+          noIndex
+        />
+        <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
+          <Container className="max-w-3xl">
+            <ErrorState
+              title="Unable to load case study"
+              description={
+                remoteState.errorMessage ||
+                'Published case study content is temporarily unavailable.'
+              }
+              onRetry={() => loadDetail()}
+            />
+          </Container>
+        </section>
+      </>
+    );
+  }
+
+  return <CaseStudyDetailView project={remoteState.detail} />;
+}
+
+function CaseStudyDetailView({ project }: { project: PublicCaseStudyDetail }) {
   return (
     <>
-      <SeoHead title={project.title} description={project.summary} />
+      <SeoHead
+        title={project.seoTitle}
+        description={project.seoDescription}
+        noIndex={project.noindex}
+      />
 
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
         <Container>
@@ -234,7 +405,9 @@ export function CaseStudyDetailPage() {
 
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-8">
               <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
-                Intended Design Outcomes (Conceptual)
+                {project.isConcept
+                  ? 'Intended Design Outcomes (Conceptual)'
+                  : 'Verified Project Outcomes'}
               </h2>
               <ul className="mt-4 space-y-2.5 text-sm text-[var(--text-secondary)]">
                 {project.intendedOutcomes.map((out) => (

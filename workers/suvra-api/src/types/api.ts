@@ -15,12 +15,55 @@ export type CanonicalRouteId =
   | 'public.version'
   | 'public.enquiries'
   | 'public.contact'
+  | 'public.pricing_list'
+  | 'public.pricing_detail'
+  | 'public.articles_list'
+  | 'public.article_detail'
+  | 'public.case_studies_list'
+  | 'public.case_study_detail'
   | 'diagnostic.verify_request'
   | 'admin.me'
   | 'admin.security_context'
+  | 'admin.audit_logs'
   | 'admin.enquiries_list'
   | 'admin.enquiry_detail'
   | 'admin.enquiry_status'
+  | 'admin.pricing_list'
+  | 'admin.pricing_detail'
+  | 'admin.pricing_revisions'
+  | 'admin.pricing_draft'
+  | 'admin.pricing_submit_review'
+  | 'admin.pricing_approve'
+  | 'admin.pricing_reject'
+  | 'admin.pricing_publish'
+  | 'admin.pricing_unpublish'
+  | 'admin.pricing_restore'
+  | 'admin.articles_list'
+  | 'admin.articles_create'
+  | 'admin.article_detail'
+  | 'admin.article_draft'
+  | 'admin.article_revisions'
+  | 'admin.article_submit_review'
+  | 'admin.article_approve'
+  | 'admin.article_reject'
+  | 'admin.article_publish'
+  | 'admin.article_unpublish'
+  | 'admin.article_archive'
+  | 'admin.article_restore'
+  | 'admin.case_studies_list'
+  | 'admin.case_studies_create'
+  | 'admin.case_study_detail'
+  | 'admin.case_study_draft'
+  | 'admin.case_study_revisions'
+  | 'admin.case_study_submit_review'
+  | 'admin.case_study_approve'
+  | 'admin.case_study_reject'
+  | 'admin.case_study_publish'
+  | 'admin.case_study_unpublish'
+  | 'admin.case_study_archive'
+  | 'admin.case_study_restore'
+  | 'admin.case_study_authorizations_create'
+  | 'admin.case_study_authorization_revoke'
   | 'unknown_route';
 
 export type ApiErrorCode =
@@ -62,10 +105,26 @@ export type AdminPermission =
   | 'enquiries:triage'
   | 'enquiries:export'
   | 'pricing:read'
+  | 'pricing:draft_write'
+  | 'pricing:submit_review'
+  | 'pricing:approve'
   | 'pricing:publish'
+  | 'pricing:unpublish'
+  | 'pricing:history'
   | 'assistant:manage'
+  | 'cms:read'
   | 'cms:write'
+  | 'cms:draft_write'
+  | 'cms:submit_review'
+  | 'cms:approve'
+  | 'cms:publish'
+  | 'cms:unpublish'
+  | 'cms:archive'
+  | 'cms:history'
   | 'cms:delete'
+  | 'seo:draft_write'
+  | 'seo:approve'
+  | 'seo:publish'
   | 'audit:read'
   | 'security:inspect';
 
@@ -80,7 +139,12 @@ export interface AuthenticatedActor {
   expiresAt?: number;
 }
 
-export type RouteScope = 'public_meta' | 'public_intake' | 'admin_protected' | 'unknown';
+export type RouteScope =
+  | 'public_meta'
+  | 'public_intake'
+  | 'public_content'
+  | 'admin_protected'
+  | 'unknown';
 
 export type PublicProcessingBasis = 'consent' | 'pre_contractual_request';
 
@@ -96,6 +160,8 @@ export interface WorkerBindings {
   ADMIN_ALLOWED_ORIGINS?: string;
   ENABLE_ASSISTANT_AI?: string;
   ENABLE_ENQUIRY_INTAKE?: string;
+  ENABLE_PUBLIC_CMS_API?: string;
+  ENABLE_PRICING_PUBLICATION?: string;
   ENQUIRY_PROCESSING_BASIS?: string;
   ALLOWED_PRIVACY_NOTICE_VERSIONS?: string;
   ENQUIRY_RETENTION_DAYS?: string;
@@ -124,6 +190,8 @@ export interface RuntimeConfig {
   adminAllowedOrigins: readonly string[];
   enableAssistantAi: boolean;
   enableEnquiryIntake: boolean;
+  enablePublicCmsApi: boolean;
+  enablePricingPublication: boolean;
   enquiryProcessingBasis: PublicProcessingBasis;
   allowedPrivacyNoticeVersions: readonly string[];
   enquiryRetentionDays?: number;

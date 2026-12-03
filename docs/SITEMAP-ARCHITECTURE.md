@@ -52,3 +52,11 @@ All public discovery endpoints derive automatically from one central TypeScript 
   Sitemap: https://<official-domain>/sitemap.xml
   ```
 - **Critical Correction**: Unpublished legal drafts use `<meta name="robots" content="noindex, nofollow" />` and are **not** listed under `Disallow:` in production `robots.txt`—allowing search engines to crawl and honor `noindex` directly while drafts await review, and allowing smooth indexing automatically upon publication.
+
+---
+
+## 4. Phase B05 Dynamic CMS vs Build-Time Sitemap Integration
+
+- **Current Build-Time Registry (`src/config/seoRoutes.ts`)**: Continues to generate static `dist/sitemap.xml` (`53` indexable URLs covering the `4` baseline articles and `4` concept case studies) and client-side `/sitemap` HTML routes at build time while `VITE_ENABLE_CMS_API="false"` by default.
+- **Runtime CMS Sync (`PublicContentContext.tsx` & `SitemapPage.tsx`)**: When `VITE_ENABLE_CMS_API="true"` is opted in, `/sitemap` dynamically reflects live published articles and case studies fetched from D1 (`GET /api/articles`, `GET /api/case-studies`), and newly published slugs render live via React Router with `SeoHead` metadata (`noindex` enforced automatically in preview/non-indexed environments).
+- **Honest Pre-B10 Production SEO Note**: Static Vite builds cannot rewrite `dist/sitemap.xml` at runtime when editors publish or withdraw CMS slugs post-build. Prior to enabling production search indexing (`ALLOW_INDEXING="true"` in B10), production edge routing will pair `Cloudflare Worker` dynamic `/sitemap.xml` generation (combining static routes + live D1 published slugs) and edge `HTMLRewriter` / prerendering for SSR-grade crawler parity.

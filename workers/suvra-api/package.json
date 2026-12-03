@@ -1,9 +1,9 @@
 {
   "name": "@suvra/api",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "Cloudflare Workers + Hono + TypeScript + D1 + Drizzle ORM backend for Suvra Technologies (Phase B04).",
+  "description": "Cloudflare Workers + Hono + TypeScript + D1 + Drizzle ORM backend for Suvra Technologies (Phase B05).",
   "scripts": {
     "dev": "wrangler dev --port 8787 --local",
     "build": "wrangler deploy --dry-run --env=\"\" --outdir dist-check",
@@ -13,7 +13,7 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:seed:local": "bun run scripts/seed-local.ts",
     "test": "vitest run",
-    "audit": "npm audit --audit-level=moderate"
+    "audit": "bun audit"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

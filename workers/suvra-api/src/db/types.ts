@@ -4,10 +4,16 @@ import type {
   assistantConfig,
   assistantUsageLogs,
   auditLogs,
+  clientAuthorizations,
+  cmsArticleRevisions,
+  cmsArticles,
+  cmsCaseStudies,
+  cmsCaseStudyRevisions,
   enquiries,
   enquiryNotifications,
   idempotencyKeys,
   pricingConfigs,
+  pricingRevisions,
 } from './schema';
 
 export type EnquiryRow = InferSelectModel<typeof enquiries>;
@@ -80,6 +86,9 @@ export interface AdminEnquirySummary {
 export type PricingConfigRow = InferSelectModel<typeof pricingConfigs>;
 export type NewPricingConfigRow = InferInsertModel<typeof pricingConfigs>;
 
+export type PricingRevisionRow = InferSelectModel<typeof pricingRevisions>;
+export type NewPricingRevisionRow = InferInsertModel<typeof pricingRevisions>;
+
 export interface PublicSafePricingProjection {
   serviceId: string;
   pricingType: string;
@@ -91,6 +100,72 @@ export interface PublicSafePricingProjection {
   includedDeliverables: string[];
   exclusions: string[];
   updatedAt: string;
+}
+
+export type CmsArticleRow = InferSelectModel<typeof cmsArticles>;
+export type NewCmsArticleRow = InferInsertModel<typeof cmsArticles>;
+
+export type CmsArticleRevisionRow = InferSelectModel<typeof cmsArticleRevisions>;
+export type NewCmsArticleRevisionRow = InferInsertModel<typeof cmsArticleRevisions>;
+
+export interface ArticleSectionBlock {
+  heading: string;
+  body: string[];
+}
+
+export interface PublicSafeArticleListItem {
+  slug: string;
+  title: string;
+  category: string;
+  summary: string;
+  readTime: string;
+  authorAttribution: string;
+  publishedAt: string;
+  updatedAt: string;
+  canonicalPath: string;
+  seoTitle: string;
+  seoDescription: string;
+}
+
+export interface PublicSafeArticleDetail extends PublicSafeArticleListItem {
+  sections: ArticleSectionBlock[];
+  relatedSlugs: string[];
+  mediaRef: string | null;
+  noindex: boolean;
+}
+
+export type CmsCaseStudyRow = InferSelectModel<typeof cmsCaseStudies>;
+export type NewCmsCaseStudyRow = InferInsertModel<typeof cmsCaseStudies>;
+
+export type CmsCaseStudyRevisionRow = InferSelectModel<typeof cmsCaseStudyRevisions>;
+export type NewCmsCaseStudyRevisionRow = InferInsertModel<typeof cmsCaseStudyRevisions>;
+
+export type ClientAuthorizationRow = InferSelectModel<typeof clientAuthorizations>;
+export type NewClientAuthorizationRow = InferInsertModel<typeof clientAuthorizations>;
+
+export interface PublicSafeCaseStudyListItem {
+  slug: string;
+  title: string;
+  category: string;
+  projectClassification: string;
+  isConcept: boolean;
+  label: string;
+  summary: string;
+  stack: string[];
+  publishedAt: string;
+  updatedAt: string;
+  canonicalPath: string;
+  seoTitle: string;
+  seoDescription: string;
+}
+
+export interface PublicSafeCaseStudyDetail extends PublicSafeCaseStudyListItem {
+  challenge: string;
+  approach: string;
+  implementation: string[];
+  intendedOutcomes: string[];
+  mediaRef: string | null;
+  noindex: boolean;
 }
 
 export type AdminIdentityRow = InferSelectModel<typeof adminIdentities>;

@@ -41,3 +41,25 @@ export interface ServicePublicPricing {
   estimatedDuration: string | null;
   approvalNotice: string;
 }
+
+export interface PublicPricingApiItem {
+  serviceId: string;
+  pricingType: ServicePricingType;
+  startingPrice: number | null;
+  currency: 'INR';
+  locale: 'en-IN';
+  billingInterval: BillingInterval;
+  estimatedDuration: string | null;
+  includedDeliverables: string[];
+  exclusions: string[];
+  publishedAt: string | null;
+  updatedAt: string;
+}
+
+export interface PublicPricingCollectionResponse {
+  publicationEnabled: boolean;
+  mode: 'published_only';
+  currency: 'INR';
+  locale: 'en-IN';
+  services: PublicPricingApiItem[];
+}

@@ -9,6 +9,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/layout/Layout';
 import { Container } from './components/ui/Container';
 import { LoadingState } from './components/ui/FeedbackStates';
+import { PublicContentProvider } from './context/PublicContentContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { HomePage } from './pages/HomePage';
@@ -102,49 +103,51 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <ThemeProvider>
         <ToastProvider>
-          <BrowserRouter>
-            <Suspense fallback={<RouteFallback />}>
-              <Routes>
-                <Route element={<Layout />}>
-                  <Route path="/" element={<HomePage />} />
+          <PublicContentProvider>
+            <BrowserRouter>
+              <Suspense fallback={<RouteFallback />}>
+                <Routes>
+                  <Route element={<Layout />}>
+                    <Route path="/" element={<HomePage />} />
 
-                  <Route path="/services" element={<ServicesIndexPage />} />
-                  <Route path="/services/:slug" element={<ServiceDetailPage />} />
+                    <Route path="/services" element={<ServicesIndexPage />} />
+                    <Route path="/services/:slug" element={<ServiceDetailPage />} />
 
-                  <Route path="/industries" element={<IndustriesIndexPage />} />
-                  <Route path="/industries/:slug" element={<IndustryDetailPage />} />
+                    <Route path="/industries" element={<IndustriesIndexPage />} />
+                    <Route path="/industries/:slug" element={<IndustryDetailPage />} />
 
-                  <Route path="/products" element={<ProductsPage />} />
-                  <Route path="/portfolio" element={<PortfolioPage />} />
-                  <Route path="/case-studies" element={<CaseStudiesIndexPage />} />
-                  <Route path="/case-studies/:slug" element={<CaseStudyDetailPage />} />
+                    <Route path="/products" element={<ProductsPage />} />
+                    <Route path="/portfolio" element={<PortfolioPage />} />
+                    <Route path="/case-studies" element={<CaseStudiesIndexPage />} />
+                    <Route path="/case-studies/:slug" element={<CaseStudyDetailPage />} />
 
-                  <Route path="/about" element={<AboutPage />} />
-                  <Route path="/founder" element={<FounderPage />} />
-                  <Route path="/team" element={<TeamPage />} />
-                  <Route path="/careers" element={<CareersPage />} />
+                    <Route path="/about" element={<AboutPage />} />
+                    <Route path="/founder" element={<FounderPage />} />
+                    <Route path="/team" element={<TeamPage />} />
+                    <Route path="/careers" element={<CareersPage />} />
 
-                  <Route path="/locations" element={<LocationsIndexPage />} />
-                  <Route path="/locations/:slug" element={<LocationDetailPage />} />
+                    <Route path="/locations" element={<LocationsIndexPage />} />
+                    <Route path="/locations/:slug" element={<LocationDetailPage />} />
 
-                  <Route path="/blog" element={<BlogIndexPage />} />
-                  <Route path="/blog/:slug" element={<BlogDetailPage />} />
-                  <Route path="/faq" element={<FaqPage />} />
+                    <Route path="/blog" element={<BlogIndexPage />} />
+                    <Route path="/blog/:slug" element={<BlogDetailPage />} />
+                    <Route path="/faq" element={<FaqPage />} />
 
-                  <Route path="/contact" element={<ContactPage />} />
-                  <Route path="/start-a-project" element={<StartProjectPage />} />
+                    <Route path="/contact" element={<ContactPage />} />
+                    <Route path="/start-a-project" element={<StartProjectPage />} />
 
-                  <Route path="/sitemap" element={<SitemapPage />} />
-                  <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
-                  <Route path="/terms-and-conditions" element={<TermsConditionsPage />} />
-                  <Route path="/refund-policy" element={<RefundPolicyPage />} />
-                  <Route path="/cookie-policy" element={<CookiePolicyPage />} />
+                    <Route path="/sitemap" element={<SitemapPage />} />
+                    <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+                    <Route path="/terms-and-conditions" element={<TermsConditionsPage />} />
+                    <Route path="/refund-policy" element={<RefundPolicyPage />} />
+                    <Route path="/cookie-policy" element={<CookiePolicyPage />} />
 
-                  <Route path="*" element={<NotFoundPage />} />
-                </Route>
-              </Routes>
-            </Suspense>
-          </BrowserRouter>
+                    <Route path="*" element={<NotFoundPage />} />
+                  </Route>
+                </Routes>
+              </Suspense>
+            </BrowserRouter>
+          </PublicContentProvider>
         </ToastProvider>
       </ThemeProvider>
     </MotionConfig>

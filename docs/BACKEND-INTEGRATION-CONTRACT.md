@@ -16,18 +16,21 @@ This handoff specification connects the completed React frontend (`src/services/
 
 ## 2. Frontend Client Abstraction (`src/services/apiClient.ts`)
 
-`suvraApi` reads from typed local fixtures (`src/data/*`, including `LOCATION_DIRECTORY_ENTRIES` covering `22` markets) and executes `POST ${VITE_API_BASE_URL}/api/${endpoint}` **only when both `VITE_ENABLE_ENQUIRY_API="true"` and `VITE_API_BASE_URL` are explicitly configured**. Without both flags enabled, `submitEnquiry()` operates strictly in validated frontend preview mode (`preview-draft`) without storing personal data in browser storage.
+`suvraApi` reads from typed local fixtures (`src/data/*`, including `LOCATION_DIRECTORY_ENTRIES` covering `22` markets) by default. Remote Worker execution is strictly opt-in:
+- **Enquiry Intake**: executes `POST ${VITE_API_BASE_URL}/api/${endpoint}` only when `VITE_ENABLE_ENQUIRY_API="true"` + `VITE_API_BASE_URL` are configured.
+- **Public CMS (Articles & Case Studies)**: executes `GET /api/articles*` and `GET /api/case-studies*` only when `VITE_ENABLE_CMS_API="true"` + `VITE_API_BASE_URL` are configured; withdrawn remote slugs fail cleanly to `404` (`NotFoundPage`).
+- **Dynamic INR Pricing**: executes `GET /api/pricing` only when `VITE_ENABLE_PRICING_API="true"` + `VITE_API_BASE_URL` are configured, failing closed to `Custom Pricing` whenever disabled, unreachable, or unpublished.
 
-> **Phase 4 Planning Suite**: For complete static-vs-dynamic justifications, normalized DDL/indexes, RBAC, Zero Trust JWT verification, free-tier budgets, and phased rollout gates, see [`BACKEND-MASTER-ARCHITECTURE.md`](./BACKEND-MASTER-ARCHITECTURE.md), [`API-ENDPOINT-INVENTORY.md`](./API-ENDPOINT-INVENTORY.md), [`DATABASE-SCHEMA-PLAN.md`](./DATABASE-SCHEMA-PLAN.md), [`CLOUDFLARE-INFRASTRUCTURE-PLAN.md`](./CLOUDFLARE-INFRASTRUCTURE-PLAN.md), [`ADMIN-DASHBOARD-SPECIFICATION.md`](./ADMIN-DASHBOARD-SPECIFICATION.md), [`SECURITY-AND-ACCESS-CONTROL-PLAN.md`](./SECURITY-AND-ACCESS-CONTROL-PLAN.md), [`FREE-TIER-COST-CONTROL.md`](./FREE-TIER-COST-CONTROL.md), and [`BACKEND-IMPLEMENTATION-ROADMAP.md`](./BACKEND-IMPLEMENTATION-ROADMAP.md).
+> **Backend Architecture & Contracts**: See [`API-ENDPOINT-INVENTORY.md`](./API-ENDPOINT-INVENTORY.md), [`PRICING-ADMIN-API-CONTRACT.md`](./PRICING-ADMIN-API-CONTRACT.md), [`CMS-PUBLIC-AND-ADMIN-API-CONTRACT.md`](./CMS-PUBLIC-AND-ADMIN-API-CONTRACT.md), [`CMS-APPROVAL-AND-PUBLICATION-WORKFLOW.md`](./CMS-APPROVAL-AND-PUBLICATION-WORKFLOW.md), [`DATABASE-SCHEMA-REFERENCE.md`](./DATABASE-SCHEMA-REFERENCE.md), and [`BACKEND-IMPLEMENTATION-ROADMAP.md`](./BACKEND-IMPLEMENTATION-ROADMAP.md).
 
-## 3. Planned API Endpoints
+## 3. Implemented & Planned API Endpoints
 
-### Public Read Endpoints (Dynamic Boundary vs. Static Build-Time)
-- `GET /api/health` & `GET /api/version` — **Implemented locally in B01** (`workers/suvra-api/`): liveness probe (`{ success: true, data: { status: "ok" } }`) and sanitized service version (`docs/BACKEND-API-CONVENTIONS.md`); D1 readiness (`SELECT 1`) added in Phase B03 once D1 is provisioned
-- `GET /api/pricing` — **Mandatory Phase 1 dynamic boundary**: returns strictly approved/published INR rows (`pricingStatus === 'approved' && isPublished === true`); never leaks draft rows
-- `GET /api/services`, `GET /api/services/:slug`, `GET /api/industries`, `GET /api/industries/:slug`, `GET /api/locations`, `GET /api/faqs` — Kept static in Vite build initially to conserve D1 reads; optional Phase 2 D1 override where needed
-- `GET /api/projects` & `GET /api/projects/:slug` — Maps to `ProjectConcept` / authorized case studies (`client_authorized = 1` gate in Phase 2)
-- `GET /api/articles` & `GET /api/articles/:slug` — Maps to `BlogArticle` (`Phase 2` editorial CMS)
+### Public Read Endpoints (`Cache-Control: no-store` for B05 Dynamic Endpoints)
+- `GET /api/health`, `GET /api/ready` (D1 `SELECT 1` probe), & `GET /api/version` — **Implemented locally (B01/B03)**
+- `GET /api/pricing` & `GET /api/pricing/:serviceId` — **Implemented locally (B05, gated via `ENABLE_PRICING_PUBLICATION`)**: returns strictly approved/published INR snapshots (`pricingStatus === 'approved' && isPublished === 1`); never leaks draft rows (`Custom Pricing` fallback)
+- `GET /api/articles` & `GET /api/articles/:slug` — **Implemented locally (B05, gated via `ENABLE_PUBLIC_CMS_API`)**: published technical insights only (`404` when withdrawn)
+- `GET /api/case-studies` & `GET /api/case-studies/:slug` — **Implemented locally (B05, gated via `ENABLE_PUBLIC_CMS_API`)**: published concept blueprints & verified client-authorized projects (`client_authorizations` checked at query & publication time)
+- `GET /api/services`, `/industries`, `/locations`, `/faqs` — Kept static in Vite build to conserve D1 free-tier reads
 
 ### Public Intake Endpoints (`POST /api/enquiries` & Unified `POST /api/contact` — Implemented Locally in B04)
 - **Activation Gate**: Disabled by default (`ENABLE_ENQUIRY_INTAKE="false"` -> `HTTP 503 SERVICE_UNAVAILABLE`). Canonical request/response schemas and idempotency semantics are documented in [`ENQUIRY-API-CONTRACT.md`](./ENQUIRY-API-CONTRACT.md).
@@ -56,22 +59,19 @@ This handoff specification connects the completed React frontend (`src/services/
 
 ### Protected Admin Endpoints (`/api/admin/*` via Cloudflare Zero Trust)
 - `GET /api/admin/enquiries`, `GET /api/admin/enquiries/:id`, `PATCH /api/admin/enquiries/:id/status` (**Implemented Locally in B04**: Owner/Editor triage `new | reviewing | contacted | archived | spam` with optimistic `expectedVersion` locking)
-- `GET /api/admin/pricing`, `PATCH /api/admin/pricing/:serviceId` (*Planned Phase B05+* — `owner`-only INR quotation edit + `pricingStatus: 'approved'` / `isPublished` publication toggle)
-- `GET /api/admin/assistant`, `PATCH /api/admin/assistant` (`owner`-only toggle `enabled`, `aiBackendEnabled`, daily/session limits, welcome/fallback copy)
-- `POST/PATCH/DELETE /api/admin/projects` (authorized client case studies — requires explicit `clientAuthorized = true` before public display)
-- `POST/PATCH/DELETE /api/admin/articles` & `GET/POST/PATCH/DELETE /api/admin/ai-knowledge` (Phase 2 CMS)
-- `GET/PATCH /api/admin/refund-requests` & `POST /api/refund-requests` (Phase 2 commercial triage workflow—strictly requires `owner` sign-off before settlement status updates; never collects raw card CVV/PIN/OTP data)
-- `GET/PATCH /api/admin/legal-policies` (Phase 2 legal lifecycle publication & `effectiveDate` control synced with edge `sitemap.xml` / `noindex` headers)
-- `POST /api/admin/media/presign` (short-lived R2 upload URLs for verified case study media and approved asset uploads; strict MIME & `<= 5 MB` limit)
-- **Edge SEO / Non-JS Crawler Meta Note**: Pair Cloudflare Pages static hosting (`dist/`) with a future Cloudflare Pages Function / Worker `HTMLRewriter` pass (or static pre-rendering) prior to production indexing so inner routes serve route-specific `<title>`, `<meta>`, `og:*`, and `<link rel="canonical">` tags on initial HTTP response.
-- **Founder & Leadership CMS Note**: The Founder & CEO profile intentionally uses a professional, photo-free, typography-based executive presentation. A personal photograph is not required, and missing founder photography must not be treated as an outstanding implementation requirement. Any future `founder_profile` CMS media field must remain strictly optional (`optionalMedia.enabled = false` by default).
+- `GET/PATCH/POST /api/admin/pricing*` (**Implemented Locally in B05**: draft save, submit review, `owner`-only approve/reject/publish/unpublish, revision restore)
+- `GET/POST/PATCH /api/admin/articles*` & `/api/admin/case-studies*` (**Implemented Locally in B05**: versioned drafts, review/approval/publication/withdrawal + client authorization verify/revoke)
+- `GET /api/admin/audit-logs` (**Implemented Locally in B05**: `owner`-only sanitized audit viewer)
+- `GET/PATCH /api/admin/assistant`, `/api/admin/media/presign`, `/api/admin/ai-knowledge` (*Deferred to B06+*)
+- **Edge SEO / Non-JS Crawler Meta Note**: Pair Cloudflare Pages static hosting (`dist/`) with a pre-B10 prerendering step or Cloudflare Worker `HTMLRewriter` pass + dynamic D1-backed XML sitemap prior to production indexing so inner dynamic routes serve route-specific `<title>`, `<meta>`, `og:*`, and `<link rel="canonical">` tags on initial HTTP response.
+- **Founder & Leadership CMS Note**: The Founder & CEO profile intentionally uses a professional, photo-free, typography-based executive presentation. Missing founder photography must not be treated as an outstanding implementation requirement.
 
 ## 4. Implemented & Planned D1 Relational Entities (`DATABASE-SCHEMA-REFERENCE.md`)
 
-- **B03–B04 Implemented (`8` Tables)**: `enquiries` (consent/version/legal-hold), `enquiry_notifications` (transactional outbox), `pricing_configs` (`currency = 'INR'` constraint), `admin_identities`, `idempotency_keys` (`reservation_token` fencing), `assistant_config`, `assistant_usage_logs`, `audit_logs`
-- **Phase 2 CMS & R2**: `case_studies` (`client_authorized` gate), `articles`, `media_assets`, `ai_knowledge_entries`
+- **B03–B05 Implemented (`14` Tables)**: `enquiries`, `enquiry_notifications`, `pricing_configs`, `pricing_revisions`, `cms_articles`, `cms_article_revisions`, `cms_case_studies`, `cms_case_study_revisions`, `client_authorizations`, `admin_identities`, `idempotency_keys`, `assistant_config`, `assistant_usage_logs`, `audit_logs`
+- **Deferred (`B06+`)**: R2 `media_assets` storage integration & `ai_knowledge_entries`
 
 ## 5. Required Environment Variables
 
-- Frontend: `VITE_SITE_URL`, `VITE_ALLOW_INDEXING`, `VITE_API_BASE_URL`, `VITE_ENABLE_ENQUIRY_API` (defaults `"false"`), `VITE_TURNSTILE_SITE_KEY`, `VITE_PRIVACY_NOTICE_VERSION`, `VITE_ENABLE_ASSISTANT_AI` (defaults `"false"`)
-- Worker Secrets & Bindings (`workers/suvra-api/wrangler.jsonc` / `wrangler secret put`): `ENABLE_ENQUIRY_INTAKE` (defaults `"false"`), `ENQUIRY_PROCESSING_BASIS`, `ALLOWED_PRIVACY_NOTICE_VERSIONS`, `ENQUIRY_RETENTION_DAYS`, `TURNSTILE_SECRET_KEY`, `CLOUDFLARE_ACCESS_AUD`, `CLOUDFLARE_ACCESS_TEAM_DOMAIN`, `ADMIN_OWNER_EMAILS`, `IP_HASH_SALT`, and future `AI` / `WORKERS_AI_MODEL` / `NOTIFICATION_WEBHOOK_URL` / `OCI_BACKUP_ENDPOINT`
+- Frontend: `VITE_SITE_URL`, `VITE_ALLOW_INDEXING`, `VITE_API_BASE_URL`, `VITE_ENABLE_ENQUIRY_API` (`"false"`), `VITE_ENABLE_CMS_API` (`"false"`), `VITE_ENABLE_PRICING_API` (`"false"`), `VITE_TURNSTILE_SITE_KEY`, `VITE_PRIVACY_NOTICE_VERSION`, `VITE_ENABLE_ASSISTANT_AI` (`"false"`)
+- Worker Secrets & Bindings (`workers/suvra-api/wrangler.jsonc` / `wrangler secret put`): `ENABLE_ENQUIRY_INTAKE` (`"false"`), `ENABLE_PUBLIC_CMS_API` (`"false"`), `ENABLE_PRICING_PUBLICATION` (`"false"`), `ENABLE_ASSISTANT_AI` (`"false"`), `ENQUIRY_PROCESSING_BASIS`, `ALLOWED_PRIVACY_NOTICE_VERSIONS`, `ENQUIRY_RETENTION_DAYS`, `TURNSTILE_SECRET_KEY`, `CLOUDFLARE_ACCESS_AUD`, `CLOUDFLARE_ACCESS_TEAM_DOMAIN`, `ADMIN_OWNER_EMAILS`, `ADMIN_EDITOR_EMAILS`, `IP_HASH_SALT`

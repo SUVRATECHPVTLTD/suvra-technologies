@@ -29,10 +29,17 @@ import { createLoggerMiddleware } from './middleware/logger';
 import { createRateLimitMiddleware } from './middleware/rateLimit';
 import { requestIdMiddleware } from './middleware/requestId';
 import { securityHeadersMiddleware } from './middleware/securityHeaders';
+import { createAdminArticleRoutes } from './routes/adminArticles';
+import { createAdminAuditRoutes } from './routes/adminAudit';
+import { createAdminCaseStudyRoutes } from './routes/adminCaseStudies';
 import { createAdminEnquiryRoutes } from './routes/adminEnquiries';
+import { createAdminPricingRoutes } from './routes/adminPricing';
 import { createAdminSecurityRoutes } from './routes/adminSecurity';
 import { createEnquiryRoutes } from './routes/enquiries';
 import { healthRoutes } from './routes/health';
+import { createPublicArticleRoutes } from './routes/publicArticles';
+import { createPublicCaseStudyRoutes } from './routes/publicCaseStudies';
+import { createPublicPricingRoutes } from './routes/publicPricing';
 import { createReadyRoutes } from './routes/ready';
 import { createSecurityCheckRoutes } from './routes/securityCheck';
 import { versionRoutes } from './routes/version';
@@ -174,6 +181,27 @@ export function createApp(options?: CreateAppOptions): Hono<AppContextEnv> {
   app.route('/api', versionRoutes);
   app.route(
     '/api',
+    createPublicPricingRoutes({
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createPublicArticleRoutes({
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createPublicCaseStudyRoutes({
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
     createSecurityCheckRoutes({
       resolveRateLimiter,
       resolveIdempotencyAdapter,
@@ -198,6 +226,38 @@ export function createApp(options?: CreateAppOptions): Hono<AppContextEnv> {
   app.route(
     '/api',
     createAdminEnquiryRoutes({
+      jwtVerifier,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createAdminPricingRoutes({
+      jwtVerifier,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createAdminArticleRoutes({
+      jwtVerifier,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createAdminCaseStudyRoutes({
+      jwtVerifier,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createAdminAuditRoutes({
       jwtVerifier,
       resolveRateLimiter,
       auditSink: baseAuditSink,

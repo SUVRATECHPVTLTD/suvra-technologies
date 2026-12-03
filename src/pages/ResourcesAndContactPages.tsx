@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, ExternalLink, Mail, MapPin, MessageSquare, Phone } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { BlogCard } from '../components/cards/DomainCards';
@@ -9,12 +9,20 @@ import { BrandSymbol } from '../components/ui/BrandMark';
 import { Breadcrumbs } from '../components/ui/Breadcrumbs';
 import { Container, SectionHeader } from '../components/ui/Container';
 import { FAQAccordion } from '../components/ui/FAQAccordion';
+import { EmptyState, ErrorState, LoadingState } from '../components/ui/FeedbackStates';
 import { AnimatedHeading } from '../components/ui/MotionPrimitives';
 import { SeoHead } from '../components/ui/SeoHead';
 import { SITE_CONFIG } from '../config/site';
-import { BLOG_ARTICLES, GENERAL_FAQS, getArticleBySlug } from '../data/company';
+import { usePublicArticles } from '../context/PublicContentContext';
+import { GENERAL_FAQS, getArticleBySlug } from '../data/company';
 import { getLegalPolicyBySlug } from '../data/legalPolicies';
-import type { BlogArticle } from '../types/cms';
+import { suvraApi } from '../services/apiClient';
+import type {
+  AuthoritativeContentStatus,
+  BlogArticle,
+  PublicArticleDetail,
+  PublicArticleSummary,
+} from '../types/cms';
 
 const BLOG_CATEGORIES: Array<'All' | BlogArticle['category']> = [
   'All',
@@ -26,7 +34,8 @@ const BLOG_CATEGORIES: Array<'All' | BlogArticle['category']> = [
 
 export function BlogIndexPage() {
   const [cat, setCat] = useState<(typeof BLOG_CATEGORIES)[number]>('All');
-  const visible = cat === 'All' ? BLOG_ARTICLES : BLOG_ARTICLES.filter((a) => a.category === cat);
+  const { status, items, errorMessage, retry, isCmsEnabled } = usePublicArticles();
+  const visible = cat === 'All' ? items : items.filter((a) => a.category === cat);
 
   return (
     <>
@@ -63,10 +72,38 @@ export function BlogIndexPage() {
             ))}
           </div>
 
-          <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {visible.map((article) => (
-              <BlogCard key={article.slug} article={article} />
-            ))}
+          <div className="mt-10">
+            {isCmsEnabled && status === 'loading' ? (
+              <LoadingState label="Loading published articles..." />
+            ) : isCmsEnabled && status === 'error' ? (
+              <ErrorState
+                title="Unable to load published articles"
+                description={errorMessage || 'Published insights could not be retrieved right now.'}
+                onRetry={retry}
+              />
+            ) : visible.length === 0 ? (
+              <EmptyState
+                title="No Published Articles Available"
+                description="Approved technical insights matching this filter will appear here once published."
+                action={
+                  cat !== 'All' ? (
+                    <button
+                      type="button"
+                      onClick={() => setCat('All')}
+                      className="px-4 py-2 text-xs font-medium text-white bg-[#2563EB] rounded-lg"
+                    >
+                      View All Articles
+                    </button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                {visible.map((article) => (
+                  <BlogCard key={article.slug} article={article} />
+                ))}
+              </div>
+            )}
           </div>
         </Container>
       </section>
@@ -75,10 +112,37 @@ export function BlogIndexPage() {
   );
 }
 
+function toStaticArticleDetail(slug: string): PublicArticleDetail | null {
+  const staticMatch = getArticleBySlug(slug);
+  if (!staticMatch) return null;
+  return {
+    slug: staticMatch.slug,
+    title: staticMatch.title,
+    category: staticMatch.category,
+    readTime: staticMatch.readTime,
+    summary: staticMatch.summary,
+    sections: staticMatch.sections,
+    relatedSlugs: staticMatch.relatedSlugs,
+    publishedAt: null,
+    updatedAt: '',
+    seoTitle: staticMatch.title,
+    seoDescription: staticMatch.summary,
+    canonicalPath: `/blog/${staticMatch.slug}`,
+    noindex: false,
+  };
+}
+
 export function BlogDetailPage() {
   const { slug } = useParams<{ slug: string }>();
-  const article = slug ? getArticleBySlug(slug) : undefined;
+  const isCmsEnabled = suvraApi.isCmsApiEnabled();
+  const { items: publishedArticles } = usePublicArticles();
   const [progress, setProgress] = useState(0);
+
+  const [remoteState, setRemoteState] = useState<{
+    status: Exclude<AuthoritativeContentStatus, 'disabled'>;
+    detail: PublicArticleDetail | null;
+    errorMessage?: string;
+  }>({ status: 'loading', detail: null });
 
   useEffect(() => {
     const onScroll = () => {
@@ -93,25 +157,128 @@ export function BlogDetailPage() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  if (!article) {
+  const loadArticle = useCallback(
+    (signal?: AbortSignal) => {
+      if (!isCmsEnabled || !slug) return;
+      setRemoteState({ status: 'loading', detail: null });
+
+      void suvraApi.fetchPublicArticleBySlug(slug, signal).then((res) => {
+        if (signal?.aborted || res.code === 'ABORTED') return;
+        if (res.ok && res.data) {
+          setRemoteState({ status: 'ready', detail: res.data });
+          return;
+        }
+        if (res.status === 404 || res.code === 'NOT_FOUND') {
+          setRemoteState({ status: 'not_found', detail: null });
+          return;
+        }
+        setRemoteState({
+          status: 'error',
+          detail: null,
+          errorMessage: res.message || 'Unable to load published article.',
+        });
+      });
+    },
+    [isCmsEnabled, slug]
+  );
+
+  useEffect(() => {
+    if (!isCmsEnabled) return;
+    if (!slug) {
+      setRemoteState({ status: 'not_found', detail: null });
+      return;
+    }
+    const controller = new AbortController();
+    loadArticle(controller.signal);
+    return () => controller.abort();
+  }, [isCmsEnabled, slug, loadArticle]);
+
+  if (!isCmsEnabled) {
+    const staticArticle = slug ? toStaticArticleDetail(slug) : null;
+    if (!staticArticle) {
+      return <NotFoundPage />;
+    }
+    const relatedStatic = staticArticle.relatedSlugs
+      .map((s) => getArticleBySlug(s))
+      .filter((item): item is BlogArticle => Boolean(item));
+    return <BlogDetailView article={staticArticle} related={relatedStatic} progress={progress} />;
+  }
+
+  if (remoteState.status === 'loading') {
+    return (
+      <>
+        <SeoHead
+          title="Technology Insights"
+          description="Loading published technical insight from Suvra Technologies."
+          noIndex
+        />
+        <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
+          <Container className="max-w-4xl">
+            <LoadingState label="Loading published article..." />
+          </Container>
+        </section>
+      </>
+    );
+  }
+
+  if (remoteState.status === 'not_found') {
     return <NotFoundPage />;
   }
 
-  const related = article.relatedSlugs
-    .map((s) => getArticleBySlug(s))
-    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  if (remoteState.status === 'error' || !remoteState.detail) {
+    return (
+      <>
+        <SeoHead
+          title="Article Unavailable"
+          description="Published technical insight content is temporarily unavailable."
+          noIndex
+        />
+        <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
+          <Container className="max-w-3xl">
+            <ErrorState
+              title="Unable to load article"
+              description={
+                remoteState.errorMessage ||
+                'Published article content is temporarily unavailable.'
+              }
+              onRetry={() => loadArticle()}
+            />
+          </Container>
+        </section>
+      </>
+    );
+  }
 
+  const relatedPublished = remoteState.detail.relatedSlugs
+    .map((relSlug) => publishedArticles.find((item) => item.slug === relSlug))
+    .filter((item): item is PublicArticleSummary => Boolean(item));
+
+  return (
+    <BlogDetailView article={remoteState.detail} related={relatedPublished} progress={progress} />
+  );
+}
+
+function BlogDetailView({
+  article,
+  related,
+  progress,
+}: {
+  article: PublicArticleDetail;
+  related: Array<BlogArticle | PublicArticleSummary>;
+  progress: number;
+}) {
   return (
     <>
       <SeoHead
-        title={article.title}
-        description={article.summary}
+        title={article.seoTitle}
+        description={article.seoDescription}
         ogType="article"
+        noIndex={article.noindex}
         structuredData={{
           '@context': 'https://schema.org',
           '@type': 'Article',
           headline: article.title,
-          description: article.summary,
+          description: article.seoDescription,
           articleSection: article.category,
           author: {
             '@type': 'Organization',

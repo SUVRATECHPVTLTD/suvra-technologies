@@ -1,8 +1,8 @@
 # API Endpoint Inventory & Contracts — Suvra Technologies
 
-**Status**: `B01–B04 IMPLEMENTED LOCALLY (PRODUCTION DEPLOYMENT & INTAKE DISABLED BY DEFAULT)`  
+**Status**: `B01–B05 IMPLEMENTED LOCALLY (PRODUCTION DEPLOYMENT & PUBLIC ACTIVATION FLAGS DISABLED BY DEFAULT)`  
 **Target Framework**: Hono on Cloudflare Workers (`TypeScript` + `Zod` + `Drizzle ORM`)  
-**Base URL Env**: `VITE_API_BASE_URL` (requires `VITE_ENABLE_ENQUIRY_API="true"` for remote enquiry submission)
+**Base URL & Opt-In Envs**: `VITE_API_BASE_URL` (requires `VITE_ENABLE_ENQUIRY_API="true"`, `VITE_ENABLE_CMS_API="true"`, `VITE_ENABLE_PRICING_API="true"` explicitly for remote reads/writes)
 
 ---
 
@@ -15,22 +15,17 @@ Before provisioning Worker routes, every candidate endpoint is evaluated against
 | `GET /api/health` & `GET /api/ready` | **Implemented Locally (B01/B03)** | `GET /api/health` returns liveness `{ success: true, data: { status: "ok" } }`; `GET /api/ready` probes local D1 (`SELECT 1` + schema tables) |
 | `GET /api/version` | **Implemented Locally (B01)** | Returns sanitized `{ success: true, data: { service, version, environment } }` without secrets or binding IDs |
 | `POST /api/enquiries` | **Implemented Locally (B04 — Disabled by Default)** | Core project intake pipeline (`start_project`), gated behind `ENABLE_ENQUIRY_INTAKE="true"` (`503` when disabled) and `VITE_ENABLE_ENQUIRY_API="true"` |
-| `POST /api/contact` | **Implemented Locally (B04 — Disabled by Default)** | Unified general contact handler feeding the same D1 `enquiries` table (`contact_page` / `contact_quick`), permitting `services: []` |
-| `POST /api/chat` | **Planned (Phase B05+ Workers AI)** | Serves Suvra AI Assistant when `VITE_ENABLE_ASSISTANT_AI="true"`, enforcing FAQ interception + daily Neuron caps |
-| `GET /api/pricing` | **Planned (Phase B05+ Dynamic Boundary)** | Keeps unapproved draft INR rates strictly in protected D1 (`14` rows seeded unpublished); serves public INR pricing only once `pricing_status = 'approved' AND is_published = 1` |
-| `GET /api/projects` (& `:slug`) | **Hybrid (Static now -> Dynamic Phase 2)** | Currently architectural concepts live cleanly in static fixtures (`CONCEPT_PROJECTS`); promote to D1 only when client-authorized case studies and R2 screenshots launch |
-| `GET /api/articles` (& `:slug`) | **Hybrid (Static now -> Dynamic Phase 2)** | Static TypeScript articles (`4` posts) need zero DB reads today; promote to D1 when regular blog publishing via Admin CMS starts |
-| `GET /api/services` (& `:slug`) | **Keep Static (Build-Time) Initially** | `14` core services rarely change and drive static SEO/routes; dynamic D1 hydration is optional Phase 2 overhead |
-| `GET /api/industries` (& `:slug`) | **Keep Static (Build-Time) Initially** | `10` industry tracks are stable architectural pages; static bundle prevents unnecessary D1 reads |
-| `GET /api/locations` | **Keep Static (Build-Time)** | `22` verified locations (`5` pages + `17` city anchors) are coupled to `seoRoutes.ts` build-time sitemap generation |
-| `GET /api/faqs` | **Hybrid (Static now -> Optional D1)** | Keeps `GENERAL_FAQS` static initially; add D1 override later only if admin FAQ editing is enabled |
-| `GET /api/admin/enquiries`, `GET /api/admin/enquiries/:id`, `PATCH /api/admin/enquiries/:id/status` | **Implemented Locally (B04 — Zero Trust)** | Protected Owner/Editor lead listing, detail inspection, and optimistic-locked (`expectedVersion`) status triage (`new`, `reviewing`, `contacted`, `archived`, `spam`) |
-| `GET/PATCH /api/admin/pricing` | **Planned (Phase B05+ Zero Trust)** | Required for setting INR rates & toggling `pricing_status = 'approved'` + `is_published` |
-| `GET/PATCH /api/admin/assistant` | **Dynamic Admin (Zero Trust)** | Required to toggle `ai_backend_enabled`, adjust `daily_ai_budget_requests`, and inspect daily Neuron usage |
-| `POST/PATCH/DELETE /api/admin/projects` | **Dynamic Admin (Zero Trust)** | Phase 2 CMS workflow requiring explicit `client_authorized = 1` guard before public publication |
-| `POST/PATCH/DELETE /api/admin/articles` | **Dynamic Admin (Zero Trust)** | Phase 2 editorial CMS workflow |
-| `POST /api/admin/media/presign` | **Dynamic Admin (Zero Trust + R2)** | Phase 2 signed R2 upload URL generator for verified case study media or approved attachments |
-| `POST /api/admin/ai-knowledge` | **Dynamic Admin (Zero Trust)** | Phase 2 structured knowledge snippet management injected into Workers AI prompt grounding |
+| `POST /api/contact` | **Implemented Locally (B04 — Disabled by Default)** | Unified general contact handler feeding D1 `enquiries` (`contact_page` / `contact_quick`), permitting `services: []` |
+| `GET /api/pricing` & `GET /api/pricing/:serviceId` | **Implemented Locally (B05 — Disabled by Default)** | Keeps confidential draft INR rates in protected D1 (`14` rows seeded unpublished); serves published INR snapshots only when `ENABLE_PRICING_PUBLICATION="true"` and `pricing_status = 'approved' AND is_published = 1` |
+| `GET /api/articles` & `GET /api/articles/:slug` | **Implemented Locally (B05 — Disabled by Default)** | Serves published D1 articles cleanly when `ENABLE_PUBLIC_CMS_API="true"` (`503` when disabled; `404` when withdrawn) |
+| `GET /api/case-studies` & `GET /api/case-studies/:slug` | **Implemented Locally (B05 — Disabled by Default)** | Serves published concept demonstrations & authorized client case studies when `ENABLE_PUBLIC_CMS_API="true"` (`404` if unauthorized/revoked) |
+| `GET/PATCH/POST /api/admin/pricing*` | **Implemented Locally (B05 — Zero Trust)** | Full versioned draft/review/approve/reject/publish/unpublish/restore INR pricing lifecycle |
+| `GET/POST/PATCH /api/admin/articles*` & `/api/admin/case-studies*` | **Implemented Locally (B05 — Zero Trust)** | Full versioned draft/review/approve/reject/publish/unpublish/archive/restore CMS lifecycle + client authorization create/revoke endpoints |
+| `GET /api/admin/audit-logs` | **Implemented Locally (B05 — Zero Trust)** | Owner-only bounded (`limit <= 50`) audit log reader with masked emails |
+| `GET/PATCH /api/admin/enquiries*` | **Implemented Locally (B04 — Zero Trust)** | Protected Owner/Editor lead listing, detail inspection, and optimistic-locked status triage |
+| `POST /api/chat` & `/api/admin/assistant` | **Deferred (`B06+` Workers AI)** | Serves Suvra AI Assistant when enabled, enforcing FAQ interception + daily Neuron caps (`ai_backend_enabled = 0` today) |
+| `GET /api/services`, `/industries`, `/locations`, `/faqs` | **Static (Build-Time)** | Stable corporate catalog & SEO routes kept static in TypeScript (`src/data/*`) to conserve D1 reads |
+| `POST /api/admin/media/presign` | **Deferred (`B06+` R2)** | Phase 2 signed R2 upload URL generator (`mediaRef` strings validated without R2 buckets in B05) |
 
 ---
 
@@ -82,31 +77,23 @@ export interface ApiErrorResponse {
   ```
 - *(Deferred to Phase B03+ once D1 is provisioned: optional `d1Connected` / readiness details after real `SELECT 1` probe.)*
 
-### 3.2 `GET /api/pricing`
-- **Auth**: Public (`GET`). Strictly filters `pricing_status = 'approved' AND is_published = 1` and excludes internal cost/margin notes.
-- **Cache**: `Cache-Control: public, max-age=60, stale-while-revalidate=300` (bypassed/purged on admin update).
-- **Response (`200 OK`)**:
+### 3.2 `GET /api/pricing` & `GET /api/pricing/:serviceId` *(Implemented Locally in B05 — See `docs/PRICING-ADMIN-API-CONTRACT.md`)*
+- **Auth & Flag Gate**: Public (`GET`). Strictly filters `pricing_status = 'approved' AND is_published = 1 AND currency = 'INR'`. When `ENABLE_PRICING_PUBLICATION !== "true"`, fails closed with `publicationEnabled: false` and `services: []`.
+- **Cache**: `Cache-Control: no-store` (ensuring instant withdrawal to `Custom Pricing` on `unpublish` before edge CDN purge webhooks launch).
+- **Canonical Response (`200 OK`)**:
   ```json
   {
-    "ok": true,
-    "source": "cloudflare-worker",
-    "currency": "INR",
-    "symbol": "₹",
-    "items": [
-      {
-        "serviceId": "website-development",
-        "isPublished": false,
-        "pricingTypeLabel": "Custom Quotation",
-        "displayPrice": "Custom Pricing",
-        "billingSuffix": "INR (₹)",
-        "ctaLabel": "Request a Quote",
-        "estimatedDuration": null,
-        "includedDeliverables": ["Custom responsive website design", "Professional UI/UX"]
-      }
-    ]
+    "success": true,
+    "data": {
+      "publicationEnabled": false,
+      "mode": "published_only",
+      "currency": "INR",
+      "locale": "en-IN",
+      "services": []
+    }
   }
   ```
-- **Security Invariant**: Any row where `isPublished === false` or `pricingStatus !== 'approved'` MUST return `startingPrice: null` and `displayPrice: "Custom Pricing"`.
+- **Security Invariant**: Draft/unpublished rows never appear in `/api/pricing`; client views render `"Custom Pricing"` (`INR (₹)`) for any unlisted service. See [`PRICING-ADMIN-API-CONTRACT.md`](./PRICING-ADMIN-API-CONTRACT.md) and [`CMS-PUBLIC-AND-ADMIN-API-CONTRACT.md`](./CMS-PUBLIC-AND-ADMIN-API-CONTRACT.md) for `/api/articles` & `/api/case-studies` contracts.
 
 ### 3.3 `POST /api/enquiries` & Unified `POST /api/contact` *(Implemented Locally in B04 — See `docs/ENQUIRY-API-CONTRACT.md`)*
 - **Frontend Alignment**: Matches `EnquiryPayload` (`src/types/cms.ts`) and `suvraApi.submitEnquiry()` (`src/services/apiClient.ts`). Disabled by default via `ENABLE_ENQUIRY_INTAKE="false"` (`503 SERVICE_UNAVAILABLE`) and `VITE_ENABLE_ENQUIRY_API="false"`.
@@ -160,13 +147,11 @@ Every `/api/admin/*` route requires a valid `CF-Access-Jwt-Assertion` verified a
 
 | Endpoint | Methods | Allowed Roles | Behavior & Key Rules |
 |---|---|---|---|
-| `/api/admin/enquiries` | `GET` | `owner`, `editor` | **Implemented Locally (B04)**: Paginated (`limit <= 50`), filterable by `status` (`new`, `reviewing`, `contacted`, `archived`, `spam`); returns minimal projection without `projectDescription`/`internalNotes`/`phone` |
-| `/api/admin/enquiries/:id` | `GET` | `owner`, `editor` | **Implemented Locally (B04)**: Strict `[a-zA-Z0-9-]{8,64}` ID validation; returns full `AdminEnquirySummary` detail (excluding `ipHash`) |
-| `/api/admin/enquiries/:id/status` | `PATCH` | `owner`, `editor` | **Implemented Locally (B04)**: Requires `{ status, expectedVersion, internalNotes? }`; enforces transition rules + optimistic concurrency (`409 CONFLICT`) |
-| `/api/admin/pricing` | `GET` | `owner`, `editor` | Returns all 14 services including unpublished draft prices (visible **only** to authenticated admins) |
-| `/api/admin/pricing/:serviceId` | `PATCH` | **`owner` only** | Updates `startingPrice` (integer INR `>= 0` or `null`), `pricingType`, `billingInterval`, `estimatedDuration`, `includedDeliverables`, `exclusions`, `pricingStatus` (`unpublished | internal_draft | approved`), `isPublished` (`boolean`). Enforces `currency = 'INR'`. |
-| `/api/admin/assistant` | `GET`, `PATCH` | **`owner` only** | Reads current daily usage counters (`assistant_usage_logs`) and toggles `enabled`, `aiBackendEnabled`, `dailyAiBudgetRequests`, `maxSessionAiRequests`, `welcomeMessage`, `fallbackMessage`. |
-| `/api/admin/projects` | `GET`, `POST`, `PATCH`, `DELETE` | `owner`, `editor` (`DELETE`: `owner`) | Manages authorized case studies/concepts; public visibility requires explicit `clientAuthorized = true` when `isConcept = false`. |
-| `/api/admin/articles` | `GET`, `POST`, `PATCH`, `DELETE` | `owner`, `editor` (`DELETE`: `owner`) | Manages blog articles, reading time, structured sections JSON, and `published` status. |
-| `/api/admin/media/presign` | `POST` | `owner`, `editor` | Validates MIME type (`image/png`, `image/jpeg`, `image/webp`, `application/pdf`) and max size (`<= 5 MB`), returns short-lived (`120s`) R2 upload token/key, inserts `media_assets` metadata row. |
-| `/api/admin/ai-knowledge` | `GET`, `POST`, `PATCH`, `DELETE` | `owner`, `editor` | Phase 2 curated FAQ/knowledge records injected safely into grounded AI context (never accepts secrets or draft prices). |
+| `/api/admin/enquiries*` | `GET`, `PATCH` | `owner`, `editor` | **Implemented Locally (B04)**: Bounded listing, single detail lookup, and optimistic status transitions (`expectedVersion`) |
+| `/api/admin/pricing`, `/:serviceId`, `/:serviceId/revisions` | `GET` | `owner`, `editor` | **Implemented Locally (B05)**: Read all 14 services (including drafts) & revision history |
+| `/api/admin/pricing/:serviceId/draft`, `submit-review`, `revisions/:rev/restore` | `PATCH`, `POST` | `owner`, `editor` | **Implemented Locally (B05)**: Confidential INR draft editing, review submission, and safe historical restore into `draft` |
+| `/api/admin/pricing/:serviceId/approve`, `reject`, `publish`, `unpublish` | `POST` | **`owner` only** | **Implemented Locally (B05)**: Two-stage Owner commercial approval & publication toggle |
+| `/api/admin/articles*` | `GET`, `POST`, `PATCH` | `owner`, `editor` (`approve`/`publish`/`unpublish`/`archive`: **`owner`**) | **Implemented Locally (B05)**: Versioned structured blog articles workflow (`submit-review`, `approve`, `reject`, `publish`, `unpublish`, `archive`, `restore`) |
+| `/api/admin/case-studies*` | `GET`, `POST`, `PATCH` | `owner`, `editor` (`approve`/`publish`/`unpublish`/`archive`/auth: **`owner`**) | **Implemented Locally (B05)**: Versioned case studies workflow + client authorization verify/revoke endpoints (`internalEvidenceRef` redacted for `editor`) |
+| `/api/admin/audit-logs` | `GET` | **`owner` only** | **Implemented Locally (B05)**: Bounded (`limit <= 50`) audit viewer with masked emails |
+| `/api/admin/assistant`, `/media/presign`, `/ai-knowledge` | `GET`, `POST`, `PATCH` | `owner` / `editor` | **Deferred (`B06+`)**: Workers AI controls, R2 presign uploads, and grounded knowledge management |

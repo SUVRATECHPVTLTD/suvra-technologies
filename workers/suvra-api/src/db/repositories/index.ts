@@ -18,6 +18,16 @@ export {
   type AppendAuditEventInput,
 } from './auditLogsRepository';
 export {
+  createCmsArticlesRepository,
+  type AdminArticleDetail,
+  type AdminArticleListItem,
+} from './cmsArticlesRepository';
+export {
+  createCmsCaseStudiesRepository,
+  type AdminCaseStudyDetail,
+  type AdminCaseStudyListItem,
+} from './cmsCaseStudiesRepository';
+export {
   clampPagination,
   createEnquiriesRepository,
   type CreateEnquiryInput,
@@ -37,7 +47,9 @@ export {
 } from './idempotencyRepository';
 export {
   createPricingRepository,
+  type AdminPricingDetail,
   type UpdatePricingInput,
+  type WorkflowOutcome,
 } from './pricingRepository';
 export {
   PROPOSED_RETENTION_DEFAULTS,

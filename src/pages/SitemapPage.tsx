@@ -4,9 +4,8 @@ import { Link } from 'react-router-dom';
 import { Breadcrumbs } from '../components/ui/Breadcrumbs';
 import { Container } from '../components/ui/Container';
 import { SeoHead } from '../components/ui/SeoHead';
+import { usePublicArticles, usePublicCaseStudies } from '../context/PublicContentContext';
 import {
-  BLOG_ARTICLES,
-  CONCEPT_PROJECTS,
   LOCATION_DIRECTORY_ENTRIES,
   LOCATIONS_DATA,
 } from '../data/company';
@@ -29,6 +28,8 @@ interface SitemapCategoryGroup {
 
 export function SitemapPage() {
   const [query, setQuery] = useState('');
+  const { items: publishedArticles } = usePublicArticles();
+  const { items: publishedCaseStudies } = usePublicCaseStudies();
 
   const groups: SitemapCategoryGroup[] = useMemo(
     () => [
@@ -103,10 +104,10 @@ export function SitemapPage() {
       },
       {
         id: 'case-studies',
-        title: `Architecture Blueprints & Case Studies (${CONCEPT_PROJECTS.length})`,
+        title: `Architecture Blueprints & Case Studies (${publishedCaseStudies.length})`,
         description:
-          'Technical demonstration architectures illustrating system design and reliability trade-offs.',
-        links: CONCEPT_PROJECTS.map((project) => ({
+          'Technical demonstration architectures and authorized case studies illustrating system design and reliability trade-offs.',
+        links: publishedCaseStudies.map((project) => ({
           label: project.title,
           to: `/case-studies/${project.slug}`,
           note: project.label,
@@ -114,9 +115,9 @@ export function SitemapPage() {
       },
       {
         id: 'blog',
-        title: `Technology Insights Articles (${BLOG_ARTICLES.length})`,
+        title: `Technology Insights Articles (${publishedArticles.length})`,
         description: 'Engineering notes on Cloudflare-first architecture, AI guardrails, and dual-theme UX.',
-        links: BLOG_ARTICLES.map((article) => ({
+        links: publishedArticles.map((article) => ({
           label: article.title,
           to: `/blog/${article.slug}`,
           note: `${article.category} · ${article.readTime}`,
@@ -134,7 +135,7 @@ export function SitemapPage() {
         })),
       },
     ],
-    []
+    [publishedArticles, publishedCaseStudies]
   );
 
   const normalizedQuery = query.trim().toLowerCase();

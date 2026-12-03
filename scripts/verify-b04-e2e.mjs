@@ -236,7 +236,8 @@ async function run() {
       });
     });
     await page.getByRole('button', { name: 'Submit Enquiry' }).click();
-    await page.getByText(/Too many enquiry attempts/i).waitFor({ state: 'visible', timeout: 5000 });
+    await page.getByText(/Too many (?:enquiry attempts|requests)/i).waitFor({ state: 'visible', timeout: 5000 });
+    await page.getByText(/Retry available in about 45s/i).waitFor({ state: 'visible', timeout: 2000 });
     await page.unroute(`${WORKER_URL}/api/contact`);
     results.rateLimitUiState = 'PASS';
 

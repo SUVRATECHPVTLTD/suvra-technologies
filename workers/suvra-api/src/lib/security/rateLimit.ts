@@ -18,6 +18,7 @@ export interface RateLimiterAdapter {
 
 export const RATE_LIMIT_POLICIES = {
   health: { routeGroup: 'health', limit: 60, windowSeconds: 60 },
+  publicContent: { routeGroup: 'public_content', limit: 120, windowSeconds: 60 },
   securityCheck: { routeGroup: 'security_check', limit: 10, windowSeconds: 60 },
   enquiry: { routeGroup: 'enquiry', limit: 5, windowSeconds: 900 },
   chat: { routeGroup: 'chat', limit: 10, windowSeconds: 600 },

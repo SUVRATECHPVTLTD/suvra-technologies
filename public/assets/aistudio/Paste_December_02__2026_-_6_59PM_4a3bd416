@@ -1,0 +1,1338 @@
+# SUVRA TECHNOLOGIES — B05: DYNAMIC CMS, SERVICE PRICING, VERSIONED CONTENT & SECURE PUBLICATION MANAGEMENT
+
+## 1. PRIMARY OBJECTIVE
+
+Implement Phase B05 of the Suvra Technologies backend engineering roadmap.
+
+Build a secure, modular, database-driven content management and service pricing foundation using the existing Cloudflare Workers, Hono, TypeScript, D1, Drizzle ORM, Zod, JWT authentication and RBAC architecture.
+
+Enable future authorized administrators to manage commercial pricing, blog articles, portfolio case studies and controlled SEO metadata without repeatedly editing website source code.
+
+Support long-term sustainable and scalable business operations across India and international markets.
+
+Implement actual working backend functionality and necessary frontend integration.
+
+Do not build the complete visual Admin Dashboard during B05.
+
+## 2. VERIFIED BASELINE
+
+Official repository:
+
+https://github.com/SUVRATECHPVTLTD/suvra-technologies
+
+Latest independently source-verified B04 commit:
+
+b989fcb1a5227ac28be8ed866a5dd5cc99023508
+
+Commit message:
+
+feat: implement enquiry intake gates and migrate to Bun
+
+Completed phases:
+
+- B01 — Backend foundation.
+- B02 — Advanced API security.
+- B03 — D1 database and Drizzle ORM.
+- B04 — Customer enquiries and lead management.
+
+B04 reported:
+
+- 38 passing Worker automated tests across five suites.
+- 11 passing dedicated Playwright integration checks.
+- Successful verification of all 58 frontend routes.
+- Two sequential D1 migrations.
+- Fourteen unpublished INR pricing records.
+- Live AI disabled.
+- Production enquiry intake disabled.
+- Zero remote infrastructure provisioning.
+
+Treat these reports as historical verification evidence.
+
+Inspect the actual current workspace before implementation.
+
+## 3. MANDATORY SOURCE REVIEW
+
+Inspect:
+
+workers/suvra-api/src/app.ts
+
+workers/suvra-api/src/config/env.ts
+
+workers/suvra-api/src/types/api.ts
+
+workers/suvra-api/src/db/constants.ts
+
+workers/suvra-api/src/db/types.ts
+
+workers/suvra-api/src/db/client.ts
+
+workers/suvra-api/src/db/schema/pricingConfigs.ts
+
+workers/suvra-api/src/db/repositories/pricingRepository.ts
+
+workers/suvra-api/src/db/repositories/enquiryTransactionService.ts
+
+workers/suvra-api/src/db/repositories/idempotencyRepository.ts
+
+workers/suvra-api/src/db/repositories/adminIdentitiesRepository.ts
+
+workers/suvra-api/src/db/repositories/auditLogsRepository.ts
+
+workers/suvra-api/src/lib/auth/rbac.ts
+
+workers/suvra-api/src/lib/security/routes.ts
+
+workers/suvra-api/src/middleware/zeroTrustAuth.ts
+
+workers/suvra-api/src/middleware/rbac.ts
+
+workers/suvra-api/src/routes/adminEnquiries.ts
+
+workers/suvra-api/src/db/seed/
+
+workers/suvra-api/migrations/
+
+workers/suvra-api/tests/
+
+workers/suvra-api/wrangler.jsonc
+
+src/config/pricing.ts
+
+src/config/currency.ts
+
+src/types/pricing.ts
+
+src/types/cms.ts
+
+src/services/apiClient.ts
+
+src/services/assistantClient.ts
+
+src/data/services.ts
+
+src/data/company.ts
+
+src/config/seoRoutes.ts
+
+src/components/
+
+src/pages/
+
+.github/workflows/ci.yml
+
+Inspect actual pricing display components, blog pages, portfolio pages, case study pages, metadata utilities and current routing.
+
+Use the existing codebase rather than inventing duplicate source structures.
+
+## 4. MANDATORY DOCUMENTATION REVIEW
+
+Read:
+
+- AGENTS.md, if present.
+- README.md.
+- docs/B04-ENQUIRY-LEAD-MANAGEMENT-REPORT.md.
+- docs/B04-BACKEND-IMPLEMENTATION-CHECKPOINT.md.
+- docs/SERVICE-PRICING-CONFIGURATION.md.
+- docs/ADMIN-DASHBOARD-SPECIFICATION.md.
+- docs/DATABASE-SCHEMA-REFERENCE.md.
+- docs/DATABASE-SCHEMA-PLAN.md.
+- docs/DATABASE-MIGRATION-GUIDE.md.
+- docs/BACKEND-MASTER-ARCHITECTURE.md.
+- docs/BACKEND-IMPLEMENTATION-ROADMAP.md.
+- docs/BACKEND-INTEGRATION-CONTRACT.md.
+- docs/API-ENDPOINT-INVENTORY.md.
+- docs/BACKEND-API-CONVENTIONS.md.
+- docs/SECURITY-AND-ACCESS-CONTROL-PLAN.md.
+- docs/COMMERCIAL-POLICY-DECISIONS.md.
+- docs/BACKEND-COMPLIANCE-GATES.md.
+- docs/FRONTEND-DESIGN-FREEZE.md.
+- docs/SITEMAP-ARCHITECTURE.md.
+- docs/FREE-TIER-COST-CONTROL.md.
+
+Reconcile outdated schema and architecture documentation against actual B04 implementation.
+
+## 5. QUOTA-RESILIENT CHECKPOINT EXECUTION
+
+Create:
+
+docs/B05-BACKEND-IMPLEMENTATION-CHECKPOINT.md
+
+Divide B05 into internal execution stages:
+
+- B05.1 — Baseline review and schema planning.
+- B05.2 — Pricing revisions and publication workflow.
+- B05.3 — Blog and case study CMS.
+- B05.4 — RBAC, audit and protected admin APIs.
+- B05.5 — Public APIs and frontend integration.
+- B05.6 — Security verification, regression tests and documentation.
+
+These are internal checkpoints within B05, not separate roadmap milestones.
+
+After each meaningful stage:
+
+- Save completed source changes.
+- Update implementation status.
+- Record migration state.
+- Record actual tests executed.
+- Record current errors.
+- Record the next executable task.
+
+If Google AI Studio usage quota is exhausted, the next session must be able to recover without restarting B05.
+
+Avoid repeatedly running the entire browser suite after small changes.
+
+Run focused tests during development and full regression verification at the final gate.
+
+## 6. PRESERVE APPROVED FRONTEND AND BRAND
+
+Preserve:
+
+- Official immutable ST monogram.
+- Cyan Suvra wordmark.
+- Technology & Innovation Company positioning.
+- Engineering Tomorrow. Empowering Today. tagline.
+- Approved homepage hierarchy.
+- Enterprise navigation.
+- Animated Call Us button.
+- All 14 services.
+- All 10 industries.
+- All 22 geographic service coverage entries.
+- Muzaffarpur as the sole verified headquarters.
+- Photo-free Founder presentation.
+- Premium corporate footer.
+- Light and dark themes.
+- Existing responsive design.
+- WhatsApp integration.
+- Offline FAQ assistant.
+- Four draft legal policies.
+- HTML and XML Sitemap.
+- Existing 58 website routes.
+- INR-only pricing.
+- B04 enquiry functionality.
+
+Do not redesign unrelated frontend pages.
+
+Do not make the Founder profile, legal policies, verified company identity, headquarters or corporate contact information freely editable through CMS.
+
+## 7. OFFICIAL DOCUMENTATION AND COMPATIBILITY
+
+Verify relevant current documentation:
+
+https://developers.cloudflare.com/d1/
+
+https://developers.cloudflare.com/d1/worker-api/d1-database/
+
+https://developers.cloudflare.com/workers/testing/
+
+https://developers.cloudflare.com/workers/runtime-apis/cache/
+
+https://orm.drizzle.team/docs/connect-cloudflare-d1
+
+https://orm.drizzle.team/docs/batch-api
+
+https://orm.drizzle.team/docs/migrations
+
+https://hono.dev/
+
+https://zod.dev/
+
+https://developers.google.com/search/docs
+
+Verify actual D1 transaction behavior, cache limitations and supported migration capabilities.
+
+Do not upgrade unrelated dependencies.
+
+Use existing Bun-based package management and committed lockfiles.
+
+## 8. B04 CARRY-FORWARD VERIFICATION
+
+Verify existing enquiry functionality remains unaffected.
+
+Review:
+
+- Atomic enquiry transaction fencing.
+- Persistent idempotency replay.
+- Notification outbox.
+- Inactive admin identity blocking.
+- Optimistic enquiry version locking.
+- Production activation gates.
+- Explicit VITE_ENABLE_ENQUIRY_API control.
+- Existing frontend privacy behavior.
+
+Perform targeted corrections only where actual regressions or security problems are discovered.
+
+Do not restart B04.
+
+Review reported development advisories:
+
+- esbuild@0.18.20 through drizzle-kit.
+- ws@8.21.0 through Miniflare/Wrangler.
+
+Identify exact advisory identifiers, affected versions, exposure and compatible remediation using authoritative advisory sources.
+
+Apply tested compatible fixes where available.
+
+If remediation is unavailable, document the risk and practical mitigations.
+
+Do not suppress unresolved advisories.
+
+Do not use forced package upgrades that break Worker compatibility.
+
+## 9. CMS ARCHITECTURE SCOPE
+
+Implement:
+
+1. Service pricing management.
+2. Blog and article content management.
+3. Portfolio and case study management.
+4. Controlled content-specific SEO metadata.
+5. Versioned revisions.
+6. Approval and publication workflows.
+7. Protected administrative APIs.
+8. Public-safe read APIs.
+9. Frontend data integration.
+
+Keep services, industries and locations as verified static registries unless a narrowly justified extension is required.
+
+Do not make every existing website component database-dependent.
+
+Defer:
+
+- R2 file storage to B06.
+- Live AI and AI knowledge management to B07.
+- Full visual Admin Dashboard to B08.
+- Remote backups to B09.
+- Production deployment and indexing to B10.
+
+## 10. VERSIONED DRAFT AND PUBLISHED SNAPSHOT ARCHITECTURE
+
+Do not rely on a single mutable content record to represent both unpublished changes and publicly approved information.
+
+Implement a versioned architecture supporting:
+
+- Stable content identity.
+- Draft revisions.
+- Submitted-for-review revisions.
+- Approved revisions.
+- Published revision references or immutable published snapshots.
+- Rejected revisions.
+- Archived or withdrawn publication.
+
+A published revision must not change when an Editor modifies a new draft.
+
+Approval must refer to a specific revision.
+
+Publishing must reference exactly the approved revision.
+
+Editing an approved draft must create a new revision or invalidate the existing approval.
+
+Do not allow an approved flag to carry forward automatically to altered content.
+
+Use optimistic concurrency and actual D1-supported atomic operations.
+
+Use a minimal normalized architecture rather than excessive duplicate tables.
+
+Document the selected table structure and trade-offs.
+
+## 11. DATABASE SCHEMA AND MIGRATIONS
+
+Inspect existing migration history:
+
+0000_friendly_excalibur.sql
+
+0001_true_kulan_gath.sql
+
+Preserve existing applied migration files and their order.
+
+Create the next sequential migration or migrations for B05.
+
+Potential required structures:
+
+- Pricing revisions and published revision reference.
+- Articles and article revisions.
+- Case studies and case study revisions.
+- Publication and content-specific SEO metadata.
+- Necessary audit event extensions.
+
+Reuse existing pricing_configs where appropriate.
+
+Maintain compatibility with existing repositories.
+
+Do not create multiple competing authoritative pricing models.
+
+Use:
+
+- Primary keys.
+- Foreign keys.
+- Unique constraints.
+- Explicit CHECK constraints.
+- Valid state transitions.
+- Version fields.
+- UTC timestamps.
+- Appropriate indexes.
+
+Add media references only as nullable or future-compatible fields where justified.
+
+Do not provision R2 or create fake image assets.
+
+Test preservation of existing B03 and B04 records.
+
+## 12. SERVICE PRICING MANAGEMENT
+
+Support exactly the 14 approved service identifiers from the verified registry.
+
+Preserve:
+
+- INR currency.
+- en-IN formatting.
+- Integer whole-rupee monetary storage.
+- Nullable unpublished prices.
+- Custom Pricing / Request a Quote fallback.
+- Commercial approval safeguards.
+
+Support existing pricing types:
+
+- starting_price.
+- fixed_project.
+- monthly_retainer.
+- annual_maintenance.
+- custom_quotation.
+- unpublished.
+
+Validate compatible billing intervals.
+
+Support:
+
+- Starting price.
+- Pricing type.
+- Billing interval.
+- Estimated duration.
+- Included deliverables.
+- Exclusions.
+- Revision history.
+- Approval state.
+- Publication state.
+
+Use safe integer limits and reject invalid amounts, negative values, fractional rupee values and unsupported currencies.
+
+Do not invent commercial prices.
+
+Keep all fourteen baseline records unpublished with starting_price = NULL.
+
+Use clearly isolated synthetic monetary fixtures only during tests.
+
+## 13. GRANULAR PRICING PERMISSIONS
+
+The existing RBAC grants pricing:read to both Owner and Editor and pricing:publish to Owner.
+
+Introduce granular permissions where needed:
+
+- pricing:read.
+- pricing:draft_write.
+- pricing:submit_review.
+- pricing:approve.
+- pricing:publish.
+- pricing:unpublish.
+- pricing:history.
+
+Owner may approve and publish.
+
+Editor may prepare and submit drafts but must never approve or publish commercial pricing.
+
+Enforce permissions in route handlers and domain services.
+
+Do not rely on disabled UI buttons for authorization.
+
+Do not accept actor role, approver identity, publication timestamp or approval status directly from arbitrary request fields.
+
+Use authenticated server-side identity.
+
+## 14. PROTECTED PRICING API
+
+Implement maintainable administrative endpoints consistent with existing API conventions.
+
+Suggested endpoints:
+
+GET /api/admin/pricing
+
+GET /api/admin/pricing/:serviceId
+
+GET /api/admin/pricing/:serviceId/revisions
+
+PATCH /api/admin/pricing/:serviceId/draft
+
+POST /api/admin/pricing/:serviceId/submit-review
+
+POST /api/admin/pricing/:serviceId/approve
+
+POST /api/admin/pricing/:serviceId/publish
+
+POST /api/admin/pricing/:serviceId/unpublish
+
+Adapt naming to existing documented contracts where necessary.
+
+Use explicit operations rather than allowing a general PATCH request to directly set arbitrary publication flags.
+
+Require expectedVersion or an equivalent concurrency precondition.
+
+Prevent stale approvals, lost updates and publication races.
+
+A successful publication must commit the approved revision and corresponding mandatory audit event atomically where supported.
+
+Return canonical API response envelopes.
+
+## 15. PUBLIC PRICING API
+
+Implement:
+
+GET /api/pricing
+
+Optionally:
+
+GET /api/pricing/:serviceId
+
+Return only explicitly approved and published pricing snapshots.
+
+Apply query-level publication filtering.
+
+Use minimal explicit public-safe DTOs.
+
+Never return:
+
+- Draft prices.
+- Rejected revisions.
+- Internal pricing notes.
+- Approval deliberations.
+- Private identity information.
+- Admin email addresses.
+- Internal database fields.
+
+For unavailable or unpublished prices, preserve Custom Pricing behavior.
+
+Document whether the endpoint returns a published-only collection or a normalized all-service public projection.
+
+Ensure the frontend contract matches the chosen response.
+
+Do not expose draft information through error responses, response metadata, cache entries, counts or debug endpoints.
+
+## 16. ARTICLE CMS
+
+Implement database-backed articles and versioned content revisions.
+
+Support:
+
+- Stable internal ID.
+- Unique slug.
+- Article title.
+- Category.
+- Summary.
+- Structured body sections.
+- Reading-time metadata.
+- Approved author attribution.
+- Related article references.
+- Optional media reference.
+- SEO title.
+- SEO description.
+- Publication timestamp.
+- Updated timestamp.
+- Revision number.
+- Approval and publication state.
+
+Reuse existing approved article categories and content structure where practical.
+
+Do not invent authors, qualifications, publication history or customer results.
+
+Use structured content blocks or safely rendered Markdown.
+
+Avoid unrestricted raw HTML.
+
+Validate content lengths and structural complexity.
+
+Reject unsafe URLs, executable markup, scripts and malicious embedded content.
+
+Do not allow administrators to inject arbitrary JavaScript through CMS.
+
+## 17. PROTECTED ARTICLE MANAGEMENT API
+
+Implement administrative article operations such as:
+
+GET /api/admin/articles
+
+POST /api/admin/articles
+
+GET /api/admin/articles/:id
+
+PATCH /api/admin/articles/:id/draft
+
+GET /api/admin/articles/:id/revisions
+
+POST /api/admin/articles/:id/submit-review
+
+POST /api/admin/articles/:id/approve
+
+POST /api/admin/articles/:id/publish
+
+POST /api/admin/articles/:id/unpublish
+
+POST /api/admin/articles/:id/archive
+
+Use strict validation, bounded pagination and appropriate concurrency controls.
+
+Use soft archival rather than unrestricted permanent deletion.
+
+Require explicit Owner permissions for public publication and withdrawal.
+
+Allow Editors to prepare drafts and submit them for review.
+
+Do not implement a full editorial UI during B05.
+
+## 18. PUBLIC ARTICLE API
+
+Implement:
+
+GET /api/articles
+
+GET /api/articles/:slug
+
+Only published and approved revisions may be returned.
+
+Draft, archived, rejected and unknown content must not expose private details.
+
+Use bounded pagination.
+
+Return minimal list projections and appropriate detail projections.
+
+Validate related article links against published content.
+
+Do not expose unpublished slugs through public search results.
+
+Preserve existing approved static blog articles.
+
+Migrate or seed existing content only according to its verified publication status.
+
+Do not automatically infer approval for new content.
+
+## 19. PORTFOLIO AND CASE STUDY CMS
+
+Implement versioned case study and portfolio content management.
+
+Support:
+
+- Stable ID.
+- Unique slug.
+- Title.
+- Category.
+- Project classification.
+- Concept demonstration flag.
+- Client authorization status.
+- Summary.
+- Challenge.
+- Proposed or actual approach.
+- Implementation description.
+- Technology stack.
+- Intended or verified outcomes.
+- Optional approved media references.
+- SEO metadata.
+- Revision history.
+- Approval and publication state.
+
+Preserve the distinction between:
+
+- Concept Demonstration.
+- Architecture Blueprint.
+- Authorized Client Project.
+
+Do not present a concept demonstration as completed client work.
+
+Do not invent clients, testimonials, revenue, project outcomes or performance metrics.
+
+Do not publish client names, logos, screenshots or confidential project information without verified authorization.
+
+## 20. CLIENT AUTHORIZATION SAFEGUARDS
+
+For real client case studies, require a separate verified authorization record or appropriately protected authorization reference.
+
+Client authorization must be evaluated before approval and publication.
+
+Do not allow an arbitrary Editor checkbox alone to establish valid client authorization.
+
+Record:
+
+- Authorization scope.
+- Verification status.
+- Authorized reviewer.
+- Relevant dates.
+- Restricted internal evidence reference.
+
+Do not store signed confidential agreements in public repository files.
+
+Do not expose authorization evidence through public APIs.
+
+Allow withdrawal of publication when authorization expires or is revoked.
+
+Ensure fallback content and caches cannot silently restore withdrawn client material.
+
+## 21. CASE STUDY API
+
+Implement protected administrative case study operations comparable to article operations.
+
+Implement public read endpoints:
+
+GET /api/case-studies
+
+GET /api/case-studies/:slug
+
+Return only eligible published revisions.
+
+Real client work requires verified client authorization.
+
+Clearly preserve concept labels in all public projections.
+
+Reuse existing portfolio and case study frontend structures.
+
+Do not add fake projects to improve marketing appearance.
+
+## 22. CONTENT RBAC
+
+Extend existing granular permission types where required.
+
+Support permissions such as:
+
+- cms:read.
+- cms:draft_write.
+- cms:submit_review.
+- cms:approve.
+- cms:publish.
+- cms:unpublish.
+- cms:archive.
+- cms:history.
+- seo:draft_write.
+- seo:approve.
+- seo:publish.
+- audit:read.
+
+Owner retains privileged approval and publication control.
+
+Editor can create and edit drafts and submit them for review.
+
+Default deny all undefined operations.
+
+Use verified JWT identity and trusted role resolution.
+
+Ensure inactive or revoked persistent identities cannot access protected operations through fallback configuration.
+
+Document role precedence and production identity onboarding requirements.
+
+## 23. ADMIN API SECURITY
+
+Integrate all new administrative endpoints with:
+
+- Canonical route registry.
+- Route-specific CORS.
+- JWT verification.
+- Explicit RBAC permissions.
+- Rate limiting.
+- Secure JSON parsing.
+- Request body limits.
+- No-store cache policy.
+- Trusted request IDs.
+- Safe audit events.
+
+Support appropriate CSRF protections for credentialed browser requests.
+
+Review dynamic path matching for parameterized routes.
+
+Use canonical route identifiers in logs.
+
+Do not log raw URL values, private draft content or confidential prices.
+
+No production development bypasses.
+
+No unprotected administrative preview routes.
+
+## 24. APPROVAL AND PUBLICATION TRANSACTIONS
+
+Implement a centralized reusable publication service where practical.
+
+A publish operation must verify:
+
+- Resource identity.
+- Revision identity.
+- Expected version.
+- Current approval state.
+- Actor permission.
+- Approval evidence.
+- Required client authorization.
+- Required content validation.
+- Publication activation gates.
+
+Atomically update the published revision pointer or immutable public snapshot.
+
+Record mandatory business audit events.
+
+Reject race conditions where a revision changes after approval.
+
+Do not allow concurrent requests to publish an unapproved revision.
+
+Use actual supported D1 batch or guarded SQL behavior.
+
+Test transaction failures and stale-version conflicts.
+
+## 25. REVISION HISTORY AND RESTORE
+
+Maintain meaningful revision history.
+
+Record:
+
+- Revision number.
+- Parent revision.
+- Creator identity reference.
+- Creation timestamp.
+- Review status.
+- Approval metadata.
+- Publication metadata.
+- Safe change summary.
+
+Do not overwrite historical approved revision content.
+
+Allow authorized inspection of previous versions.
+
+Restoring an older version should create a new draft requiring appropriate current approval.
+
+Do not automatically republish withdrawn confidential information.
+
+Client authorization and publication eligibility must be revalidated.
+
+Avoid storing unnecessary personal data in revision history.
+
+## 26. SEO MANAGEMENT
+
+Support controlled SEO metadata for CMS articles and case studies.
+
+Include appropriate:
+
+- Meta title.
+- Meta description.
+- Canonical route identity.
+- Social sharing metadata.
+- Publication eligibility.
+- Indexing eligibility.
+
+Derive canonical URLs from trusted route and site configuration.
+
+Do not accept arbitrary external canonical destinations without an explicitly authorized requirement.
+
+Do not allow CMS to override global ALLOW_INDEXING or VITE_ALLOW_INDEXING.
+
+Maintain preview noindex safeguards.
+
+Do not allow unpublished content in public XML or HTML sitemaps.
+
+Do not fabricate lastmod timestamps.
+
+Use actual meaningful content update dates.
+
+Preserve existing 58-route inventory and 53 eligible baseline URLs.
+
+If new dynamic routes are required, document the route architecture and actual revised inventory.
+
+Do not generate large numbers of low-value service-location doorway pages.
+
+Do not claim guaranteed search ranking or AI citation results.
+
+## 27. DYNAMIC CONTENT RENDERING AND SEO READINESS
+
+Review current SPA rendering architecture.
+
+Ensure dynamic content integration does not introduce:
+
+- Blank initial content.
+- Incorrect canonical URLs.
+- Duplicate metadata.
+- Broken deep links.
+- False HTTP success semantics for missing content.
+- Unpublished content exposure.
+
+Document the production prerendering or server-rendering strategy required for dynamic published content before B10.
+
+Do not claim client-side metadata alone guarantees complete search indexing.
+
+Do not migrate the entire frontend framework during B05.
+
+Preserve existing valid routes and rendering behavior.
+
+## 28. FRONTEND DATA INTEGRATION
+
+Update the existing typed API abstraction.
+
+Create explicit activation controls such as:
+
+ENABLE_PUBLIC_CMS_API
+
+ENABLE_PRICING_PUBLICATION
+
+VITE_ENABLE_CMS_API
+
+VITE_ENABLE_PRICING_API
+
+Use consistent naming and distinguish read activation from administrative publication activation.
+
+Default production activation flags to false.
+
+Preserve static fixtures when dynamic integrations are disabled.
+
+Validate canonical response envelopes and response DTOs at runtime.
+
+Provide:
+
+- Loading states.
+- Safe unavailable states.
+- Request timeouts.
+- Controlled retry behavior.
+- Bounded fetching.
+- Shared request deduplication where appropriate.
+
+Do not cause every service card to issue a separate pricing request unnecessarily.
+
+Reuse one validated pricing collection or shared data provider.
+
+Keep unpublished prices unavailable to the browser.
+
+Do not store private administrative responses in browser persistent storage.
+
+## 29. STATIC CONTENT FALLBACK SAFETY
+
+Preserve existing approved public static content.
+
+Define a clear transition from static fixture mode to authoritative CMS mode.
+
+When CMS is intentionally disabled, the approved static baseline may be used.
+
+When CMS is enabled, an explicitly unpublished or withdrawn record must not reappear because the frontend falls back to an obsolete bundled record.
+
+Distinguish:
+
+- Feature disabled.
+- Network failure.
+- Record not found.
+- Intentionally unpublished.
+- Archived or withdrawn.
+- Valid published content.
+
+For pricing failures, use Custom Pricing rather than stale numeric draft or withdrawn pricing.
+
+For withdrawn client projects, fail safely without restoring unauthorized static content.
+
+Document authoritative publication behavior.
+
+## 30. CACHE AND DATA DELIVERY
+
+Optimize public content delivery for Cloudflare D1 read usage.
+
+Implement conservative cache behavior.
+
+Requirements:
+
+- Private admin responses must never be publicly cached.
+- Draft content must never enter shared caches.
+- Cache keys must not mix administrative and public data.
+- Publication changes must have a defined invalidation strategy.
+- Unpublication and client authorization withdrawal must prevent unsafe stale delivery.
+
+Use no-store or appropriately conservative caching where immediate revocation cannot be guaranteed.
+
+Do not claim global immediate cache invalidation without implementing and verifying a supported mechanism.
+
+Document eventual consistency and maximum staleness where applicable.
+
+Do not activate paid caching or additional remote infrastructure.
+
+## 31. SAFE BASELINE DATA AND SEEDING
+
+Preserve all existing B03/B04 data.
+
+Ensure all fourteen service pricing records remain:
+
+- Unpublished.
+- INR.
+- Numeric price NULL.
+- No approved commercial amounts.
+
+Preserve the assistant kill switch OFF.
+
+Seed CMS baseline content only from verified existing approved static website content.
+
+Do not create fabricated public articles, clients, reviews or portfolio projects.
+
+Document the initial migration status of existing static content.
+
+Do not silently mark new content as approved or published.
+
+Use synthetic draft and published fixtures in isolated automated tests only.
+
+Seed operations must not overwrite future authorized edits or publications.
+
+## 32. AUDIT LOGGING
+
+Extend existing audit event types and schema constraints where necessary.
+
+Record meaningful actions:
+
+- PRICING_DRAFT_CREATED.
+- PRICING_DRAFT_UPDATED.
+- PRICING_APPROVED.
+- PRICING_PUBLISHED.
+- PRICING_UNPUBLISHED.
+- CONTENT_DRAFT_CREATED.
+- CONTENT_REVIEW_SUBMITTED.
+- CONTENT_APPROVED.
+- CONTENT_PUBLISHED.
+- CONTENT_UNPUBLISHED.
+- CONTENT_ARCHIVED.
+- CONTENT_REVISION_RESTORED.
+- CLIENT_AUTHORIZATION_REVOKED.
+
+Use authenticated actor identity, trusted request ID, resource identifier, revision identifier, timestamp and safe outcome metadata.
+
+Do not include confidential numeric pricing or complete private content in general operational logs.
+
+Protect commercial audit records.
+
+Maintain application-level append-only audit behavior.
+
+Distinguish mandatory transactional audit records from best-effort security telemetry.
+
+## 33. LEGAL AND COMMERCIAL SAFEGUARDS
+
+Preserve:
+
+- Draft legal policy status.
+- Pending publication approvals.
+- Milestone-based refund principle.
+- INR-only commercial model.
+- Unpublished service pricing confidentiality.
+- Verified company identity.
+- Photo-free Founder policy.
+
+Do not make legal policies editable or publishable through generic CMS endpoints.
+
+Do not invent legal entity registrations, tax identifiers, commercial approvals or effective dates.
+
+Do not promise fixed delivery timelines or guaranteed business results without authorized content.
+
+Do not automatically expose confidential commercial information to the offline FAQ assistant.
+
+Live AI integration belongs to B07.
+
+## 34. AUTOMATED BACKEND TESTING
+
+Preserve existing B01–B04 regression coverage.
+
+Add meaningful B05 integration tests.
+
+### Pricing
+
+- Fourteen baseline unpublished records.
+- Strict INR enforcement.
+- Invalid amount rejection.
+- Draft creation.
+- Editor approval denial.
+- Editor publication denial.
+- Owner approval.
+- Owner publication.
+- Approved-only public projection.
+- Draft edits do not change published pricing.
+- Reapproval required after content changes.
+- Unpublish behavior.
+- No draft leakage.
+
+### Articles
+
+- Valid draft creation.
+- Duplicate slug rejection.
+- Unsafe content rejection.
+- Review workflow.
+- Owner approval and publication.
+- Public list and detail projections.
+- Published revision immutability.
+- Unpublished content exclusion.
+- Archive behavior.
+- Revision restore requiring approval.
+
+### Case Studies
+
+- Concept labels preserved.
+- Unauthorized client case study publication rejected.
+- Client authorization withdrawal.
+- Public projection safety.
+- No private authorization evidence exposed.
+
+### Security
+
+- Missing and invalid JWT rejection.
+- Inactive identity rejection.
+- Editor privilege escalation rejection.
+- Unexpected approval fields rejected.
+- CORS and CSRF protection.
+- Route-specific validation.
+- Cache isolation.
+- No private content logging.
+
+### Transaction Integrity
+
+- Concurrent draft updates.
+- Stale approval rejection.
+- Concurrent publication conflicts.
+- Atomic audit consistency.
+- Database failure recovery.
+- Migration preservation.
+
+Use actual local D1 execution where persistence behavior is being tested.
+
+Do not inflate test counts with trivial duplicate assertions.
+
+## 35. FRONTEND END-TO-END TESTING
+
+Add focused B05 browser tests covering:
+
+- Default static pricing behavior.
+- Explicit local dynamic pricing activation.
+- Published synthetic pricing formatting in INR.
+- Draft price confidentiality.
+- Custom Pricing fallback.
+- Unpublish behavior.
+- Article listing and detail integration.
+- Case study concept labeling.
+- Withdrawn content does not reappear through fallback.
+- Safe loading and failure behavior.
+- Light and dark themes.
+- Mobile responsiveness.
+- Metadata correctness.
+- No secret or unpublished data leakage.
+
+Preserve the dedicated B04 enquiry E2E suite.
+
+Run the existing full 58-route regression suite.
+
+Use isolated synthetic database records.
+
+Reset only disposable test fixtures, never actual business databases.
+
+## 36. CI AND REPRODUCIBLE BUILDS
+
+Extend existing GitHub Actions verification workflow.
+
+Use the committed Bun lockfiles and reproducible installation.
+
+Include:
+
+- Worker type generation.
+- Worker TypeScript.
+- Local migration validation.
+- Backend integration tests.
+- Pricing confidentiality tests.
+- CMS authorization tests.
+- Wrangler dry-run bundle.
+- Frontend TypeScript.
+- Frontend production build.
+- Secret and private data leakage checks.
+- Runtime and development dependency audit reporting.
+
+Do not add automatic remote deployment.
+
+Do not require production cloud credentials for CI.
+
+Report actual GitHub Actions execution status separately from workflow source verification.
+
+## 37. COST CONTROL
+
+B05 remains local development and synthetic testing only.
+
+Do not:
+
+- Provision remote Workers.
+- Provision remote D1.
+- Create R2 buckets.
+- Activate paid cache services.
+- Activate Workers AI.
+- Provision Zero Trust applications.
+- Activate Oracle Cloud resources.
+- Purchase domains.
+- Activate paid subscriptions.
+- Create payment gateways.
+- Collect real customer information.
+
+Document future infrastructure dependencies.
+
+Verify current free-tier limits before eventual provisioning.
+
+Do not guarantee permanent zero-cost production operation.
+
+## 38. REQUIRED DOCUMENTATION
+
+Create:
+
+docs/B05-BACKEND-IMPLEMENTATION-CHECKPOINT.md
+
+docs/B05-CMS-AND-PRICING-IMPLEMENTATION-REPORT.md
+
+docs/CMS-CONTENT-MANAGEMENT-ARCHITECTURE.md
+
+docs/CMS-APPROVAL-AND-PUBLICATION-WORKFLOW.md
+
+docs/PRICING-ADMIN-API-CONTRACT.md
+
+docs/CMS-PUBLIC-AND-ADMIN-API-CONTRACT.md
+
+docs/CMS-REVISION-AND-AUDIT-STRATEGY.md
+
+Update:
+
+docs/SERVICE-PRICING-CONFIGURATION.md
+
+docs/ADMIN-DASHBOARD-SPECIFICATION.md
+
+docs/DATABASE-SCHEMA-REFERENCE.md
+
+docs/DATABASE-SCHEMA-PLAN.md
+
+docs/API-ENDPOINT-INVENTORY.md
+
+docs/BACKEND-INTEGRATION-CONTRACT.md
+
+docs/BACKEND-IMPLEMENTATION-ROADMAP.md
+
+docs/BACKEND-API-CONVENTIONS.md
+
+docs/SECURITY-AND-ACCESS-CONTROL-PLAN.md
+
+docs/SITEMAP-ARCHITECTURE.md
+
+README.md
+
+Document actual implemented architecture, migration state, public DTOs, permissions, revision workflows, frontend behavior, cache limitations and production activation gates.
+
+Avoid unnecessary duplicate documentation.
+
+## 39. FINAL VERIFICATION
+
+Run actual available checks:
+
+- Dependency installation.
+- Worker environment type generation.
+- Worker TypeScript.
+- Drizzle schema validation.
+- Sequential local D1 migrations.
+- Baseline seed verification.
+- Full backend test suite.
+- Publication transaction tests.
+- Pricing confidentiality tests.
+- CMS authorization tests.
+- Wrangler dry-run bundling.
+- Local Worker smoke tests.
+- Dedicated B05 frontend integration tests.
+- Existing B04 enquiry E2E tests.
+- Frontend TypeScript and production build.
+- Existing 58-route browser regression.
+- Brand asset parity.
+- Frontend bundle confidentiality.
+- Runtime dependency audit.
+- Development dependency advisory assessment.
+
+Confirm:
+
+- All fourteen baseline prices remain unpublished.
+- No actual commercial numeric prices are committed.
+- Live AI remains disabled.
+- Production enquiry intake remains disabled.
+- Production CMS and pricing activation remain disabled.
+- Production indexing remains disabled.
+- No remote infrastructure has been provisioned.
+
+Do not report unexecuted tests as passed.
+
+## 40. GITHUB SYNCHRONIZATION
+
+Official repository:
+
+https://github.com/SUVRATECHPVTLTD/suvra-technologies
+
+Suggested commit message:
+
+feat(cms): implement versioned content, secure pricing and approval publication workflows
+
+Preserve all completed source files, migrations, tests and documentation.
+
+If .git metadata is unavailable, prepare manual Google AI Studio GitHub synchronization.
+
+Do not initialize an unrelated repository.
+
+Do not force push.
+
+Do not change repository visibility without authorization.
+
+## 41. FINAL COMPLETION REPORT
+
+Report:
+
+1. Verified B04 baseline.
+2. Recovered or newly created B05 checkpoint.
+3. Implemented pricing management.
+4. Implemented article CMS.
+5. Implemented case study CMS.
+6. Versioned revision architecture.
+7. Approval and publication workflow.
+8. Owner and Editor permission matrix.
+9. Database tables and migrations.
+10. Public and protected API inventory.
+11. Atomic publication guarantees and limitations.
+12. Commercial confidentiality safeguards.
+13. Client authorization safeguards.
+14. SEO and sitemap integration.
+15. Frontend integration behavior.
+16. Cache and fallback limitations.
+17. Actual automated test results.
+18. B04 regression verification.
+19. Frontend browser regression results.
+20. Dependency advisory status.
+21. CI verification status.
+22. Infrastructure and cost status.
+23. Remaining production activation gates.
+24. GitHub synchronization status.
+25. Recommended B06 scope.
+
+Only declare B05 complete when applicable implementation and verification requirements are satisfied.
+
+## 42. STRICT STOP CONDITIONS
+
+Do not begin B06 automatically.
+
+Do not provision R2.
+
+Do not activate Workers AI.
+
+Do not build the full visual Admin Dashboard.
+
+Do not publish actual commercial prices.
+
+Do not fabricate commercial approvals.
+
+Do not fabricate client case studies.
+
+Do not expose unauthorized client material.
+
+Do not publish legal policies.
+
+Do not activate production indexing.
+
+Do not enable production customer data collection.
+
+Do not provision or deploy remote cloud resources.
+
+Do not activate paid services.
+
+Do not redesign unrelated approved frontend pages.
+
+Complete B05 implementation locally, verify all applicable requirements, save the recovery checkpoint and stop.
+
+EXECUTE PHASE B05 NOW.

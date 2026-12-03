@@ -22,11 +22,13 @@
   "vars": {
     "APP_ENV": "local",
     "APP_NAME": "suvra-api",
-    "APP_VERSION": "0.4.0-b04",
+    "APP_VERSION": "0.5.0-b05",
     "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
     "ADMIN_ALLOWED_ORIGINS": "http://localhost:3000",
     "ENABLE_ASSISTANT_AI": "false",
     "ENABLE_ENQUIRY_INTAKE": "false",
+    "ENABLE_PUBLIC_CMS_API": "false",
+    "ENABLE_PRICING_PUBLICATION": "false",
     "ENQUIRY_PROCESSING_BASIS": "consent",
     "ALLOWED_PRIVACY_NOTICE_VERSIONS": "b04-local-test-v1,v0.2.0-local-test",
     "MAX_BODY_BYTES": "65536",
@@ -43,11 +45,13 @@
       "vars": {
         "APP_ENV": "staging",
         "APP_NAME": "suvra-api",
-        "APP_VERSION": "0.4.0-b04",
+        "APP_VERSION": "0.5.0-b05",
         "ALLOWED_ORIGINS": "",
         "ADMIN_ALLOWED_ORIGINS": "",
         "ENABLE_ASSISTANT_AI": "false",
         "ENABLE_ENQUIRY_INTAKE": "false",
+        "ENABLE_PUBLIC_CMS_API": "false",
+        "ENABLE_PRICING_PUBLICATION": "false",
         "ENQUIRY_PROCESSING_BASIS": "consent",
         "ALLOWED_PRIVACY_NOTICE_VERSIONS": "",
         "MAX_BODY_BYTES": "65536",
@@ -64,11 +68,13 @@
       "vars": {
         "APP_ENV": "production",
         "APP_NAME": "suvra-api",
-        "APP_VERSION": "0.4.0-b04",
+        "APP_VERSION": "0.5.0-b05",
         "ALLOWED_ORIGINS": "",
         "ADMIN_ALLOWED_ORIGINS": "",
         "ENABLE_ASSISTANT_AI": "false",
         "ENABLE_ENQUIRY_INTAKE": "false",
+        "ENABLE_PUBLIC_CMS_API": "false",
+        "ENABLE_PRICING_PUBLICATION": "false",
         "ENQUIRY_PROCESSING_BASIS": "consent",
         "ALLOWED_PRIVACY_NOTICE_VERSIONS": "",
         "MAX_BODY_BYTES": "65536",
@@ -79,7 +85,7 @@
       }
     }
   }
-  // Future Bindings (Deferred to B05+ — NOT provisioned in B03):
+  // Future Bindings (Deferred to B06+ — NOT provisioned in B05):
   // "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "suvra-public-media" }],
   // "ai": { "binding": "AI" }
   // Rate Limiting binding (`RATE_LIMITER`) & Secrets configured per staging/production deploy rules:

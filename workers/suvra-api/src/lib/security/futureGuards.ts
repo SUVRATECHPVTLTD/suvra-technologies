@@ -55,3 +55,25 @@ export function getB04EnquiryPhaseStatus(): EnquiryPhaseStatus {
     productionDataCollection: 'disabled_pending_compliance_gates',
   };
 }
+
+export interface CmsPhaseStatus {
+  versionedPricingCms: 'implemented_b05';
+  versionedArticlesCms: 'implemented_b05';
+  versionedCaseStudiesCms: 'implemented_b05';
+  clientAuthorizationSafeguards: 'implemented_b05';
+  publicCmsAndPricingApi: 'implemented_b05_local_gated';
+  r2StorageAndWorkersAi: 'deferred_to_b06_b07';
+  visualAdminDashboard: 'deferred_to_b08';
+}
+
+export function getB05CmsPhaseStatus(): CmsPhaseStatus {
+  return {
+    versionedPricingCms: 'implemented_b05',
+    versionedArticlesCms: 'implemented_b05',
+    versionedCaseStudiesCms: 'implemented_b05',
+    clientAuthorizationSafeguards: 'implemented_b05',
+    publicCmsAndPricingApi: 'implemented_b05_local_gated',
+    r2StorageAndWorkersAi: 'deferred_to_b06_b07',
+    visualAdminDashboard: 'deferred_to_b08',
+  };
+}

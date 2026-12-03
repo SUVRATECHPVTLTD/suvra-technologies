@@ -8,6 +8,7 @@ export type SecurityAuditEventCategory =
   | 'rbac'
   | 'data_access'
   | 'commercial'
+  | 'cms'
   | 'system';
 
 export type SecurityAuditTargetCategory =
@@ -15,6 +16,12 @@ export type SecurityAuditTargetCategory =
   | 'enquiry'
   | 'enquiry_notification'
   | 'pricing'
+  | 'pricing_revision'
+  | 'article'
+  | 'article_revision'
+  | 'case_study'
+  | 'case_study_revision'
+  | 'client_authorization'
   | 'admin_identity'
   | 'assistant_config'
   | 'idempotency'
@@ -41,7 +48,27 @@ export type SecurityAuditEventType =
   | 'ENQUIRY_ACCESSED'
   | 'ENQUIRY_STATUS_UPDATED'
   | 'ENQUIRY_NOTIFICATION_FAILED'
-  | 'ENQUIRY_RETENTION_CLEANUP';
+  | 'ENQUIRY_RETENTION_CLEANUP'
+  | 'PRICING_DRAFT_CREATED'
+  | 'PRICING_DRAFT_UPDATED'
+  | 'PRICING_REVIEW_SUBMITTED'
+  | 'PRICING_APPROVED'
+  | 'PRICING_REJECTED'
+  | 'PRICING_PUBLISHED'
+  | 'PRICING_UNPUBLISHED'
+  | 'PRICING_REVISION_RESTORED'
+  | 'CONTENT_DRAFT_CREATED'
+  | 'CONTENT_DRAFT_UPDATED'
+  | 'CONTENT_REVIEW_SUBMITTED'
+  | 'CONTENT_APPROVED'
+  | 'CONTENT_REJECTED'
+  | 'CONTENT_PUBLISHED'
+  | 'CONTENT_UNPUBLISHED'
+  | 'CONTENT_ARCHIVED'
+  | 'CONTENT_REVISION_RESTORED'
+  | 'CLIENT_AUTHORIZATION_CREATED'
+  | 'CLIENT_AUTHORIZATION_VERIFIED'
+  | 'CLIENT_AUTHORIZATION_REVOKED';
 
 export interface SecurityAuditEvent {
   id: string;
@@ -96,6 +123,28 @@ export function inferEventCategory(eventType: SecurityAuditEventType): SecurityA
     case 'ENQUIRY_ACCESSED':
     case 'ENQUIRY_STATUS_UPDATED':
       return 'data_access';
+    case 'PRICING_DRAFT_CREATED':
+    case 'PRICING_DRAFT_UPDATED':
+    case 'PRICING_REVIEW_SUBMITTED':
+    case 'PRICING_APPROVED':
+    case 'PRICING_REJECTED':
+    case 'PRICING_PUBLISHED':
+    case 'PRICING_UNPUBLISHED':
+    case 'PRICING_REVISION_RESTORED':
+      return 'commercial';
+    case 'CONTENT_DRAFT_CREATED':
+    case 'CONTENT_DRAFT_UPDATED':
+    case 'CONTENT_REVIEW_SUBMITTED':
+    case 'CONTENT_APPROVED':
+    case 'CONTENT_REJECTED':
+    case 'CONTENT_PUBLISHED':
+    case 'CONTENT_UNPUBLISHED':
+    case 'CONTENT_ARCHIVED':
+    case 'CONTENT_REVISION_RESTORED':
+    case 'CLIENT_AUTHORIZATION_CREATED':
+    case 'CLIENT_AUTHORIZATION_VERIFIED':
+    case 'CLIENT_AUTHORIZATION_REVOKED':
+      return 'cms';
     case 'DB_READINESS_FAILED':
     case 'RETENTION_CLEANUP_EXECUTED':
     case 'ENQUIRY_CREATED':

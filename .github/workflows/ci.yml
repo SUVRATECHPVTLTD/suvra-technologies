@@ -42,14 +42,20 @@ jobs:
             echo "ERROR: Forbidden copy pattern found in production JS bundle!"
             exit 1
           fi
-          if grep -rnE "TURNSTILE_SECRET_KEY|CLOUDFLARE_ACCESS_AUD|suvra-api|ENABLE_ENQUIRY_INTAKE" dist/assets/*.js; then
+          if grep -rnE "TURNSTILE_SECRET_KEY|CLOUDFLARE_ACCESS_AUD|suvra-api|ENABLE_ENQUIRY_INTAKE|ENABLE_PUBLIC_CMS_API|ENABLE_PRICING_PUBLICATION" dist/assets/*.js; then
             echo "ERROR: Backend-only configuration identifier leaked into frontend JS bundle!"
+            exit 1
+          fi
+          if grep -rnE "VITE_ENABLE_CMS_API=\"true\"|VITE_ENABLE_PRICING_API=\"true\"|VITE_ENABLE_ENQUIRY_API=\"true\"" .env.example; then
+            echo "ERROR: Activation flag must default to false in .env.example!"
             exit 1
           fi
           echo "Frontend bundle confidentiality and isolation checks passed."
 
-      - name: Audit frontend production dependencies
-        run: bun audit --prod --audit-level=moderate
+      - name: Audit frontend production and dev dependencies
+        run: |
+          bun audit --prod --audit-level=moderate
+          bun audit --audit-level=moderate
 
   verify-backend:
     name: Worker Security, Typecheck, Tests & Dry-Run Bundle
@@ -92,7 +98,7 @@ jobs:
       - name: Worker TypeScript typecheck
         run: bun run --cwd workers/suvra-api typecheck
 
-      - name: Verify local D1 migrations apply cleanly and idempotently
+      - name: Verify local D1 migrations (0000-0002) apply cleanly and idempotently
         run: |
           bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
           bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
@@ -102,12 +108,22 @@ jobs:
           bun run --cwd workers/suvra-api db:seed:local
           bun run --cwd workers/suvra-api db:seed:local
 
-      - name: Run Worker B01-B04 security, D1 & enquiry integration tests
+      - name: Run Worker B01-B05 security, D1, enquiry, CMS & pricing tests
         run: bun run --cwd workers/suvra-api test
 
-      - name: Verify Wrangler bundle dry-run for default and staging envs (no deploy)
+      - name: Run dedicated B05 pricing confidentiality & CMS workflow transaction checks
+        run: bun run --cwd workers/suvra-api test tests/b05-pricing.test.ts tests/b05-cms.test.ts tests/b05-security-transactions.test.ts
+
+      - name: Audit Worker production runtime dependencies (strict) and report dev advisories
+        run: |
+          bun --cwd=workers/suvra-api audit --prod --audit-level=moderate
+          bun --cwd=workers/suvra-api audit || echo "::notice::Reported advisories exist only in upstream dev tooling (drizzle-kit/wrangler/miniflare) and are not bundled into the Worker runtime."
+
+      - name: Verify Wrangler bundle dry-run for default, staging, and production envs (no deploy)
         run: |
           bun x --cwd workers/suvra-api wrangler deploy --dry-run --env="" --outdir dist-check
           bun x --cwd workers/suvra-api wrangler deploy --dry-run --env staging --outdir dist-check-staging
-          rm -rf workers/suvra-api/dist-check workers/suvra-api/dist-check-staging
+          bun x --cwd workers/suvra-api wrangler deploy --dry-run --env production --outdir dist-check-prod
+          rm -rf workers/suvra-api/dist-check workers/suvra-api/dist-check-staging workers/suvra-api/dist-check-prod
+
 

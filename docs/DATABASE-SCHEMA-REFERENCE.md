@@ -2,8 +2,8 @@
 
 **Engine**: Cloudflare D1 (Distributed SQLite)  
 **ORM / Schema Layer**: Drizzle ORM (`drizzle-orm/sqlite-core` `0.45.4`)  
-**Migration Baseline**: `workers/suvra-api/migrations/0000_friendly_excalibur.sql` + `workers/suvra-api/migrations/0001_true_kulan_gath.sql`  
-**Phase Status**: **Phase B04 Verified Locally** (`8` tables in Local D1 + Miniflare D1 Test Suite; Remote Cloudflare D1 provisioning remains deferred until founder-authorized cloud cutover).
+**Migration Baseline**: `workers/suvra-api/migrations/0000_friendly_excalibur.sql` + `0001_true_kulan_gath.sql` + `0002_complex_silk_fever.sql`  
+**Phase Status**: **Phase B05 Verified Locally** (`14` tables in Local D1 + Miniflare D1 Test Suite; Remote Cloudflare D1 provisioning remains deferred until founder-authorized cloud cutover).
 
 ---
 
@@ -35,8 +35,138 @@ erDiagram
     text included_deliverables_json
     text exclusions_json
     integer is_published
+    integer version
+    text current_draft_revision_id
+    text published_revision_id
+    text published_snapshot_json
+    text published_at
+    text published_by_identity_id
+    text unpublished_at
     text updated_by_identity_id FK
     text updated_by_actor
+    text updated_at
+  }
+
+  pricing_revisions {
+    text id PK
+    text service_id FK
+    integer revision_number
+    text parent_revision_id
+    text pricing_type
+    integer starting_price
+    text currency
+    text locale
+    text billing_interval
+    text estimated_duration
+    text included_deliverables_json
+    text exclusions_json
+    text review_status
+    text change_summary
+    text content_hash
+    text created_by_identity_id FK
+    text approved_by_identity_id FK
+    text published_by_identity_id FK
+    text created_at
+    text updated_at
+  }
+
+  cms_articles {
+    text id PK
+    text slug UK
+    text status
+    integer version
+    text current_revision_id
+    text published_revision_id
+    text published_at
+    text unpublished_at
+    text archived_at
+    text created_by_identity_id FK
+    text updated_by_identity_id FK
+    text created_at
+    text updated_at
+  }
+
+  cms_article_revisions {
+    text id PK
+    text article_id FK
+    integer revision_number
+    text title
+    text category
+    text summary
+    text read_time
+    text author_attribution
+    text sections_json
+    text related_slugs_json
+    text media_ref
+    text seo_title
+    text seo_description
+    text canonical_path
+    integer noindex
+    text review_status
+    text change_summary
+    text content_hash
+    text created_at
+    text updated_at
+  }
+
+  cms_case_studies {
+    text id PK
+    text slug UK
+    text status
+    text project_classification
+    integer is_concept
+    integer version
+    text current_revision_id
+    text published_revision_id
+    text published_at
+    text unpublished_at
+    text archived_at
+    text created_by_identity_id FK
+    text updated_by_identity_id FK
+    text created_at
+    text updated_at
+  }
+
+  cms_case_study_revisions {
+    text id PK
+    text case_study_id FK
+    integer revision_number
+    text title
+    text category
+    text display_label
+    text summary
+    text challenge
+    text approach
+    text implementation_json
+    text intended_outcomes_json
+    text stack_json
+    text media_ref
+    text client_authorization_id
+    text seo_title
+    text seo_description
+    text canonical_path
+    integer noindex
+    text review_status
+    text change_summary
+    text content_hash
+    text created_at
+    text updated_at
+  }
+
+  client_authorizations {
+    text id PK
+    text case_study_id FK
+    text client_reference
+    text authorization_scope
+    text verification_status
+    text verified_by_identity_id FK
+    text verified_at
+    text expires_at
+    text revoked_by_identity_id FK
+    text revoked_at
+    text revocation_reason
+    text internal_evidence_ref
+    text created_at
     text updated_at
   }
 
@@ -145,6 +275,11 @@ erDiagram
   }
 
   admin_identities ||--o{ pricing_configs : "updated_by_identity_id (SET NULL)"
+  admin_identities ||--o{ pricing_revisions : "created/approved/published (SET NULL)"
+  pricing_configs ||--o{ pricing_revisions : "service_id (CASCADE)"
+  cms_articles ||--o{ cms_article_revisions : "article_id (CASCADE)"
+  cms_case_studies ||--o{ cms_case_study_revisions : "case_study_id (CASCADE)"
+  cms_case_studies ||--o{ client_authorizations : "case_study_id (CASCADE)"
   admin_identities ||--o{ assistant_config : "updated_by_identity_id (SET NULL)"
   admin_identities ||--o{ audit_logs : "actor_identity_id (SET NULL)"
   enquiries ||--o{ enquiry_notifications : "enquiry_id (CASCADE)"
@@ -209,6 +344,8 @@ Authoritative commercial pricing ledger for all `14` verified Suvra Technologies
   - `included_deliverables_json` (`TEXT NOT NULL DEFAULT '[]'`): Valid JSON array.
   - `exclusions_json` (`TEXT NOT NULL DEFAULT '[]'`): Valid JSON array.
   - `is_published` (`INTEGER NOT NULL DEFAULT 0`): Boolean `0 | 1`.
+  - `version` (`INTEGER NOT NULL DEFAULT 1`): Optimistic concurrency guard (`chk_pricing_version_positive`: `>= 1`).
+  - `current_draft_revision_id` (`TEXT`), `published_revision_id` (`TEXT`), `published_snapshot_json` (`TEXT`), `published_at` (`TEXT`), `published_by_identity_id` (`TEXT`), `unpublished_at` (`TEXT`): B05 live-snapshot & pointer isolation preventing unapproved draft mutations from leaking into live `GET /api/pricing` responses.
   - `updated_by_identity_id` (`TEXT REFERENCES admin_identities(id) ON DELETE SET NULL`)
   - `updated_by_actor` (`TEXT NOT NULL DEFAULT 'system_seed'`)
   - `updated_at` (`TEXT NOT NULL`): ISO-8601 UTC.
@@ -217,6 +354,21 @@ Authoritative commercial pricing ledger for all `14` verified Suvra Technologies
   - Internal drafts (`internal_draft`) or `'unpublished'` records are physically rejected if `is_published = 1` is attempted.
 - **Indexes**:
   - `idx_pricing_public_lookup` (`(pricing_status, is_published)`)
+
+---
+
+### 2.2a `pricing_revisions` (`src/db/schema/pricingRevisions.ts`)
+
+Immutable revision history for INR commercial pricing drafts, review submissions, Owner approvals/rejections, and historical restoration.
+
+- **Columns**:
+  - `id` (`TEXT PRIMARY KEY`), `service_id` (`TEXT NOT NULL REFERENCES pricing_configs(service_id) ON DELETE CASCADE`), `revision_number` (`INTEGER NOT NULL`), `parent_revision_id` (`TEXT`).
+  - Pricing payload: `pricing_type`, `starting_price` (`1..100000000` or `NULL`), `currency = 'INR'`, `locale = 'en-IN'`, `billing_interval` (`chk_pr_rev_billing_compat`), `estimated_duration`, `included_deliverables_json`, `exclusions_json`.
+  - Workflow metadata: `review_status` (`'draft' | 'submitted_for_review' | 'approved' | 'rejected'`), `change_summary` (`3..300`), `content_hash` (64-char SHA-256), `created_by_*`, `submitted_by_*`, `approved_by_*` + `approval_note` (`chk_pr_rev_approval_evidence`), `rejected_by_identity_id` + `rejected_reason`, `published_by_identity_id` + `published_at`, `created_at`, `updated_at`.
+- **Indexes**:
+  - `uq_pricing_revisions_service_rev` (`UNIQUE(service_id, revision_number)`)
+  - `idx_pricing_revisions_service_status` (`(service_id, review_status)`)
+  - `idx_pricing_revisions_created` (`(service_id, created_at)`)
 
 ---
 
@@ -274,12 +426,12 @@ Application-level append-only security and governance audit trail (`createAuditL
 - **Columns**:
   - `id` (`TEXT PRIMARY KEY`)
   - `request_id` (`TEXT NOT NULL`): Server-generated UUIDv4 (`length BETWEEN 8 AND 64`).
-  - `event_category` (`TEXT NOT NULL`): `'security' | 'auth' | 'rbac' | 'data_access' | 'commercial' | 'system'`.
-  - `event_type` (`TEXT NOT NULL`): One of `20` canonical audit events (`AUTH_SUCCESS`, `AUTH_FAILURE`, `RBAC_DENIED`, `TURNSTILE_VERIFIED`, `TURNSTILE_REJECTED`, `RATE_LIMIT_EXCEEDED`, `IDEMPOTENCY_REPLAYED`, `IDEMPOTENCY_CONFLICT`, `CORS_REJECTED`, `JSON_REJECTED`, `SECURITY_STATUS_INSPECTED`, `REQUEST_INTEGRITY_VERIFIED`, `DB_READINESS_FAILED`, `RETENTION_CLEANUP_EXECUTED`, `ENQUIRY_CREATED`, `ENQUIRY_DUPLICATE_REPLAYED`, `ENQUIRY_ACCESSED`, `ENQUIRY_STATUS_UPDATED`, `ENQUIRY_NOTIFICATION_FAILED`, `ENQUIRY_RETENTION_CLEANUP`).
+  - `event_category` (`TEXT NOT NULL`): `'security' | 'auth' | 'rbac' | 'data_access' | 'commercial' | 'cms' | 'system'`.
+  - `event_type` (`TEXT NOT NULL`): All `40` canonical audit events across B01–B05 (including B05 commercial & CMS events: `PRICING_DRAFT_CREATED`, `PRICING_DRAFT_UPDATED`, `PRICING_REVIEW_SUBMITTED`, `PRICING_APPROVED`, `PRICING_REJECTED`, `PRICING_PUBLISHED`, `PRICING_UNPUBLISHED`, `PRICING_REVISION_RESTORED`, `CONTENT_DRAFT_CREATED`, `CONTENT_DRAFT_UPDATED`, `CONTENT_REVIEW_SUBMITTED`, `CONTENT_APPROVED`, `CONTENT_REJECTED`, `CONTENT_PUBLISHED`, `CONTENT_UNPUBLISHED`, `CONTENT_ARCHIVED`, `CONTENT_REVISION_RESTORED`, `CLIENT_AUTHORIZATION_CREATED`, `CLIENT_AUTHORIZATION_VERIFIED`, `CLIENT_AUTHORIZATION_REVOKED`).
   - `actor_identity_id` (`TEXT REFERENCES admin_identities(id) ON DELETE SET NULL`)
   - `actor_email_masked` (`TEXT`)
   - `actor_role` (`TEXT`): Nullable `'owner' | 'editor'`.
-  - `target_category` (`TEXT NOT NULL`): `'route' | 'enquiry' | 'enquiry_notification' | 'pricing' | 'admin_identity' | 'assistant_config' | 'idempotency' | 'database' | 'system'`.
+  - `target_category` (`TEXT NOT NULL`): `'route' | 'enquiry' | 'enquiry_notification' | 'pricing' | 'pricing_revision' | 'article' | 'article_revision' | 'case_study' | 'case_study_revision' | 'client_authorization' | 'admin_identity' | 'assistant_config' | 'idempotency' | 'database' | 'system'`.
   - `target_id` (`TEXT NOT NULL`): Canonical route ID or entity ID (`length BETWEEN 1 AND 128`).
   - `outcome` (`TEXT NOT NULL`): `'allow' | 'deny' | 'error'`.
   - `reason_code` (`TEXT`)
@@ -347,15 +499,35 @@ Transactional notification outbox created atomically inside `D1EnquiryTransactio
   - `idx_enquiry_notifications_status_retry` (`(status, next_retry_at)`)
   - `idx_enquiry_notifications_enquiry_id` (`(enquiry_id)`)
 
+### 2.9 `cms_articles` (`src/db/schema/cmsArticles.ts`) & `cms_article_revisions` (`src/db/schema/cmsArticleRevisions.ts`)
+
+Versioned technical blog & engineering notes ledger. Public `GET /api/articles` reads exclusively via `published_revision_id` while `status = 'published'`, guaranteeing draft edits never leak before approval + publish.
+
+- **`cms_articles`**: `id` (`PK`), `slug` (`UNIQUE`, `uq_cms_articles_slug`, `3..120`), `status` (`'draft' | 'in_review' | 'approved' | 'published' | 'unpublished' | 'archived'`), `version` (`>= 1`), `current_revision_id`, `published_revision_id`, `published_at` (`chk_cms_articles_pub_consistency`), `unpublished_at`, `archived_at`, creator/updater actor references & UTC timestamps. Index: `idx_cms_articles_status_pub` (`(status, published_at)`).
+- **`cms_article_revisions`**: `id` (`PK`), `article_id` (`FK -> cms_articles.id ON DELETE CASCADE`), `revision_number` (`UNIQUE(article_id, revision_number)` via `uq_cms_article_rev_num`), `parent_revision_id`, `title` (`5..180`), `category` (`'Architecture' | 'Cloud Strategy' | 'AI & Automation' | 'Product Engineering'`), `summary` (`20..500`), `read_time`, `author_attribution` (default `'Suvra Technologies Engineering'`), `sections_json` (JSON array), `related_slugs_json`, `media_ref`, `seo_title`, `seo_description`, `canonical_path` (`LIKE '/blog/%'`), `noindex` (`0 | 1`), `review_status` (`'draft' | 'submitted_for_review' | 'approved' | 'rejected'`), `change_summary`, `content_hash` (64-char SHA-256), workflow actor stamps (`chk_art_rev_approval_evidence`), `created_at`, `updated_at`. Index: `idx_cms_article_rev_status` (`(article_id, review_status)`).
+
+---
+
+### 2.10 `cms_case_studies` (`src/db/schema/cmsCaseStudies.ts`), `cms_case_study_revisions` (`src/db/schema/cmsCaseStudyRevisions.ts`) & `client_authorizations` (`src/db/schema/clientAuthorizations.ts`)
+
+Honest showcase & authorized client case-study architecture enforcing strict non-fabrication (`chk_cms_cs_concept_consistency`).
+
+- **`cms_case_studies`**: `id` (`PK`), `slug` (`UNIQUE`, `uq_cms_case_studies_slug`, `3..120`), `status` (`'draft' | 'in_review' | 'approved' | 'published' | 'unpublished' | 'archived'`), `project_classification` (`'concept_demonstration' | 'architecture_blueprint' | 'authorized_client_project'`), `is_concept` (`0 | 1`), `version` (`>= 1`), `current_revision_id`, `published_revision_id`, `published_at`, `unpublished_at`, `archived_at`, creator/updater actor columns, `created_at`, `updated_at`. Index: `idx_cms_case_studies_status_pub` (`(status, published_at)`).
+- **`cms_case_study_revisions`**: `id` (`PK`), `case_study_id` (`FK -> cms_case_studies.id ON DELETE CASCADE`), `revision_number` (`UNIQUE(case_study_id, revision_number)` via `uq_cms_cs_rev_num`), `parent_revision_id`, `title`, `category` (`'Web Platforms' | 'AI & Automation' | 'Enterprise Systems' | 'Mobile & SaaS'`), `display_label` (`'Concept Demonstration' | 'Architecture Blueprint' | 'Authorized Client Project'`), `summary`, `challenge`, `approach`, `implementation_json`, `intended_outcomes_json`, `stack_json`, `media_ref`, `client_authorization_id`, `seo_title`, `seo_description`, `canonical_path` (`LIKE '/case-studies/%'`), `noindex` (`0 | 1`), `review_status`, `change_summary`, `content_hash`, approval/rejection stamps, `created_at`, `updated_at`. Index: `idx_cms_cs_rev_status` (`(case_study_id, review_status)`).
+- **`client_authorizations`**: `id` (`PK`), `case_study_id` (`FK -> cms_case_studies.id ON DELETE CASCADE`), `client_reference` (`3..160`), `authorization_scope` (`5..500`), `verification_status` (`'pending' | 'verified' | 'expired' | 'revoked'`), `verified_by_identity_id`, `verified_by_actor`, `verified_at`, `expires_at`, `revoked_by_identity_id`, `revoked_by_actor`, `revoked_at`, `revocation_reason`, `internal_evidence_ref` (`4..240`, redacted to `'[OWNER_RESTRICTED]'` for `editor` responses in `adminCaseStudies.ts`), `created_at`, `updated_at`. Index: `idx_client_auth_cs_status` (`(case_study_id, verification_status)`).
+  - **Publication Gate**: `authorized_client_project` publications verify inside `PublicationService` that the referenced `client_authorizations` record belongs to the target case study, has `verification_status = 'verified'`, and has not expired (`expires_at > now`). Revocation (`POST /api/admin/case-studies/:id/authorizations/:authId/revoke`) atomically unpublishes any live case study linked to that authorization inside a D1 batch transaction.
+
 ---
 
 ## 3. Repository Projections & Query Plan Verification
 
 All repositories enforce explicit column projections (no unrestricted `SELECT *` exposure to public callers) and bounded limits (`clampPagination` caps list queries to `50` rows max; delete helpers cap `IN (...)` batches to `<= 50` IDs to stay well below Cloudflare D1's `100` bound-parameter SQLite limit).
 
-Key hot-path queries verified via SQLite `EXPLAIN QUERY PLAN` in `tests/b03-database.test.ts` (`Test 7`):
+Key hot-path queries verified via SQLite `EXPLAIN QUERY PLAN` in `tests/b03-database.test.ts`:
 - `pricingRepository.listPublicPublished()`: uses `SEARCH pricing_configs USING INDEX idx_pricing_public_lookup (pricing_status=? AND is_published=?)`.
 - `enquiriesRepository.listForAdmin({ status })`: uses `SEARCH enquiries USING INDEX idx_enquiries_status_created (status=?)`.
 - `adminIdentitiesRepository.resolveActiveRoleBySubject(...)`: uses `SEARCH admin_identities USING INDEX uidx_admin_identities_provider_issuer_sub (...)`.
 - `auditLogsRepository.listBounded({ eventType })`: uses `SEARCH audit_logs USING INDEX idx_audit_logs_event_created (event_type=?)`.
 - `idempotencyRepository.getByScopedKey(...)`: uses `SEARCH idempotency_keys USING INDEX uidx_idempotency_scoped_key (scoped_key=?)`.
+- `cmsArticlesRepository.getPublicBySlug(...)` / `listPublicPublished()`: uses `uq_cms_articles_slug` / `idx_cms_articles_status_pub` joined by PK to `cms_article_revisions`.
+- `cmsCaseStudiesRepository.getPublicBySlug(...)` / `listPublicPublished()`: uses `uq_cms_case_studies_slug` / `idx_cms_case_studies_status_pub` joined by PK to `cms_case_study_revisions`.

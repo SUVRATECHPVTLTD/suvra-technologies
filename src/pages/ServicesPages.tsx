@@ -10,8 +10,8 @@ import { AnimatedHeading } from '../components/ui/MotionPrimitives';
 import { SeoHead } from '../components/ui/SeoHead';
 import { ServiceDiagram } from '../components/ui/ServiceDiagram';
 import { CURRENCY_CONFIG, QUOTATION_LABELS } from '../config/currency';
-import { getPublicServicePricing, getServiceDeliverables } from '../config/pricing';
 import { SITE_CONFIG } from '../config/site';
+import { usePublicServicePricing } from '../context/PublicContentContext';
 import {
   SERVICE_CATEGORIES,
   SERVICES_DATA,
@@ -120,6 +120,9 @@ export function ServicesIndexPage() {
 export function ServiceDetailPage() {
   const { slug } = useParams<{ slug: string }>();
   const service = slug ? getServiceBySlug(slug) : undefined;
+  const { pricing: publicPricing, deliverables: serviceDeliverables } = usePublicServicePricing(
+    service?.slug ?? ''
+  );
 
   if (!service) {
     return <NotFoundPage />;
@@ -128,8 +131,6 @@ export function ServiceDetailPage() {
   const related = service.relatedSlugs
     .map((relSlug) => getServiceBySlug(relSlug))
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
-  const publicPricing = getPublicServicePricing(service.slug);
-  const serviceDeliverables = getServiceDeliverables(service.slug);
 
   return (
     <>

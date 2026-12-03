@@ -181,3 +181,65 @@ export interface ApiResult<T> {
   retryAfterSeconds?: number;
   uncertainDelivery?: boolean;
 }
+
+export interface PublicArticleSummary {
+  slug: string;
+  title: string;
+  category: BlogArticle['category'];
+  readTime: string;
+  summary: string;
+  sectionsPreview?: string[];
+  publishedAt: string | null;
+  updatedAt: string;
+}
+
+export interface PublicArticleDetail extends PublicArticleSummary {
+  sections: { heading: string; body: string[] }[];
+  relatedSlugs: string[];
+  seoTitle: string;
+  seoDescription: string;
+  canonicalPath: string;
+  noindex: boolean;
+}
+
+export type CaseStudyClassification =
+  | 'concept_demonstration'
+  | 'architecture_blueprint'
+  | 'authorized_client_project';
+
+export interface PublicCaseStudySummary {
+  slug: string;
+  title: string;
+  category: ProjectConcept['category'];
+  projectClassification: CaseStudyClassification;
+  label: 'Concept Demonstration' | 'Architecture Blueprint' | 'Authorized Client Project';
+  isConcept: boolean;
+  summary: string;
+  stack: string[];
+  publishedAt: string | null;
+  updatedAt: string;
+}
+
+export interface PublicCaseStudyDetail extends PublicCaseStudySummary {
+  challenge: string;
+  approach: string;
+  implementation: string[];
+  intendedOutcomes: string[];
+  seoTitle: string;
+  seoDescription: string;
+  canonicalPath: string;
+  noindex: boolean;
+}
+
+export interface PublicListPagination {
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export type AuthoritativeContentStatus =
+  | 'disabled'
+  | 'loading'
+  | 'ready'
+  | 'error'
+  | 'not_found';

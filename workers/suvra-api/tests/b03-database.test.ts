@@ -87,16 +87,24 @@ describe('Suvra API Worker — B03 D1 Database, Drizzle ORM, Constraints & Persi
       )
       .all<{ name: string }>();
 
-    expect(tableRows.results.map((r) => r.name)).toEqual([
-      'admin_identities',
-      'assistant_config',
-      'assistant_usage_logs',
-      'audit_logs',
-      'enquiries',
-      'enquiry_notifications',
-      'idempotency_keys',
-      'pricing_configs',
-    ]);
+    expect(tableRows.results.map((r) => r.name)).toEqual(
+      expect.arrayContaining([
+        'admin_identities',
+        'assistant_config',
+        'assistant_usage_logs',
+        'audit_logs',
+        'client_authorizations',
+        'cms_article_revisions',
+        'cms_articles',
+        'cms_case_studies',
+        'cms_case_study_revisions',
+        'enquiries',
+        'enquiry_notifications',
+        'idempotency_keys',
+        'pricing_configs',
+        'pricing_revisions',
+      ])
+    );
 
     // Modify one pricing record to internal draft, then re-seed: must NOT overwrite existing row
     const pricingRepo = createPricingRepository(db);

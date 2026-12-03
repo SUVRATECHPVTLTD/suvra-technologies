@@ -1,3 +1,4 @@
+import { parsePublicPricingApiItem } from '../config/pricing';
 import { SITE_CONFIG } from '../config/site';
 import {
   BLOG_ARTICLES,
@@ -14,16 +15,24 @@ import type {
   ApiResult,
   BlogArticle,
   CareerRole,
+  CaseStudyClassification,
   EnquiryPayload,
   FAQItem,
   IndustryItem,
   LocationCoverage,
   ProductDirection,
   ProjectConcept,
+  PublicArticleDetail,
+  PublicArticleSummary,
+  PublicCaseStudyDetail,
+  PublicCaseStudySummary,
+  PublicListPagination,
   ServiceItem,
 } from '../types/cms';
+import type { PublicPricingCollectionResponse } from '../types/pricing';
 
 const REQUEST_TIMEOUT_MS = 15_000;
+const TRANSIENT_GET_RETRY_DELAY_MS = 350;
 
 function readEnvFlag(name: string): string {
   if (typeof import.meta !== 'undefined' && import.meta.env) {
@@ -35,6 +44,8 @@ function readEnvFlag(name: string): string {
 
 const API_BASE_URL = readEnvFlag('VITE_API_BASE_URL').replace(/\/$/, '');
 const ENABLE_ENQUIRY_API = readEnvFlag('VITE_ENABLE_ENQUIRY_API') === 'true';
+const ENABLE_CMS_API = readEnvFlag('VITE_ENABLE_CMS_API') === 'true';
+const ENABLE_PRICING_API = readEnvFlag('VITE_ENABLE_PRICING_API') === 'true';
 const TURNSTILE_SITE_KEY = readEnvFlag('VITE_TURNSTILE_SITE_KEY');
 const PRIVACY_NOTICE_VERSION = readEnvFlag('VITE_PRIVACY_NOTICE_VERSION') || 'b04-local-test-v1';
 
@@ -51,6 +62,16 @@ export interface SubmitEnquiryOptions {
   idempotencyKey?: string;
   simulateFailure?: boolean;
   signal?: AbortSignal;
+}
+
+export interface PublicArticlesListPayload {
+  items: PublicArticleSummary[];
+  pagination: PublicListPagination;
+}
+
+export interface PublicCaseStudiesListPayload {
+  items: PublicCaseStudySummary[];
+  pagination: PublicListPagination;
 }
 
 interface WorkerSuccessEnvelope {
@@ -73,6 +94,32 @@ interface WorkerErrorEnvelope {
     details?: Record<string, string[]>;
   };
 }
+
+const VALID_ARTICLE_CATEGORIES = new Set<BlogArticle['category']>([
+  'Architecture',
+  'AI & Automation',
+  'Product Engineering',
+  'Cloud Strategy',
+]);
+
+const VALID_CASE_STUDY_CATEGORIES = new Set<ProjectConcept['category']>([
+  'Web Platforms',
+  'AI & Automation',
+  'Enterprise Systems',
+  'Mobile & SaaS',
+]);
+
+const VALID_CASE_STUDY_CLASSIFICATIONS = new Set<CaseStudyClassification>([
+  'concept_demonstration',
+  'architecture_blueprint',
+  'authorized_client_project',
+]);
+
+const VALID_CASE_STUDY_LABELS = new Set<PublicCaseStudySummary['label']>([
+  'Concept Demonstration',
+  'Architecture Blueprint',
+  'Authorized Client Project',
+]);
 
 function isWorkerSuccessEnvelope(val: unknown): val is WorkerSuccessEnvelope {
   if (!val || typeof val !== 'object') return false;
@@ -101,6 +148,184 @@ function isWorkerErrorEnvelope(val: unknown): val is WorkerErrorEnvelope {
   return typeof error.code === 'string' && typeof error.message === 'string';
 }
 
+function isPlainSuccessEnvelope(val: unknown): val is { success: true; data: Record<string, unknown> } {
+  if (!val || typeof val !== 'object') return false;
+  const record = val as Record<string, unknown>;
+  return record.success === true && typeof record.data === 'object' && record.data !== null;
+}
+
+function parsePublicPricingCollectionPayload(raw: unknown): PublicPricingCollectionResponse | null {
+  if (!isPlainSuccessEnvelope(raw)) return null;
+  const d = raw.data;
+  if (typeof d.publicationEnabled !== 'boolean') return null;
+  if (d.mode !== 'published_only') return null;
+  if (d.currency !== 'INR') return null;
+  if (d.locale !== 'en-IN') return null;
+  if (!Array.isArray(d.services)) return null;
+
+  const validatedServices = d.services
+    .map((item) => parsePublicPricingApiItem(item))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+  return {
+    publicationEnabled: d.publicationEnabled,
+    mode: 'published_only',
+    currency: 'INR',
+    locale: 'en-IN',
+    services: d.publicationEnabled ? validatedServices : [],
+  };
+}
+
+function parseArticleSummary(raw: unknown): PublicArticleSummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (
+    typeof r.slug !== 'string' ||
+    !r.slug ||
+    typeof r.title !== 'string' ||
+    !r.title ||
+    typeof r.category !== 'string' ||
+    !VALID_ARTICLE_CATEGORIES.has(r.category as BlogArticle['category']) ||
+    typeof r.readTime !== 'string' ||
+    typeof r.summary !== 'string'
+  ) {
+    return null;
+  }
+
+  return {
+    slug: r.slug,
+    title: r.title,
+    category: r.category as BlogArticle['category'],
+    readTime: r.readTime,
+    summary: r.summary,
+    sectionsPreview: Array.isArray(r.sectionsPreview)
+      ? r.sectionsPreview.filter((s): s is string => typeof s === 'string')
+      : undefined,
+    publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : null,
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : '',
+  };
+}
+
+function parseArticleDetail(raw: unknown): PublicArticleDetail | null {
+  const base = parseArticleSummary(raw);
+  if (!base) return null;
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.sections)) return null;
+
+  const sections: { heading: string; body: string[] }[] = [];
+  for (const sec of r.sections) {
+    if (!sec || typeof sec !== 'object') return null;
+    const s = sec as Record<string, unknown>;
+    if (typeof s.heading !== 'string' || !Array.isArray(s.body)) return null;
+    const paragraphs = s.body.filter((p): p is string => typeof p === 'string');
+    if (paragraphs.length === 0) return null;
+    sections.push({ heading: s.heading, body: paragraphs });
+  }
+  if (sections.length === 0) return null;
+
+  return {
+    ...base,
+    sections,
+    relatedSlugs: Array.isArray(r.relatedSlugs)
+      ? r.relatedSlugs.filter((item): item is string => typeof item === 'string')
+      : [],
+    seoTitle: typeof r.seoTitle === 'string' && r.seoTitle ? r.seoTitle : base.title,
+    seoDescription:
+      typeof r.seoDescription === 'string' && r.seoDescription ? r.seoDescription : base.summary,
+    canonicalPath:
+      typeof r.canonicalPath === 'string' && r.canonicalPath.startsWith('/')
+        ? r.canonicalPath
+        : `/blog/${base.slug}`,
+    noindex: r.noindex === true,
+  };
+}
+
+function parseCaseStudySummary(raw: unknown): PublicCaseStudySummary | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (
+    typeof r.slug !== 'string' ||
+    !r.slug ||
+    typeof r.title !== 'string' ||
+    !r.title ||
+    typeof r.category !== 'string' ||
+    !VALID_CASE_STUDY_CATEGORIES.has(r.category as ProjectConcept['category']) ||
+    typeof r.projectClassification !== 'string' ||
+    !VALID_CASE_STUDY_CLASSIFICATIONS.has(r.projectClassification as CaseStudyClassification) ||
+    typeof r.label !== 'string' ||
+    !VALID_CASE_STUDY_LABELS.has(r.label as PublicCaseStudySummary['label']) ||
+    typeof r.isConcept !== 'boolean' ||
+    typeof r.summary !== 'string' ||
+    !Array.isArray(r.stack)
+  ) {
+    return null;
+  }
+
+  // Enforce truthful concept classification consistency
+  const classification = r.projectClassification as CaseStudyClassification;
+  if (classification !== 'authorized_client_project' && r.isConcept !== true) {
+    return null;
+  }
+
+  return {
+    slug: r.slug,
+    title: r.title,
+    category: r.category as ProjectConcept['category'],
+    projectClassification: classification,
+    label: r.label as PublicCaseStudySummary['label'],
+    isConcept: r.isConcept,
+    summary: r.summary,
+    stack: r.stack.filter((item): item is string => typeof item === 'string'),
+    publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : null,
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : '',
+  };
+}
+
+function parseCaseStudyDetail(raw: unknown): PublicCaseStudyDetail | null {
+  const base = parseCaseStudySummary(raw);
+  if (!base) return null;
+  const r = raw as Record<string, unknown>;
+  if (
+    typeof r.challenge !== 'string' ||
+    typeof r.approach !== 'string' ||
+    !Array.isArray(r.implementation) ||
+    !Array.isArray(r.intendedOutcomes)
+  ) {
+    return null;
+  }
+
+  return {
+    ...base,
+    challenge: r.challenge,
+    approach: r.approach,
+    implementation: r.implementation.filter((item): item is string => typeof item === 'string'),
+    intendedOutcomes: r.intendedOutcomes.filter((item): item is string => typeof item === 'string'),
+    seoTitle: typeof r.seoTitle === 'string' && r.seoTitle ? r.seoTitle : base.title,
+    seoDescription:
+      typeof r.seoDescription === 'string' && r.seoDescription ? r.seoDescription : base.summary,
+    canonicalPath:
+      typeof r.canonicalPath === 'string' && r.canonicalPath.startsWith('/')
+        ? r.canonicalPath
+        : `/case-studies/${base.slug}`,
+    noindex: r.noindex === true,
+  };
+}
+
+function parsePagination(raw: unknown, fallbackCount: number): PublicListPagination {
+  if (!raw || typeof raw !== 'object') {
+    return { total: fallbackCount, limit: fallbackCount || 50, offset: 0 };
+  }
+  const source =
+    'pagination' in raw && raw.pagination && typeof raw.pagination === 'object'
+      ? (raw.pagination as Record<string, unknown>)
+      : (raw as Record<string, unknown>);
+  return {
+    total: typeof source.total === 'number' && source.total >= 0 ? source.total : fallbackCount,
+    limit: typeof source.limit === 'number' && source.limit > 0 ? source.limit : 50,
+    offset: typeof source.offset === 'number' && source.offset >= 0 ? source.offset : 0,
+  };
+}
+
 function mapHttpErrorMessage(status: number, code: string, fallbackMessage: string): string {
   switch (status) {
     case 400:
@@ -116,13 +341,87 @@ function mapHttpErrorMessage(status: number, code: string, fallbackMessage: stri
     case 415:
       return 'Unsupported request media format.';
     case 429:
-      return 'Too many enquiry attempts were received recently. Please wait before retrying or use Email/WhatsApp below.';
+      return 'Too many requests were received recently. Please wait before retrying.';
     case 503:
-      return 'The enquiry intake service is temporarily unavailable or disabled in this environment.';
+      return 'This remote service is temporarily unavailable or disabled in this environment.';
     default:
-      return fallbackMessage || 'Unable to submit enquiry right now.';
+      return fallbackMessage || 'Unable to reach remote API right now.';
   }
 }
+
+async function fetchJsonWithTimeoutAndRetry(
+  url: string,
+  options?: { signal?: AbortSignal; maxRetries?: number }
+): Promise<{ ok: true; status: number; body: unknown } | { ok: false; status?: number; code: string; message: string }> {
+  const maxRetries = options?.maxRetries ?? 1;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (options?.signal?.aborted) {
+      return { ok: false, code: 'ABORTED', message: 'Request was cancelled.' };
+    }
+
+    const timeoutController = new AbortController();
+    const timerId = globalThis.setTimeout(() => timeoutController.abort(), REQUEST_TIMEOUT_MS);
+    const onExternalAbort = () => timeoutController.abort();
+    options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: timeoutController.signal,
+      });
+
+      let rawBody: unknown = null;
+      try {
+        rawBody = await response.json();
+      } catch {
+        rawBody = null;
+      }
+
+      if (response.ok) {
+        return { ok: true, status: response.status, body: rawBody };
+      }
+
+      const parsedErr = isWorkerErrorEnvelope(rawBody) ? rawBody.error : undefined;
+      const errCode = parsedErr?.code ?? `HTTP_${response.status}`;
+      const errMsg = mapHttpErrorMessage(response.status, errCode, parsedErr?.message ?? '');
+
+      // Never retry client errors (4xx) or explicit 503 disabled states
+      const retryable = response.status >= 500 && response.status !== 503;
+      if (!retryable || attempt >= maxRetries) {
+        return { ok: false, status: response.status, code: errCode, message: errMsg };
+      }
+    } catch {
+      if (options?.signal?.aborted) {
+        return { ok: false, code: 'ABORTED', message: 'Request was cancelled.' };
+      }
+      if (attempt >= maxRetries) {
+        return {
+          ok: false,
+          code: 'NETWORK_OR_TIMEOUT',
+          message: 'Remote content service could not be reached before timeout.',
+        };
+      }
+    } finally {
+      globalThis.clearTimeout(timerId);
+      options?.signal?.removeEventListener('abort', onExternalAbort);
+    }
+
+    await new Promise((resolve) => globalThis.setTimeout(resolve, TRANSIENT_GET_RETRY_DELAY_MS));
+  }
+
+  return {
+    ok: false,
+    code: 'NETWORK_OR_TIMEOUT',
+    message: 'Remote content service could not be reached.',
+  };
+}
+
+let inflightPricingRequest: Promise<ApiResult<PublicPricingCollectionResponse>> | null = null;
+let inflightArticlesRequest: Promise<ApiResult<PublicArticlesListPayload>> | null = null;
+let inflightCaseStudiesRequest: Promise<ApiResult<PublicCaseStudiesListPayload>> | null = null;
 
 export const suvraApi = {
   isRemoteApiEnabled(): boolean {
@@ -131,6 +430,14 @@ export const suvraApi = {
 
   isRemoteApiConfigured(): boolean {
     return this.isRemoteApiEnabled();
+  },
+
+  isCmsApiEnabled(): boolean {
+    return ENABLE_CMS_API && Boolean(API_BASE_URL);
+  },
+
+  isPricingApiEnabled(): boolean {
+    return ENABLE_PRICING_API && Boolean(API_BASE_URL);
   },
 
   getTurnstileSiteKey(): string {
@@ -187,6 +494,392 @@ export const suvraApi = {
 
   getCareers(): ApiResult<CareerRole[]> {
     return { ok: true, source: 'local-fixture', data: CAREERS_ROLES };
+  },
+
+  async fetchPublicPricing(): Promise<ApiResult<PublicPricingCollectionResponse>> {
+    if (!this.isPricingApiEnabled()) {
+      return {
+        ok: true,
+        source: 'local-fixture',
+        data: {
+          publicationEnabled: false,
+          mode: 'published_only',
+          currency: 'INR',
+          locale: 'en-IN',
+          services: [],
+        },
+      };
+    }
+
+    if (inflightPricingRequest) {
+      return inflightPricingRequest;
+    }
+
+    const request = (async (): Promise<ApiResult<PublicPricingCollectionResponse>> => {
+      const result = await fetchJsonWithTimeoutAndRetry(`${API_BASE_URL}/api/pricing`, { maxRetries: 1 });
+      if (!result.ok) {
+        return {
+          ok: false,
+          source: 'cloudflare-worker',
+          status: result.status,
+          code: result.code,
+          message: result.message,
+          data: {
+            publicationEnabled: false,
+            mode: 'published_only',
+            currency: 'INR',
+            locale: 'en-IN',
+            services: [],
+          },
+        };
+      }
+
+      const parsed = parsePublicPricingCollectionPayload(result.body);
+      if (!parsed) {
+        return {
+          ok: false,
+          source: 'cloudflare-worker',
+          status: result.status,
+          code: 'INVALID_RESPONSE_CONTRACT',
+          message: 'Pricing endpoint returned an unexpected payload contract.',
+          data: {
+            publicationEnabled: false,
+            mode: 'published_only',
+            currency: 'INR',
+            locale: 'en-IN',
+            services: [],
+          },
+        };
+      }
+
+      return {
+        ok: true,
+        source: 'cloudflare-worker',
+        status: result.status,
+        data: parsed,
+      };
+    })();
+
+    inflightPricingRequest = request.finally(() => {
+      inflightPricingRequest = null;
+    });
+
+    return inflightPricingRequest;
+  },
+
+  async fetchPublicArticles(): Promise<ApiResult<PublicArticlesListPayload>> {
+    if (!this.isCmsApiEnabled()) {
+      const staticItems: PublicArticleSummary[] = BLOG_ARTICLES.map((a) => ({
+        slug: a.slug,
+        title: a.title,
+        category: a.category,
+        readTime: a.readTime,
+        summary: a.summary,
+        sectionsPreview: a.sections.map((s) => s.heading),
+        publishedAt: null,
+        updatedAt: '',
+      }));
+      return {
+        ok: true,
+        source: 'local-fixture',
+        data: {
+          items: staticItems,
+          pagination: { total: staticItems.length, limit: staticItems.length, offset: 0 },
+        },
+      };
+    }
+
+    if (inflightArticlesRequest) {
+      return inflightArticlesRequest;
+    }
+
+    const request = (async (): Promise<ApiResult<PublicArticlesListPayload>> => {
+      const result = await fetchJsonWithTimeoutAndRetry(`${API_BASE_URL}/api/articles?limit=50`, {
+        maxRetries: 1,
+      });
+
+      if (!result.ok) {
+        return {
+          ok: false,
+          source: 'cloudflare-worker',
+          status: result.status,
+          code: result.code,
+          message: result.message,
+          data: { items: [], pagination: { total: 0, limit: 50, offset: 0 } },
+        };
+      }
+
+      if (!isPlainSuccessEnvelope(result.body) || !Array.isArray(result.body.data.items)) {
+        return {
+          ok: false,
+          source: 'cloudflare-worker',
+          status: result.status,
+          code: 'INVALID_RESPONSE_CONTRACT',
+          message: 'Articles endpoint returned an unexpected payload contract.',
+          data: { items: [], pagination: { total: 0, limit: 50, offset: 0 } },
+        };
+      }
+
+      const items = result.body.data.items
+        .map((item) => parseArticleSummary(item))
+        .filter((item): item is PublicArticleSummary => Boolean(item));
+
+      return {
+        ok: true,
+        source: 'cloudflare-worker',
+        status: result.status,
+        data: {
+          items,
+          pagination: parsePagination(result.body.data, items.length),
+        },
+      };
+    })();
+
+    inflightArticlesRequest = request.finally(() => {
+      inflightArticlesRequest = null;
+    });
+
+    return inflightArticlesRequest;
+  },
+
+  async fetchPublicArticleBySlug(
+    slug: string,
+    signal?: AbortSignal
+  ): Promise<ApiResult<PublicArticleDetail | null>> {
+    const cleanSlug = slug.trim();
+
+    if (!this.isCmsApiEnabled()) {
+      const staticMatch = BLOG_ARTICLES.find((a) => a.slug === cleanSlug);
+      if (!staticMatch) {
+        return {
+          ok: false,
+          source: 'local-fixture',
+          status: 404,
+          code: 'NOT_FOUND',
+          data: null,
+        };
+      }
+      return {
+        ok: true,
+        source: 'local-fixture',
+        data: {
+          slug: staticMatch.slug,
+          title: staticMatch.title,
+          category: staticMatch.category,
+          readTime: staticMatch.readTime,
+          summary: staticMatch.summary,
+          sections: staticMatch.sections,
+          relatedSlugs: staticMatch.relatedSlugs,
+          publishedAt: null,
+          updatedAt: '',
+          seoTitle: staticMatch.title,
+          seoDescription: staticMatch.summary,
+          canonicalPath: `/blog/${staticMatch.slug}`,
+          noindex: false,
+        },
+      };
+    }
+
+    const result = await fetchJsonWithTimeoutAndRetry(
+      `${API_BASE_URL}/api/articles/${encodeURIComponent(cleanSlug)}`,
+      { signal, maxRetries: 1 }
+    );
+
+    if (!result.ok) {
+      return {
+        ok: false,
+        source: 'cloudflare-worker',
+        status: result.status,
+        code: result.code,
+        message: result.message,
+        data: null,
+      };
+    }
+
+    const detail = isPlainSuccessEnvelope(result.body)
+      ? parseArticleDetail(result.body.data.article)
+      : null;
+
+    if (!detail) {
+      return {
+        ok: false,
+        source: 'cloudflare-worker',
+        status: result.status,
+        code: 'INVALID_RESPONSE_CONTRACT',
+        message: 'Article detail endpoint returned an unexpected payload contract.',
+        data: null,
+      };
+    }
+
+    return {
+      ok: true,
+      source: 'cloudflare-worker',
+      status: result.status,
+      data: detail,
+    };
+  },
+
+  async fetchPublicCaseStudies(): Promise<ApiResult<PublicCaseStudiesListPayload>> {
+    if (!this.isCmsApiEnabled()) {
+      const staticItems: PublicCaseStudySummary[] = CONCEPT_PROJECTS.map((p) => ({
+        slug: p.slug,
+        title: p.title,
+        category: p.category,
+        projectClassification:
+          p.label === 'Architecture Blueprint' ? 'architecture_blueprint' : 'concept_demonstration',
+        label: p.label,
+        isConcept: true,
+        summary: p.summary,
+        stack: p.stack,
+        publishedAt: null,
+        updatedAt: '',
+      }));
+      return {
+        ok: true,
+        source: 'local-fixture',
+        data: {
+          items: staticItems,
+          pagination: { total: staticItems.length, limit: staticItems.length, offset: 0 },
+        },
+      };
+    }
+
+    if (inflightCaseStudiesRequest) {
+      return inflightCaseStudiesRequest;
+    }
+
+    const request = (async (): Promise<ApiResult<PublicCaseStudiesListPayload>> => {
+      const result = await fetchJsonWithTimeoutAndRetry(`${API_BASE_URL}/api/case-studies?limit=50`, {
+        maxRetries: 1,
+      });
+
+      if (!result.ok) {
+        return {
+          ok: false,
+          source: 'cloudflare-worker',
+          status: result.status,
+          code: result.code,
+          message: result.message,
+          data: { items: [], pagination: { total: 0, limit: 50, offset: 0 } },
+        };
+      }
+
+      if (!isPlainSuccessEnvelope(result.body) || !Array.isArray(result.body.data.items)) {
+        return {
+          ok: false,
+          source: 'cloudflare-worker',
+          status: result.status,
+          code: 'INVALID_RESPONSE_CONTRACT',
+          message: 'Case studies endpoint returned an unexpected payload contract.',
+          data: { items: [], pagination: { total: 0, limit: 50, offset: 0 } },
+        };
+      }
+
+      const items = result.body.data.items
+        .map((item) => parseCaseStudySummary(item))
+        .filter((item): item is PublicCaseStudySummary => Boolean(item));
+
+      return {
+        ok: true,
+        source: 'cloudflare-worker',
+        status: result.status,
+        data: {
+          items,
+          pagination: parsePagination(result.body.data, items.length),
+        },
+      };
+    })();
+
+    inflightCaseStudiesRequest = request.finally(() => {
+      inflightCaseStudiesRequest = null;
+    });
+
+    return inflightCaseStudiesRequest;
+  },
+
+  async fetchPublicCaseStudyBySlug(
+    slug: string,
+    signal?: AbortSignal
+  ): Promise<ApiResult<PublicCaseStudyDetail | null>> {
+    const cleanSlug = slug.trim();
+
+    if (!this.isCmsApiEnabled()) {
+      const staticMatch = CONCEPT_PROJECTS.find((p) => p.slug === cleanSlug);
+      if (!staticMatch) {
+        return {
+          ok: false,
+          source: 'local-fixture',
+          status: 404,
+          code: 'NOT_FOUND',
+          data: null,
+        };
+      }
+      return {
+        ok: true,
+        source: 'local-fixture',
+        data: {
+          slug: staticMatch.slug,
+          title: staticMatch.title,
+          category: staticMatch.category,
+          projectClassification:
+            staticMatch.label === 'Architecture Blueprint'
+              ? 'architecture_blueprint'
+              : 'concept_demonstration',
+          label: staticMatch.label,
+          isConcept: true,
+          summary: staticMatch.summary,
+          challenge: staticMatch.challenge,
+          approach: staticMatch.approach,
+          implementation: staticMatch.implementation,
+          intendedOutcomes: staticMatch.intendedOutcomes,
+          stack: staticMatch.stack,
+          publishedAt: null,
+          updatedAt: '',
+          seoTitle: staticMatch.title,
+          seoDescription: staticMatch.summary,
+          canonicalPath: `/case-studies/${staticMatch.slug}`,
+          noindex: false,
+        },
+      };
+    }
+
+    const result = await fetchJsonWithTimeoutAndRetry(
+      `${API_BASE_URL}/api/case-studies/${encodeURIComponent(cleanSlug)}`,
+      { signal, maxRetries: 1 }
+    );
+
+    if (!result.ok) {
+      return {
+        ok: false,
+        source: 'cloudflare-worker',
+        status: result.status,
+        code: result.code,
+        message: result.message,
+        data: null,
+      };
+    }
+
+    const detail = isPlainSuccessEnvelope(result.body)
+      ? parseCaseStudyDetail(result.body.data.caseStudy)
+      : null;
+
+    if (!detail) {
+      return {
+        ok: false,
+        source: 'cloudflare-worker',
+        status: result.status,
+        code: 'INVALID_RESPONSE_CONTRACT',
+        message: 'Case study detail endpoint returned an unexpected payload contract.',
+        data: null,
+      };
+    }
+
+    return {
+      ok: true,
+      source: 'cloudflare-worker',
+      status: result.status,
+      data: detail,
+    };
   },
 
   async submitEnquiry(

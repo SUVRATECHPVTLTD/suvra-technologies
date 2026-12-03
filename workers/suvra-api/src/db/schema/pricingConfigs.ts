@@ -17,6 +17,13 @@ export const pricingConfigs = sqliteTable(
     includedDeliverablesJson: text('included_deliverables_json').notNull().default('[]'),
     exclusionsJson: text('exclusions_json').notNull().default('[]'),
     isPublished: integer('is_published').notNull().default(0),
+    version: integer('version').notNull().default(1),
+    currentDraftRevisionId: text('current_draft_revision_id'),
+    publishedRevisionId: text('published_revision_id'),
+    publishedSnapshotJson: text('published_snapshot_json'),
+    publishedAt: text('published_at'),
+    publishedByIdentityId: text('published_by_identity_id'),
+    unpublishedAt: text('unpublished_at'),
     updatedByIdentityId: text('updated_by_identity_id').references(() => adminIdentities.id, {
       onDelete: 'set null',
     }),
@@ -50,7 +57,7 @@ export const pricingConfigs = sqliteTable(
     ),
     check(
       'chk_pricing_starting_price_nonneg',
-      sql`${table.startingPrice} IS NULL OR ${table.startingPrice} >= 0`
+      sql`${table.startingPrice} IS NULL OR (${table.startingPrice} >= 0 AND ${table.startingPrice} <= 100000000)`
     ),
     check('chk_pricing_currency_inr', sql`${table.currency} = 'INR'`),
     check('chk_pricing_locale_en_in', sql`${table.locale} = 'en-IN'`),
@@ -75,6 +82,11 @@ export const pricingConfigs = sqliteTable(
       sql`json_valid(${table.exclusionsJson}) = 1 AND json_type(${table.exclusionsJson}) = 'array'`
     ),
     check('chk_pricing_is_published_bool', sql`${table.isPublished} IN (0, 1)`),
+    check('chk_pricing_version_positive', sql`${table.version} >= 1`),
+    check(
+      'chk_pricing_snapshot_json',
+      sql`${table.publishedSnapshotJson} IS NULL OR json_valid(${table.publishedSnapshotJson}) = 1`
+    ),
     check(
       'chk_pricing_publication_consistency',
       sql`${table.isPublished} = 0 OR (${table.pricingStatus} = 'approved' AND ${table.pricingType} != 'unpublished' AND ((${table.pricingType} = 'custom_quotation' AND ${table.startingPrice} IS NULL) OR (${table.startingPrice} IS NOT NULL AND ${table.startingPrice} > 0)))`

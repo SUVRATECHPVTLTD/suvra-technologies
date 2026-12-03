@@ -1,4 +1,10 @@
-import type { ServicePublicPricing, ServicePricingConfig, ServicePricingType } from '../types/pricing';
+import type {
+  BillingInterval,
+  PublicPricingApiItem,
+  ServicePricingConfig,
+  ServicePricingType,
+  ServicePublicPricing,
+} from '../types/pricing';
 import { CURRENCY_CONFIG, formatINR, QUOTATION_LABELS } from './currency';
 
 /**
@@ -287,12 +293,88 @@ const PRICING_TYPE_LABELS: Record<ServicePricingType, string> = {
   unpublished: 'Quotation Basis',
 };
 
+const VALID_PUBLISHED_PRICING_TYPES = new Set<ServicePricingType>([
+  'starting_price',
+  'fixed_project',
+  'monthly_retainer',
+  'annual_maintenance',
+  'custom_quotation',
+]);
+
+const VALID_BILLING_INTERVALS = new Set<BillingInterval>(['one_time', 'monthly', 'annual', 'custom']);
+
 export function getServicePricingConfig(serviceId: string): ServicePricingConfig | undefined {
   return SERVICE_PRICING_CONFIG[serviceId];
 }
 
 export function getServiceDeliverables(serviceId: string): string[] {
   return SERVICE_PRICING_CONFIG[serviceId]?.includedDeliverables ?? [];
+}
+
+export function resolveServiceDeliverables(
+  serviceId: string,
+  dynamicOverride?: PublicPricingApiItem | null
+): string[] {
+  if (dynamicOverride && dynamicOverride.includedDeliverables.length > 0) {
+    return dynamicOverride.includedDeliverables;
+  }
+  return getServiceDeliverables(serviceId);
+}
+
+/**
+ * Validates an untrusted public pricing item from `GET /api/pricing` at runtime.
+ * Rejects non-INR currencies, unpublished records, negative/fractional amounts, or malformed fields.
+ */
+export function parsePublicPricingApiItem(raw: unknown): PublicPricingApiItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+
+  if (typeof r.serviceId !== 'string' || !(r.serviceId in SERVICE_PRICING_CONFIG)) return null;
+  if (
+    typeof r.pricingType !== 'string' ||
+    !VALID_PUBLISHED_PRICING_TYPES.has(r.pricingType as ServicePricingType)
+  ) {
+    return null;
+  }
+  if (r.currency !== 'INR') return null;
+  if (r.locale !== undefined && r.locale !== 'en-IN') return null;
+  if (
+    typeof r.billingInterval !== 'string' ||
+    !VALID_BILLING_INTERVALS.has(r.billingInterval as BillingInterval)
+  ) {
+    return null;
+  }
+
+  const pricingType = r.pricingType as ServicePricingType;
+  const rawPrice = r.startingPrice;
+  if (pricingType === 'custom_quotation') {
+    if (rawPrice !== null && rawPrice !== undefined) return null;
+  } else {
+    if (typeof rawPrice !== 'number' || !Number.isInteger(rawPrice) || rawPrice <= 0) {
+      return null;
+    }
+  }
+
+  const includedDeliverables = Array.isArray(r.includedDeliverables)
+    ? r.includedDeliverables.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+  const exclusions = Array.isArray(r.exclusions)
+    ? r.exclusions.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+
+  return {
+    serviceId: r.serviceId,
+    pricingType,
+    startingPrice: rawPrice === undefined ? null : (rawPrice as number | null),
+    currency: 'INR',
+    locale: 'en-IN',
+    billingInterval: r.billingInterval as BillingInterval,
+    estimatedDuration: typeof r.estimatedDuration === 'string' && r.estimatedDuration.trim() ? r.estimatedDuration.trim() : null,
+    includedDeliverables,
+    exclusions,
+    publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : null,
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : '',
+  };
 }
 
 /**
@@ -354,6 +436,59 @@ export function getPublicServicePricing(serviceId: string): ServicePublicPricing
     billingSuffix,
     ctaLabel: 'Request Proposal',
     estimatedDuration: config.estimatedDuration,
+    approvalNotice: `Indicative commercial rate in ${CURRENCY_CONFIG.code} (${CURRENCY_CONFIG.symbol}). Final scope confirmed after technical discovery.`,
+  };
+}
+
+/**
+ * Resolves public-safe pricing using an authoritative published API item when available,
+ * falling back strictly to `Custom Pricing` whenever unavailable, disabled, or invalid.
+ */
+export function resolvePublicServicePricing(
+  serviceId: string,
+  dynamicOverride?: PublicPricingApiItem | null
+): ServicePublicPricing {
+  if (!dynamicOverride) {
+    return getPublicServicePricing(serviceId);
+  }
+
+  if (
+    dynamicOverride.pricingType === 'custom_quotation' ||
+    typeof dynamicOverride.startingPrice !== 'number' ||
+    !Number.isInteger(dynamicOverride.startingPrice) ||
+    dynamicOverride.startingPrice <= 0
+  ) {
+    return {
+      serviceId,
+      isPublished: true,
+      pricingTypeLabel: PRICING_TYPE_LABELS.custom_quotation,
+      displayPrice: QUOTATION_LABELS.customPricing,
+      billingSuffix: `${CURRENCY_CONFIG.code} (${CURRENCY_CONFIG.symbol})`,
+      ctaLabel: QUOTATION_LABELS.requestQuote,
+      estimatedDuration: dynamicOverride.estimatedDuration,
+      approvalNotice: QUOTATION_LABELS.discoveryNote,
+    };
+  }
+
+  const formattedAmount = formatINR(dynamicOverride.startingPrice);
+  const billingSuffix =
+    dynamicOverride.billingInterval === 'monthly'
+      ? '/ month'
+      : dynamicOverride.billingInterval === 'annual'
+        ? '/ year'
+        : dynamicOverride.pricingType === 'fixed_project'
+          ? 'fixed scope'
+          : 'starting';
+
+  return {
+    serviceId,
+    isPublished: true,
+    pricingTypeLabel: PRICING_TYPE_LABELS[dynamicOverride.pricingType],
+    displayPrice:
+      dynamicOverride.pricingType === 'starting_price' ? `Starting ${formattedAmount}` : formattedAmount,
+    billingSuffix,
+    ctaLabel: 'Request Proposal',
+    estimatedDuration: dynamicOverride.estimatedDuration,
     approvalNotice: `Indicative commercial rate in ${CURRENCY_CONFIG.code} (${CURRENCY_CONFIG.symbol}). Final scope confirmed after technical discovery.`,
   };
 }

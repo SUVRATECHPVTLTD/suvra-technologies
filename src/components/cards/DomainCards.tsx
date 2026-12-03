@@ -18,12 +18,14 @@ import {
   Wrench,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { getPublicServicePricing, getServiceDeliverables } from '../../config/pricing';
+import { usePublicServicePricing } from '../../context/PublicContentContext';
 import type {
   BlogArticle,
   IndustryItem,
   ProductDirection,
   ProjectConcept,
+  PublicArticleSummary,
+  PublicCaseStudySummary,
   ServiceItem,
 } from '../../types/cms';
 
@@ -47,8 +49,7 @@ const SERVICE_ICON_MAP: Record<string, typeof Globe> = {
 export function ServiceCard({ service }: { service: ServiceItem }) {
   const Icon = SERVICE_ICON_MAP[service.slug] ?? Code2;
   const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
-  const deliverables = getServiceDeliverables(service.slug);
-  const pricing = getPublicServicePricing(service.slug);
+  const { pricing, deliverables } = usePublicServicePricing(service.slug);
 
   const handleMouseMove = (e: MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -285,7 +286,7 @@ function PortfolioSchematicVisual({ slug }: { slug: string }) {
   );
 }
 
-export function ProjectCard({ project }: { project: ProjectConcept }) {
+export function ProjectCard({ project }: { project: ProjectConcept | PublicCaseStudySummary }) {
   return (
     <Link
       to={`/case-studies/${project.slug}`}
@@ -334,7 +335,7 @@ export function ProjectCard({ project }: { project: ProjectConcept }) {
   );
 }
 
-export function BlogCard({ article }: { article: BlogArticle }) {
+export function BlogCard({ article }: { article: BlogArticle | PublicArticleSummary }) {
   return (
     <Link
       to={`/blog/${article.slug}`}

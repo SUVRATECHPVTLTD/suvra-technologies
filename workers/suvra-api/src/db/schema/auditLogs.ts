@@ -29,7 +29,7 @@ export const auditLogs = sqliteTable(
     check('chk_audit_logs_request_id_len', sql`length(${table.requestId}) BETWEEN 8 AND 64`),
     check(
       'chk_audit_logs_event_category',
-      sql`${table.eventCategory} IN ('security', 'auth', 'rbac', 'data_access', 'commercial', 'system')`
+      sql`${table.eventCategory} IN ('security', 'auth', 'rbac', 'data_access', 'commercial', 'cms', 'system')`
     ),
     check(
       'chk_audit_logs_event_type',
@@ -53,7 +53,27 @@ export const auditLogs = sqliteTable(
         'ENQUIRY_ACCESSED',
         'ENQUIRY_STATUS_UPDATED',
         'ENQUIRY_NOTIFICATION_FAILED',
-        'ENQUIRY_RETENTION_CLEANUP'
+        'ENQUIRY_RETENTION_CLEANUP',
+        'PRICING_DRAFT_CREATED',
+        'PRICING_DRAFT_UPDATED',
+        'PRICING_REVIEW_SUBMITTED',
+        'PRICING_APPROVED',
+        'PRICING_REJECTED',
+        'PRICING_PUBLISHED',
+        'PRICING_UNPUBLISHED',
+        'PRICING_REVISION_RESTORED',
+        'CONTENT_DRAFT_CREATED',
+        'CONTENT_DRAFT_UPDATED',
+        'CONTENT_REVIEW_SUBMITTED',
+        'CONTENT_APPROVED',
+        'CONTENT_REJECTED',
+        'CONTENT_PUBLISHED',
+        'CONTENT_UNPUBLISHED',
+        'CONTENT_ARCHIVED',
+        'CONTENT_REVISION_RESTORED',
+        'CLIENT_AUTHORIZATION_CREATED',
+        'CLIENT_AUTHORIZATION_VERIFIED',
+        'CLIENT_AUTHORIZATION_REVOKED'
       )`
     ),
     check(
@@ -66,7 +86,23 @@ export const auditLogs = sqliteTable(
     ),
     check(
       'chk_audit_logs_target_category',
-      sql`${table.targetCategory} IN ('route', 'enquiry', 'enquiry_notification', 'pricing', 'admin_identity', 'assistant_config', 'idempotency', 'database', 'system')`
+      sql`${table.targetCategory} IN (
+        'route',
+        'enquiry',
+        'enquiry_notification',
+        'pricing',
+        'pricing_revision',
+        'article',
+        'article_revision',
+        'case_study',
+        'case_study_revision',
+        'client_authorization',
+        'admin_identity',
+        'assistant_config',
+        'idempotency',
+        'database',
+        'system'
+      )`
     ),
     check('chk_audit_logs_target_id_len', sql`length(${table.targetId}) BETWEEN 1 AND 128`),
     check('chk_audit_logs_outcome', sql`${table.outcome} IN ('allow', 'deny', 'error')`),

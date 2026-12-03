@@ -68,6 +68,70 @@ export type BillingInterval = (typeof BILLING_INTERVALS)[number];
 export const PRICING_STATUSES = ['unpublished', 'internal_draft', 'approved'] as const;
 export type PricingStatus = (typeof PRICING_STATUSES)[number];
 
+export const REVISION_REVIEW_STATUSES = [
+  'draft',
+  'submitted_for_review',
+  'approved',
+  'rejected',
+] as const;
+export type RevisionReviewStatus = (typeof REVISION_REVIEW_STATUSES)[number];
+
+export const CMS_RESOURCE_STATUSES = [
+  'draft',
+  'in_review',
+  'approved',
+  'published',
+  'unpublished',
+  'archived',
+] as const;
+export type CmsResourceStatus = (typeof CMS_RESOURCE_STATUSES)[number];
+
+export const ARTICLE_CATEGORIES = [
+  'Architecture',
+  'Cloud Strategy',
+  'AI & Automation',
+  'Product Engineering',
+] as const;
+export type ArticleCategory = (typeof ARTICLE_CATEGORIES)[number];
+
+export const CASE_STUDY_CATEGORIES = [
+  'Web Platforms',
+  'AI & Automation',
+  'Enterprise Systems',
+  'Mobile & SaaS',
+] as const;
+export type CaseStudyCategory = (typeof CASE_STUDY_CATEGORIES)[number];
+
+export const PROJECT_CLASSIFICATIONS = [
+  'concept_demonstration',
+  'architecture_blueprint',
+  'authorized_client_project',
+] as const;
+export type ProjectClassification = (typeof PROJECT_CLASSIFICATIONS)[number];
+
+export const CASE_STUDY_DISPLAY_LABELS = {
+  concept_demonstration: 'Concept Demonstration',
+  architecture_blueprint: 'Architecture Blueprint',
+  authorized_client_project: 'Authorized Client Project',
+} as const satisfies Record<ProjectClassification, string>;
+
+export const CLIENT_AUTHORIZATION_STATUSES = [
+  'pending',
+  'verified',
+  'expired',
+  'revoked',
+] as const;
+export type ClientAuthorizationStatus = (typeof CLIENT_AUTHORIZATION_STATUSES)[number];
+
+export const APPROVED_AUTHOR_ATTRIBUTIONS = [
+  'Suvra Technologies Engineering',
+  'Ravi Ranjan',
+] as const;
+export type ApprovedAuthorAttribution = (typeof APPROVED_AUTHOR_ATTRIBUTIONS)[number];
+
+export const MIN_PRICING_INR = 1;
+export const MAX_PRICING_INR = 100_000_000;
+
 export const ADMIN_PROVIDERS = ['cloudflare_access'] as const;
 export type AdminIdentityProvider = (typeof ADMIN_PROVIDERS)[number];
 
@@ -83,6 +147,7 @@ export const AUDIT_CATEGORIES = [
   'rbac',
   'data_access',
   'commercial',
+  'cms',
   'system',
 ] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
@@ -92,6 +157,12 @@ export const AUDIT_TARGET_CATEGORIES = [
   'enquiry',
   'enquiry_notification',
   'pricing',
+  'pricing_revision',
+  'article',
+  'article_revision',
+  'case_study',
+  'case_study_revision',
+  'client_authorization',
   'admin_identity',
   'assistant_config',
   'idempotency',
@@ -124,6 +195,26 @@ export const AUDIT_EVENT_TYPES = [
   'ENQUIRY_STATUS_UPDATED',
   'ENQUIRY_NOTIFICATION_FAILED',
   'ENQUIRY_RETENTION_CLEANUP',
+  'PRICING_DRAFT_CREATED',
+  'PRICING_DRAFT_UPDATED',
+  'PRICING_REVIEW_SUBMITTED',
+  'PRICING_APPROVED',
+  'PRICING_REJECTED',
+  'PRICING_PUBLISHED',
+  'PRICING_UNPUBLISHED',
+  'PRICING_REVISION_RESTORED',
+  'CONTENT_DRAFT_CREATED',
+  'CONTENT_DRAFT_UPDATED',
+  'CONTENT_REVIEW_SUBMITTED',
+  'CONTENT_APPROVED',
+  'CONTENT_REJECTED',
+  'CONTENT_PUBLISHED',
+  'CONTENT_UNPUBLISHED',
+  'CONTENT_ARCHIVED',
+  'CONTENT_REVISION_RESTORED',
+  'CLIENT_AUTHORIZATION_CREATED',
+  'CLIENT_AUTHORIZATION_VERIFIED',
+  'CLIENT_AUTHORIZATION_REVOKED',
 ] as const;
 
 export const PRIVACY_NOTICE_DEFAULT_VERSION = 'v0.2.0-draft';

@@ -32,9 +32,10 @@ All 14 services (`website-development`, `mobile-app-development`, `custom-softwa
 - Verified `includedDeliverables` exposed publicly on Home `CoreServicesSection`, `/services`, and `/services/:slug`.
 - `startingPrice: null`, `isPublished: false`, and `pricingStatus: 'unpublished'`, resulting in `Custom Pricing` (`INR (₹)`) + `Request a Quote` publicly.
 
-## 4. Future Admin Dashboard Publication Workflow
+## 4. B05 Versioned Publication Workflow (Implemented Locally; Disabled by Default)
 
-When the Cloudflare Workers + Hono + D1 backend (`pricing_configs` table) and Zero Trust Admin Console are connected:
-1. Authorized administrators edit confidential INR figures, `estimatedDuration`, `includedDeliverables`, and `exclusions` inside the Zero Trust protected Admin Console (`GET/PATCH /api/admin/pricing`).
-2. `GET /api/pricing` returns only records where `pricingStatus === 'approved'` and `isPublished === true`.
-3. React cards and assistant responses render formatted INR quotes (e.g., `Starting ₹...`) without changing UI templates, while unapproving or setting `isPublished = false` reverts immediately back to `Custom Pricing` / `Request a Quote`.
+Implemented on Cloudflare Workers + Hono + D1 (`workers/suvra-api/`) across `pricing_configs` + `pricing_revisions` and wired opt-in via `PublicContentContext.tsx` + `resolvePublicServicePricing()`:
+1. **Two-Stage Admin Governance**: Editors/Owner save confidential INR drafts (`PATCH /api/admin/pricing/:serviceId/draft`), submit for review (`POST .../submit-review`), and only the `owner` role can approve (`POST .../approve`), publish (`POST .../publish` requiring `ENABLE_PRICING_PUBLICATION="true"`), or unpublish (`POST .../unpublish`).
+2. **Confidentiality & Immediate Reversion**: Public endpoints (`GET /api/pricing`, `GET /api/pricing/:serviceId`) emit `Cache-Control: no-store`, filter strictly `pricing_status = 'approved' AND is_published = 1 AND currency = 'INR'`, and fail closed (`publicationEnabled: false`, empty `services: []`) whenever `ENABLE_PRICING_PUBLICATION !== "true"`.
+3. **Frontend Activation Gate (`VITE_ENABLE_PRICING_API`)**: Defaults to `"false"`, emitting zero `/api/pricing` requests on the static site. When enabled against local D1, `parsePublicPricingApiItem()` validates whole-rupee INR amounts and falls back cleanly to `Custom Pricing` on unpublished rows or outages. See [`PRICING-ADMIN-API-CONTRACT.md`](./PRICING-ADMIN-API-CONTRACT.md).
+

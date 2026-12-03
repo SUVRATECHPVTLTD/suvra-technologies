@@ -13,24 +13,28 @@
 
 ---
 
-## 2. Authentication & Zero Trust Admin Boundary (`Implemented in B02`)
+## 2. Authentication & Zero Trust Admin Boundary (`Implemented in B02–B05`)
 
 - **Zero Custom Password Auth Risk**: `/admin/*` and `/api/admin/*` rely on **Cloudflare Zero Trust Access** (SSO + hardware key / OTP).
-- **Cryptographic JWT Verification in Hono (`workers/suvra-api/src/lib/auth/jwt.ts`)**:
+- **Cryptographic JWT Verification in Hono (`workers/suvra-api/src/lib/auth/jwt.ts` & `zeroTrustAuth.ts`)**:
   1. Extract `CF-Access-Jwt-Assertion` header (or `CF_Authorization` cookie).
   2. Enforce strict `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` JWKS allowlist (SSRF protection) with TTL cache and automatic `kid` rotation refresh.
   3. Cryptographically verify `RS256` and `ES256` signatures via Web Crypto (`crypto.subtle`), plus `exp`/`nbf`, `iss`, and `aud === env.CLOUDFLARE_ACCESS_AUD`.
-  4. Resolve user email against server-side RBAC role map (`owner` vs `editor` in `src/lib/auth/rbac.ts`); reject unknown emails or insufficient permissions with `HTTP 403`.
+  4. Resolve identity in `admin_identities` (`(provider, issuer, sub)` then `verified_email`) before falling back to `ADMIN_OWNER_EMAILS` / `ADMIN_EDITOR_EMAILS`: deactivated `is_active = 0` records fail closed with `HTTP 403` even if an email remains listed in env variables or `DEV_AUTH_BYPASS` is active locally, and active DB roles override env lists.
+  5. Enforce granular RBAC (`owner` vs `editor` permissions across `enquiries:*`, `pricing:*`, `cms:*`, `seo:*`, `audit:read`, `security:inspect`, `assistant:manage` in `src/lib/auth/rbac.ts`); reject unauthorized actions with `HTTP 403`.
 - **Fail-Closed Production Safeguard**: Local `wrangler dev` allows `DEV_AUTH_BYPASS` **only** when `APP_ENV="local"`, and `validateRuntimeConfig()` hard-blocks bypass flags in `staging`/`production`.
+- **Wildcard Admin CSRF & Origin Isolation (`B05`)**: Canonical wildcard route matching in `routes.ts` guarantees every `/api/admin/*` sub-route inherits strict `ZeroTrustAuth`, CSRF cross-site checks (`Sec-Fetch-Site` + `Origin` / `Referer`), `no-store` caching, and isolated `ADMIN_ALLOWED_ORIGINS` CORS enforcement separate from public `ALLOWED_ORIGINS`.
 
 ---
 
-## 3. Public Intake, Request Integrity & Edge Abuse Protection (`Implemented in B02`)
+## 3. Public Intake, Request Integrity, CMS & Edge Abuse Protection (`Implemented in B02–B05`)
 
 - **Turnstile Verification (`src/lib/security/turnstile.ts`)**: Validates `turnstileToken` / `CF-Turnstile-Response` via Cloudflare `siteverify`, pinning returned `hostname` against `TURNSTILE_ALLOWED_HOSTNAMES` and checking `action`. Local bypass is strictly prohibited outside `APP_ENV="local"`.
 - **Rate Limiting (`src/lib/security/rateLimit.ts`)**: `RateLimiterAdapter` with `InMemorySlidingWindowRateLimiter` and `CloudflareBindingRateLimiter` interface; fails closed (`503`) on adapter error and emits `X-RateLimit-*` + `Retry-After` headers.
 - **Secure JSON Parsing (`src/lib/http/json.ts`)**: Enforces `application/json`, UTF-8 validity, prototype-pollution key rejection (`__proto__`, `constructor`, `prototype`), nesting depth limit (`12`), field count limit (`100`), and strict `Zod` validation.
-- **Idempotency Replay & Conflict Guard (`src/lib/security/idempotency.ts`)**: Computes SHA-256 request fingerprints per key/method/path/IP-hash, replays cached `2xx` responses (`X-Idempotency-Replayed: true`), and blocks payload mismatches or concurrent in-flight collisions with `409 CONFLICT`.
+- **CMS Content & Media Reference Validation (`src/lib/validation/contentValidation.ts` — `B05`)**: Rejects raw HTML markup, inline event handlers, `<script>` tags, `javascript:`/`vbscript:`/`data:text/html` URIs across all article and case study fields, restricts `mediaRef` to safe `/assets/*` or `/Suvra-Technologies-Brand-Assets/*` paths (with `https:` reserved strictly for allowlisted HTTPS hosts), and canonicalizes `/blog/:slug` and `/case-studies/:slug` paths.
+- **Confidential Authorization & Commercial Isolation (`B05`)**: `internalEvidenceRef` on `client_authorizations` is returned plaintext only to authenticated `owner` actors and masked to `'[OWNER_RESTRICTED]'` for `editor` actors (`adminCaseStudies.ts`); unapproved pricing drafts (`internal_draft` / `unpublished`) and draft CMS revisions remain strictly isolated behind Zero Trust auth and fail closed (`ENABLE_PRICING_PUBLICATION` / `ENABLE_PUBLIC_CMS_API` default `false`).
+- **Idempotency Replay & Conflict Guard (`src/lib/security/idempotency.ts` + `idempotencyRepository.ts`)**: Computes SHA-256 request fingerprints per key/method/path/scope-hash, enforces D1 `reservation_token` fencing, replays cached `2xx` responses (`X-Idempotency-Replayed: true`), and blocks payload mismatches or concurrent in-flight collisions with `409 CONFLICT`.
 - **IP Privacy & Audit Masking**: Client IPs are hashed daily with `SHA-256(ip|salt|YYYY-MM-DD)`, and security audit logs mask operator emails (`ab***@domain`).
 
 ---
@@ -45,7 +49,7 @@
 
 ## 5. Edge Security Headers, CORS & Audit Logging
 
-- **Strict CORS**: Worker middleware responds with `Access-Control-Allow-Origin` matching only exact configured frontend origins (`VITE_SITE_URL` / staging origin); reject mismatched origins cleanly.
+- **Strict CORS & Cache Control**: Worker middleware responds with `Access-Control-Allow-Origin` matching only exact configured frontend origins (`ALLOWED_ORIGINS` for public endpoints; `ADMIN_ALLOWED_ORIGINS` for `/api/admin/*`) and enforces `Cache-Control: no-store` on `/api/admin/*`, `/api/pricing*`, `/api/articles*`, `/api/case-studies*`, and `/api/enquiries*` so unpublished/withdrawn pricing or CMS revisions are never cached at CDN or browser layers.
 - **Production Security Headers (`public/_headers` + Worker)**:
   - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (enable after full custom domain HTTPS verification)
   - `X-Content-Type-Options: nosniff`
@@ -53,5 +57,5 @@
   - `Referrer-Policy: strict-origin-when-cross-origin`
   - `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()`
   - Production `Content-Security-Policy` restricting `script-src 'self' https://challenges.cloudflare.com`, `connect-src 'self' <api-origin> https://challenges.cloudflare.com`, `img-src 'self' data: <r2-public-origin>`, `style-src 'self' 'unsafe-inline'` (or nonce-based if SSR added).
-- **Immutable Audit Trail**: Every admin mutation and CSV export appends to `audit_logs` (`actor_email`, `actor_role`, `action`, `target_id`, `created_at`).
-- **Key Rotation Cadence**: Rotate `TURNSTILE_SECRET_KEY`, backup encryption keys, and webhook tokens every `180 days` or immediately upon team access change.
+- **Immutable Audit Trail**: Every admin mutation and governance action appends sanitized records to `audit_logs` (`actor_identity_id`, `actor_email_masked`, `actor_role`, `event_type`, `target_category`, `target_id`, `created_at`).
+- **Key Rotation Cadence**: Rotate `TURNSTILE_SECRET_KEY`, `IP_HASH_SALT`, backup encryption keys, and webhook tokens every `180 days` or immediately upon team access change.

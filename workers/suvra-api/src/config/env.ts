@@ -19,11 +19,13 @@ function getIsolateFallbackSalt(): string {
 const RawEnvSchema = z.object({
   APP_ENV: z.enum(['local', 'staging', 'production']).default('local'),
   APP_NAME: z.string().trim().min(1).max(64).default('suvra-api'),
-  APP_VERSION: z.string().trim().min(1).max(40).default('0.4.0-b04'),
+  APP_VERSION: z.string().trim().min(1).max(40).default('0.5.0-b05'),
   ALLOWED_ORIGINS: z.string().optional(),
   ADMIN_ALLOWED_ORIGINS: z.string().optional(),
   ENABLE_ASSISTANT_AI: z.enum(['true', 'false']).default('false'),
   ENABLE_ENQUIRY_INTAKE: z.enum(['true', 'false']).default('false'),
+  ENABLE_PUBLIC_CMS_API: z.enum(['true', 'false']).default('false'),
+  ENABLE_PRICING_PUBLICATION: z.enum(['true', 'false']).default('false'),
   ENQUIRY_PROCESSING_BASIS: z.enum(['consent', 'pre_contractual_request']).default('consent'),
   ALLOWED_PRIVACY_NOTICE_VERSIONS: z.string().optional(),
   ENQUIRY_RETENTION_DAYS: z.string().optional(),
@@ -231,6 +233,8 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     ADMIN_ALLOWED_ORIGINS: bindings.ADMIN_ALLOWED_ORIGINS,
     ENABLE_ASSISTANT_AI: bindings.ENABLE_ASSISTANT_AI,
     ENABLE_ENQUIRY_INTAKE: bindings.ENABLE_ENQUIRY_INTAKE,
+    ENABLE_PUBLIC_CMS_API: bindings.ENABLE_PUBLIC_CMS_API,
+    ENABLE_PRICING_PUBLICATION: bindings.ENABLE_PRICING_PUBLICATION,
     ENQUIRY_PROCESSING_BASIS: bindings.ENQUIRY_PROCESSING_BASIS,
     ALLOWED_PRIVACY_NOTICE_VERSIONS: bindings.ALLOWED_PRIVACY_NOTICE_VERSIONS,
     ENQUIRY_RETENTION_DAYS: bindings.ENQUIRY_RETENTION_DAYS,
@@ -298,6 +302,8 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
 
   const maxBodyBytes = parseMaxBodyBytes(data.MAX_BODY_BYTES);
   const enableEnquiryIntake = data.ENABLE_ENQUIRY_INTAKE === 'true';
+  const enablePublicCmsApi = data.ENABLE_PUBLIC_CMS_API === 'true';
+  const enablePricingPublication = data.ENABLE_PRICING_PUBLICATION === 'true';
   const enquiryProcessingBasis = data.ENQUIRY_PROCESSING_BASIS;
   const allowedPrivacyNoticeVersions = parsePrivacyNoticeVersions(
     data.ALLOWED_PRIVACY_NOTICE_VERSIONS,
@@ -359,6 +365,14 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     }
   }
 
+  if (isNonLocal && (enablePublicCmsApi || enablePricingPublication) && !enforceZeroTrust) {
+    throw new ApiError(
+      500,
+      'CONFIG_ERROR',
+      'Public CMS or pricing publication cannot be enabled outside local development without Zero Trust protection.'
+    );
+  }
+
   const rawSalt = data.IP_HASH_SALT?.trim();
   if (rawSalt !== undefined && rawSalt.length > 0 && rawSalt.length < 16) {
     throw new ApiError(500, 'CONFIG_ERROR', 'Configured client IP hashing salt must be at least 16 characters.');
@@ -378,6 +392,8 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     adminAllowedOrigins,
     enableAssistantAi: false,
     enableEnquiryIntake,
+    enablePublicCmsApi,
+    enablePricingPublication,
     enquiryProcessingBasis,
     allowedPrivacyNoticeVersions,
     ...(enquiryRetentionDays !== undefined ? { enquiryRetentionDays } : {}),
