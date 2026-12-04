@@ -158,7 +158,10 @@ export function createCorsMiddleware(
     c.header('Access-Control-Allow-Origin', origin);
     c.header('Access-Control-Allow-Methods', routeSpec.allowedMethods.join(', '));
     c.header('Access-Control-Allow-Headers', routeSpec.allowedHeaders.join(', '));
-    c.header('Access-Control-Expose-Headers', 'X-Request-Id, X-Idempotency-Replayed, Retry-After');
+    c.header(
+      'Access-Control-Expose-Headers',
+      'X-Request-Id, X-Idempotency-Replayed, Retry-After, Content-Disposition'
+    );
     c.header('Access-Control-Max-Age', '600');
     if (routeSpec.allowCredentials) {
       c.header('Access-Control-Allow-Credentials', 'true');

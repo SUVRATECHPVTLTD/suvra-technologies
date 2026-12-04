@@ -9,7 +9,7 @@
 
 | Environment | Frontend Host | API Worker | Database & Storage | Search Indexing |
 |---|---|---|---|---|
-| **Local Dev** | Vite `http://localhost:3000` | `wrangler dev` local / mock fixtures | Local D1 SQLite emulator | `noindex, nofollow` + `Disallow: /` |
+| **Local Dev** | Vite `http://localhost:3000` | `wrangler dev --local` (`workers/suvra-api`) | Local Miniflare D1 SQLite & local R2 buckets (`PUBLIC_MEDIA_BUCKET`, `PRIVATE_ATTACHMENTS_BUCKET`) | `noindex, nofollow` + `Disallow: /` |
 | **Preview / Staging** | `*.pages.dev` (`ALLOW_INDEXING="false"`) | `suvra-api-staging` Worker | `suvra-d1-staging`, `suvra-r2-staging` | `noindex, nofollow` + `Disallow: /` |
 | **Production** | Custom Domain on Cloudflare Pages (`ALLOW_INDEXING="true"`) | `api.<domain>` custom route (`suvra-api-prod`) | `suvra-d1-prod`, `suvra-r2-prod` | `index, follow` + production `sitemap.xml` |
 
@@ -35,11 +35,11 @@
 - **Instances**: Separate `suvra-d1-staging` and `suvra-d1-prod` databases (account limit `10` DBs, `500 MB` max per DB on Free plan).
 - **Operational Guard**: Keep `services`, `industries`, and `locations` static in Vite so page views consume zero D1 row reads.
 
-### 2.4 Cloudflare R2 Object Storage
-- **Two Strict Buckets (Standard Storage Tier only — never Infrequent Access on Free tier)**:
-  1. `suvra-public-media`: Strictly verified, authorized case study screenshots or blog visuals (`GET` via custom public R2 domain or Worker cache with immutable headers).
-  2. `suvra-private-attachments`: Optional client project brief files / PDFs uploaded via time-boxed presigned URLs (`120s` PUT TTL, accessible only via short-lived `60s` admin GET URLs behind Zero Trust).
-- **Lifecycle Rule**: Auto-expire incomplete multipart uploads after `1` day; purge orphaned temp uploads after `7` days.
+### 2.4 Cloudflare R2 Object Storage *(B06 Implemented Locally; Remote Buckets Deferred)*
+- **Two Strict Buckets (Standard Storage Tier only via `MEDIA_STORAGE_TIER_POLICY="standard_only"` — never Infrequent Access on Free tier)**:
+  1. `PUBLIC_MEDIA_BUCKET` (`suvra-public-media-local` locally; future `suvra-public-media`): Strictly verified, Owner-approved `public_cms` visuals (`PNG`, `JPEG`, `WebP` `<= 5 MiB`), served via `/api/media/:assetId` only when `ENABLE_PUBLIC_MEDIA_DELIVERY="true"` and actively linked to published CMS entries.
+  2. `PRIVATE_ATTACHMENTS_BUCKET` (`suvra-private-attachments-local` locally; future `suvra-private-attachments`): Confidential PDF/image authorization evidence and client attachments (`<= 10 MiB`) uploaded via Worker-mediated `120s` HMAC `X-Upload-Token` sessions and accessible only via Owner-only `60s` `X-Download-Token` streams behind Zero Trust.
+- **Lifecycle & Reconciliation**: Quarantine-first two-phase promotion; bounded `POST /api/admin/media/reconcile` (`LIMIT 50`) cleans up expired upload sessions and orphan keys cleanly, paired with future bucket lifecycle rules at remote provisioning.
 
 ### 2.5 Cloudflare Turnstile & WAF
 - **Turnstile Widget**: Invisible or managed mode embedded on `/start-a-project` and `/contact` (`VITE_TURNSTILE_SITE_KEY`), verified server-side via `TURNSTILE_SECRET_KEY`.

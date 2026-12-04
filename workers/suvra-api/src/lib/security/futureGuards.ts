@@ -77,3 +77,27 @@ export function getB05CmsPhaseStatus(): CmsPhaseStatus {
     visualAdminDashboard: 'deferred_to_b08',
   };
 }
+
+export interface MediaPhaseStatus {
+  r2LocalBindings: 'implemented_b06_local_only';
+  standardStorageTierPolicy: 'enforced_standard_only';
+  quarantineFirstUploadPipeline: 'implemented_b06';
+  authorizedPrivateDownloads: 'implemented_b06_owner_only';
+  publicCmsMediaDelivery: 'implemented_b06_local_gated';
+  malwareScreening: 'synthetic_local_only_production_fail_closed';
+  workersAiIntegration: 'deferred_to_b07';
+  visualAdminDashboard: 'deferred_to_b08';
+}
+
+export function getB06MediaPhaseStatus(): MediaPhaseStatus {
+  return {
+    r2LocalBindings: 'implemented_b06_local_only',
+    standardStorageTierPolicy: 'enforced_standard_only',
+    quarantineFirstUploadPipeline: 'implemented_b06',
+    authorizedPrivateDownloads: 'implemented_b06_owner_only',
+    publicCmsMediaDelivery: 'implemented_b06_local_gated',
+    malwareScreening: 'synthetic_local_only_production_fail_closed',
+    workersAiIntegration: 'deferred_to_b07',
+    visualAdminDashboard: 'deferred_to_b08',
+  };
+}

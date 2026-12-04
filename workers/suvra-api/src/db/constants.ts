@@ -141,6 +141,70 @@ export type AdminIdentityRole = (typeof ADMIN_ROLES)[number];
 export const IDEMPOTENCY_STATUSES = ['in_progress', 'completed', 'failed'] as const;
 export type IdempotencyStatus = (typeof IDEMPOTENCY_STATUSES)[number];
 
+export const MEDIA_BUCKET_SCOPES = ['public_cms', 'private_attachments'] as const;
+export type MediaBucketScope = (typeof MEDIA_BUCKET_SCOPES)[number];
+
+export const PUBLIC_CMS_MEDIA_CATEGORIES = [
+  'cms_article_cover',
+  'cms_case_study_visual',
+  'cms_portfolio_asset',
+] as const;
+
+export const PRIVATE_MEDIA_CATEGORIES = [
+  'client_authorization_evidence',
+  'private_client_attachment',
+  'private_admin_document',
+] as const;
+
+export const MEDIA_CATEGORIES = [
+  ...PUBLIC_CMS_MEDIA_CATEGORIES,
+  ...PRIVATE_MEDIA_CATEGORIES,
+] as const;
+export type MediaCategory = (typeof MEDIA_CATEGORIES)[number];
+
+export const MEDIA_LIFECYCLE_STATUSES = [
+  'quarantined',
+  'validated',
+  'in_review',
+  'approved',
+  'withdrawn',
+  'delete_pending',
+  'deleted',
+  'rejected',
+] as const;
+export type MediaLifecycleStatus = (typeof MEDIA_LIFECYCLE_STATUSES)[number];
+
+export const MEDIA_VALIDATION_STATUSES = ['pending', 'passed', 'failed'] as const;
+export type MediaValidationStatus = (typeof MEDIA_VALIDATION_STATUSES)[number];
+
+export const MEDIA_SCREENING_STATUSES = [
+  'pending',
+  'passed_synthetic_local',
+  'passed_external',
+  'quarantined_flagged',
+  'unconfigured_blocked',
+] as const;
+export type MediaScreeningStatus = (typeof MEDIA_SCREENING_STATUSES)[number];
+
+export const MEDIA_UPLOAD_SESSION_STATUSES = [
+  'initiated',
+  'uploaded_quarantine',
+  'completed',
+  'expired',
+  'failed',
+  'cancelled',
+] as const;
+export type MediaUploadSessionStatus = (typeof MEDIA_UPLOAD_SESSION_STATUSES)[number];
+
+export const ALLOWED_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export const ALLOWED_PRIVATE_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'application/pdf',
+] as const;
+export const ALLOWED_MEDIA_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'pdf'] as const;
+
 export const AUDIT_CATEGORIES = [
   'security',
   'auth',
@@ -148,6 +212,7 @@ export const AUDIT_CATEGORIES = [
   'data_access',
   'commercial',
   'cms',
+  'media',
   'system',
 ] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
@@ -163,6 +228,9 @@ export const AUDIT_TARGET_CATEGORIES = [
   'case_study',
   'case_study_revision',
   'client_authorization',
+  'media_asset',
+  'media_upload',
+  'storage_quota',
   'admin_identity',
   'assistant_config',
   'idempotency',
@@ -215,6 +283,20 @@ export const AUDIT_EVENT_TYPES = [
   'CLIENT_AUTHORIZATION_CREATED',
   'CLIENT_AUTHORIZATION_VERIFIED',
   'CLIENT_AUTHORIZATION_REVOKED',
+  'MEDIA_UPLOAD_INITIATED',
+  'MEDIA_UPLOAD_COMPLETED',
+  'MEDIA_UPLOAD_FAILED',
+  'MEDIA_VALIDATION_FAILED',
+  'MEDIA_QUARANTINED',
+  'MEDIA_REVIEW_SUBMITTED',
+  'MEDIA_APPROVED',
+  'MEDIA_WITHDRAWN',
+  'MEDIA_DELETED',
+  'MEDIA_DOWNLOAD_TOKEN_ISSUED',
+  'MEDIA_DOWNLOADED',
+  'MEDIA_PUBLIC_ACCESS_DENIED',
+  'MEDIA_QUOTA_EXCEEDED',
+  'MEDIA_RECONCILIATION_EXECUTED',
 ] as const;
 
 export const PRIVACY_NOTICE_DEFAULT_VERSION = 'v0.2.0-draft';

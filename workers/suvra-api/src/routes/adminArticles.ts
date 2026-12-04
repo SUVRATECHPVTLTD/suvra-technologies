@@ -105,8 +105,15 @@ export function createAdminArticleRoutes(deps: AdminArticlesRoutesDeps): Hono<Ap
       });
 
       if (!outcome.ok) {
-        throw new ApiError(409, 'CONFLICT', outcome.message, {
-          slug: [outcome.message],
+        if (outcome.code === 'CONFLICT') {
+          throw new ApiError(409, 'CONFLICT', outcome.message, {
+            slug: [outcome.message],
+          });
+        }
+        throwForWorkflowFailure({
+          ok: false,
+          code: 'PRECONDITION_FAILED',
+          message: outcome.message,
         });
       }
 

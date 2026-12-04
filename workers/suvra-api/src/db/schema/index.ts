@@ -10,5 +10,8 @@ export { cmsCaseStudyRevisions } from './cmsCaseStudyRevisions';
 export { enquiries } from './enquiries';
 export { enquiryNotifications } from './enquiryNotifications';
 export { idempotencyKeys } from './idempotencyKeys';
+export { mediaAssets } from './mediaAssets';
+export { mediaUploadSessions } from './mediaUploadSessions';
 export { pricingConfigs } from './pricingConfigs';
 export { pricingRevisions } from './pricingRevisions';
+export { storageUsageCounters } from './storageUsageCounters';

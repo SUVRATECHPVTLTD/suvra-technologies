@@ -12,6 +12,7 @@ import { FAQAccordion } from '../components/ui/FAQAccordion';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/FeedbackStates';
 import { AnimatedHeading } from '../components/ui/MotionPrimitives';
 import { SeoHead } from '../components/ui/SeoHead';
+import { VerifiedCmsMedia } from '../components/ui/VerifiedCmsMedia';
 import { SITE_CONFIG } from '../config/site';
 import { usePublicArticles } from '../context/PublicContentContext';
 import { GENERAL_FAQS, getArticleBySlug } from '../data/company';
@@ -326,6 +327,15 @@ function BlogDetailView({
           <p className="mt-4 text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed">
             {article.summary}
           </p>
+
+          <VerifiedCmsMedia
+            media={article.media}
+            fallbackAlt={`${article.title} cover image`}
+            showCaption
+            className="mt-8"
+            aspectClassName="max-h-[420px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+            imgClassName="w-full h-full object-cover"
+          />
 
           <div className="mt-10 pt-8 border-t border-[var(--border-subtle)] space-y-8">
             {article.sections.map((section) => (

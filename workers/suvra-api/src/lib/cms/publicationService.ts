@@ -12,6 +12,7 @@ import {
   isBillingIntervalCompatible,
   isPricingValueConsistent,
 } from './contentValidation';
+import { validateMediaAssetForCmsBinding } from '../media/cmsMediaBinding';
 import type { BillingInterval, PricingType, ProjectClassification } from '../../db/constants';
 
 export interface AuditActorContext {
@@ -405,10 +406,10 @@ export function createPublicationService(d1: D1Database, _db: SuvraDatabase) {
 
       const rev = await d1
         .prepare(
-          'SELECT id, revision_number, review_status FROM cms_article_revisions WHERE id = ? AND article_id = ? LIMIT 1'
+          'SELECT id, revision_number, review_status, media_asset_id FROM cms_article_revisions WHERE id = ? AND article_id = ? LIMIT 1'
         )
         .bind(params.revisionId, params.articleId)
-        .first<{ id: string; revision_number: number; review_status: string }>();
+        .first<{ id: string; revision_number: number; review_status: string; media_asset_id: string | null }>();
 
       if (!rev) {
         return { ok: false, code: 'NOT_FOUND', message: 'Target article revision was not found.' };
@@ -419,6 +420,15 @@ export function createPublicationService(d1: D1Database, _db: SuvraDatabase) {
           code: 'PRECONDITION_FAILED',
           message: 'Only explicitly approved article revisions can be published.',
         };
+      }
+
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: rev.media_asset_id,
+        stage: 'publish',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
       }
 
       const updateStmt = d1
@@ -438,6 +448,17 @@ export function createPublicationService(d1: D1Database, _db: SuvraDatabase) {
              AND EXISTS (
                SELECT 1 FROM cms_article_revisions
                WHERE id = ? AND article_id = ? AND review_status = 'approved'
+             )
+             AND (
+               ? IS NULL
+               OR EXISTS (
+                 SELECT 1 FROM media_assets
+                 WHERE id = ?
+                   AND bucket_scope = 'public_cms'
+                   AND lifecycle_status = 'approved'
+                   AND validation_status = 'passed'
+                   AND screening_status IN ('passed_synthetic_local', 'passed_external')
+               )
              )`
         )
         .bind(
@@ -449,7 +470,9 @@ export function createPublicationService(d1: D1Database, _db: SuvraDatabase) {
           params.articleId,
           params.expectedVersion,
           rev.id,
-          params.articleId
+          params.articleId,
+          rev.media_asset_id,
+          rev.media_asset_id
         );
 
       const auditStmt = buildConditionalAuditInsertStatement(
@@ -550,7 +573,7 @@ export function createPublicationService(d1: D1Database, _db: SuvraDatabase) {
 
       const rev = await d1
         .prepare(
-          'SELECT id, revision_number, display_label, review_status, client_authorization_id FROM cms_case_study_revisions WHERE id = ? AND case_study_id = ? LIMIT 1'
+          'SELECT id, revision_number, display_label, review_status, client_authorization_id, media_asset_id FROM cms_case_study_revisions WHERE id = ? AND case_study_id = ? LIMIT 1'
         )
         .bind(params.revisionId, params.caseStudyId)
         .first<{
@@ -559,6 +582,7 @@ export function createPublicationService(d1: D1Database, _db: SuvraDatabase) {
           display_label: string;
           review_status: string;
           client_authorization_id: string | null;
+          media_asset_id: string | null;
         }>();
 
       if (!rev) {
@@ -570,6 +594,15 @@ export function createPublicationService(d1: D1Database, _db: SuvraDatabase) {
           code: 'PRECONDITION_FAILED',
           message: 'Only explicitly approved case study revisions can be published.',
         };
+      }
+
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: rev.media_asset_id,
+        stage: 'publish',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
       }
 
       // Concept demonstrations must retain explicit concept/blueprint labels and never pose as client projects.
@@ -637,6 +670,8 @@ export function createPublicationService(d1: D1Database, _db: SuvraDatabase) {
         params.expectedVersion,
         rev.id,
         params.caseStudyId,
+        rev.media_asset_id,
+        rev.media_asset_id,
       ];
       if (parent.project_classification === 'authorized_client_project' || parent.is_concept === 0) {
         baseBindings.push(rev.client_authorization_id, params.caseStudyId, nowIso);
@@ -659,6 +694,17 @@ export function createPublicationService(d1: D1Database, _db: SuvraDatabase) {
              AND EXISTS (
                SELECT 1 FROM cms_case_study_revisions
                WHERE id = ? AND case_study_id = ? AND review_status = 'approved'
+             )
+             AND (
+               ? IS NULL
+               OR EXISTS (
+                 SELECT 1 FROM media_assets
+                 WHERE id = ?
+                   AND bucket_scope = 'public_cms'
+                   AND lifecycle_status = 'approved'
+                   AND validation_status = 'passed'
+                   AND screening_status IN ('passed_synthetic_local', 'passed_external')
+               )
              )
              ${authExistsCondition}`
         )

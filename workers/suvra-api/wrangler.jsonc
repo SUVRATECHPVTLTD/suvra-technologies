@@ -19,19 +19,43 @@
       "migrations_table": "d1_migrations"
     }
   ],
+  // Local-only R2 emulation bindings (Miniflare / wrangler dev --local).
+  // Never provision remote buckets here — staging/production declare explicit empty arrays.
+  "r2_buckets": [
+    {
+      "binding": "PUBLIC_MEDIA_BUCKET",
+      "bucket_name": "suvra-public-media-local"
+    },
+    {
+      "binding": "PRIVATE_ATTACHMENTS_BUCKET",
+      "bucket_name": "suvra-private-attachments-local"
+    }
+  ],
   "vars": {
     "APP_ENV": "local",
     "APP_NAME": "suvra-api",
-    "APP_VERSION": "0.5.0-b05",
+    "APP_VERSION": "0.6.0-b06",
     "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
     "ADMIN_ALLOWED_ORIGINS": "http://localhost:3000",
     "ENABLE_ASSISTANT_AI": "false",
     "ENABLE_ENQUIRY_INTAKE": "false",
     "ENABLE_PUBLIC_CMS_API": "false",
     "ENABLE_PRICING_PUBLICATION": "false",
+    "ENABLE_MEDIA_STORAGE": "false",
+    "ENABLE_PUBLIC_MEDIA_DELIVERY": "false",
+    "ENABLE_PRIVATE_ATTACHMENTS": "false",
     "ENQUIRY_PROCESSING_BASIS": "consent",
     "ALLOWED_PRIVACY_NOTICE_VERSIONS": "b04-local-test-v1,v0.2.0-local-test",
     "MAX_BODY_BYTES": "65536",
+    "MAX_IMAGE_UPLOAD_BYTES": "5242880",
+    "MAX_PRIVATE_DOC_BYTES": "10485760",
+    "MAX_PUBLIC_MEDIA_BUCKET_BYTES": "1073741824",
+    "MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES": "2147483648",
+    "MAX_PENDING_MEDIA_UPLOADS": "20",
+    "MEDIA_UPLOAD_TOKEN_TTL_SECONDS": "120",
+    "MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS": "60",
+    "MEDIA_STORAGE_TIER_POLICY": "standard_only",
+    "MEDIA_SCREENING_MODE": "synthetic_local",
     "ENFORCE_TURNSTILE": "false",
     "ENABLE_DEV_TURNSTILE_BYPASS": "true",
     "ENFORCE_ZERO_TRUST": "false",
@@ -40,21 +64,34 @@
   "env": {
     "staging": {
       "name": "suvra-api-staging",
-      // Isolated: no local D1 database inherited; remote staging D1 binding provisioned only after compliance gate approval.
+      // Isolated: no local D1/R2 inherited; remote bindings provisioned only after compliance gate approval.
       "d1_databases": [],
+      "r2_buckets": [],
       "vars": {
         "APP_ENV": "staging",
         "APP_NAME": "suvra-api",
-        "APP_VERSION": "0.5.0-b05",
+        "APP_VERSION": "0.6.0-b06",
         "ALLOWED_ORIGINS": "",
         "ADMIN_ALLOWED_ORIGINS": "",
         "ENABLE_ASSISTANT_AI": "false",
         "ENABLE_ENQUIRY_INTAKE": "false",
         "ENABLE_PUBLIC_CMS_API": "false",
         "ENABLE_PRICING_PUBLICATION": "false",
+        "ENABLE_MEDIA_STORAGE": "false",
+        "ENABLE_PUBLIC_MEDIA_DELIVERY": "false",
+        "ENABLE_PRIVATE_ATTACHMENTS": "false",
         "ENQUIRY_PROCESSING_BASIS": "consent",
         "ALLOWED_PRIVACY_NOTICE_VERSIONS": "",
         "MAX_BODY_BYTES": "65536",
+        "MAX_IMAGE_UPLOAD_BYTES": "5242880",
+        "MAX_PRIVATE_DOC_BYTES": "10485760",
+        "MAX_PUBLIC_MEDIA_BUCKET_BYTES": "1073741824",
+        "MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES": "2147483648",
+        "MAX_PENDING_MEDIA_UPLOADS": "20",
+        "MEDIA_UPLOAD_TOKEN_TTL_SECONDS": "120",
+        "MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS": "60",
+        "MEDIA_STORAGE_TIER_POLICY": "standard_only",
+        "MEDIA_SCREENING_MODE": "fail_closed_unconfigured",
         "ENFORCE_TURNSTILE": "true",
         "ENABLE_DEV_TURNSTILE_BYPASS": "false",
         "ENFORCE_ZERO_TRUST": "true",
@@ -63,21 +100,34 @@
     },
     "production": {
       "name": "suvra-api-prod",
-      // Isolated: no local D1 database inherited; remote production D1 binding provisioned only after compliance gate approval.
+      // Isolated: no local D1/R2 inherited; remote bindings provisioned only after compliance gate approval.
       "d1_databases": [],
+      "r2_buckets": [],
       "vars": {
         "APP_ENV": "production",
         "APP_NAME": "suvra-api",
-        "APP_VERSION": "0.5.0-b05",
+        "APP_VERSION": "0.6.0-b06",
         "ALLOWED_ORIGINS": "",
         "ADMIN_ALLOWED_ORIGINS": "",
         "ENABLE_ASSISTANT_AI": "false",
         "ENABLE_ENQUIRY_INTAKE": "false",
         "ENABLE_PUBLIC_CMS_API": "false",
         "ENABLE_PRICING_PUBLICATION": "false",
+        "ENABLE_MEDIA_STORAGE": "false",
+        "ENABLE_PUBLIC_MEDIA_DELIVERY": "false",
+        "ENABLE_PRIVATE_ATTACHMENTS": "false",
         "ENQUIRY_PROCESSING_BASIS": "consent",
         "ALLOWED_PRIVACY_NOTICE_VERSIONS": "",
         "MAX_BODY_BYTES": "65536",
+        "MAX_IMAGE_UPLOAD_BYTES": "5242880",
+        "MAX_PRIVATE_DOC_BYTES": "10485760",
+        "MAX_PUBLIC_MEDIA_BUCKET_BYTES": "1073741824",
+        "MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES": "2147483648",
+        "MAX_PENDING_MEDIA_UPLOADS": "20",
+        "MEDIA_UPLOAD_TOKEN_TTL_SECONDS": "120",
+        "MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS": "60",
+        "MEDIA_STORAGE_TIER_POLICY": "standard_only",
+        "MEDIA_SCREENING_MODE": "fail_closed_unconfigured",
         "ENFORCE_TURNSTILE": "true",
         "ENABLE_DEV_TURNSTILE_BYPASS": "false",
         "ENFORCE_ZERO_TRUST": "true",
@@ -85,10 +135,9 @@
       }
     }
   }
-  // Future Bindings (Deferred to B06+ — NOT provisioned in B05):
-  // "r2_buckets": [{ "binding": "MEDIA_BUCKET", "bucket_name": "suvra-public-media" }],
+  // Future Bindings (Deferred to B07+ — NOT provisioned in B06):
   // "ai": { "binding": "AI" }
   // Rate Limiting binding (`RATE_LIMITER`) & Secrets configured per staging/production deploy rules:
   // TURNSTILE_SECRET_KEY, CLOUDFLARE_ACCESS_AUD, CLOUDFLARE_ACCESS_TEAM_DOMAIN,
-  // ADMIN_OWNER_EMAILS, ADMIN_EDITOR_EMAILS, IP_HASH_SALT
+  // ADMIN_OWNER_EMAILS, ADMIN_EDITOR_EMAILS, IP_HASH_SALT, MEDIA_SIGNING_SECRET
 }

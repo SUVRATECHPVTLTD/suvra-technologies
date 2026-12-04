@@ -182,6 +182,106 @@ export interface ApiResult<T> {
   uncertainDelivery?: boolean;
 }
 
+export type MediaBucketScope = 'public_cms' | 'private_attachments';
+
+export type MediaCategory =
+  | 'cms_article_cover'
+  | 'cms_case_study_visual'
+  | 'cms_portfolio_asset'
+  | 'client_authorization_evidence'
+  | 'private_client_attachment'
+  | 'private_admin_document';
+
+export type MediaLifecycleStatus =
+  | 'quarantined'
+  | 'validated'
+  | 'in_review'
+  | 'approved'
+  | 'rejected'
+  | 'withdrawn'
+  | 'delete_pending'
+  | 'deleted';
+
+export interface PublicSafeMediaProjection {
+  assetId: string;
+  url: string;
+  mimeType: string;
+  width: number | null;
+  height: number | null;
+  altText: string | null;
+  caption: string | null;
+}
+
+export interface AdminSafeMediaSummary {
+  id: string;
+  bucketScope: MediaBucketScope;
+  category: MediaCategory;
+  storageTier: 'standard';
+  objectKey: string;
+  originalFilenameSanitized: string;
+  declaredMimeType: string;
+  sniffedMimeType: string | null;
+  fileExtension: string;
+  byteSize: number;
+  sha256: string | null;
+  width: number | null;
+  height: number | null;
+  altText: string | null;
+  caption: string | null;
+  lifecycleStatus: MediaLifecycleStatus;
+  validationStatus: string;
+  screeningStatus: string;
+  screeningProvider: string | null;
+  isClientAuthorizedProject: boolean;
+  clientAuthorizationId: string | null;
+  linkedResourceType: string | null;
+  linkedResourceId: string | null;
+  legalHold: boolean;
+  retentionUntil: string | null;
+  version: number;
+  createdByActor: string;
+  submittedByActor: string | null;
+  submittedAt: string | null;
+  approvedByActor: string | null;
+  approvedAt: string | null;
+  withdrawnByActor: string | null;
+  withdrawnAt: string | null;
+  withdrawalReason: string | null;
+  deletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  publicDeliveryUrl: string | null;
+}
+
+export interface MediaUploadInitiationResult {
+  uploadId: string;
+  assetId: string;
+  bucketScope: MediaBucketScope;
+  category: MediaCategory;
+  uploadUrl: string;
+  uploadToken: string;
+  expiresAt: string;
+  declaredMaxBytes: number;
+}
+
+export interface MediaDownloadTokenResult {
+  assetId: string;
+  downloadUrl: string;
+  downloadToken: string;
+  expiresAt: string;
+  expiresInSeconds: number;
+}
+
+export interface MediaReconciliationReport {
+  dryRun: boolean;
+  scannedUploadSessions: number;
+  expiredUploadSessions: number;
+  reconciledBuckets: number;
+  orphanQuarantineObjectsRemoved: number;
+  deletePendingCleaned: number;
+  completedAt: string;
+}
+
 export interface PublicArticleSummary {
   slug: string;
   title: string;
@@ -189,6 +289,8 @@ export interface PublicArticleSummary {
   readTime: string;
   summary: string;
   sectionsPreview?: string[];
+  mediaAssetId?: string | null;
+  media?: PublicSafeMediaProjection | null;
   publishedAt: string | null;
   updatedAt: string;
 }
@@ -216,6 +318,8 @@ export interface PublicCaseStudySummary {
   isConcept: boolean;
   summary: string;
   stack: string[];
+  mediaAssetId?: string | null;
+  media?: PublicSafeMediaProjection | null;
   publishedAt: string | null;
   updatedAt: string;
 }

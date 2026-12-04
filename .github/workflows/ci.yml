@@ -42,11 +42,11 @@ jobs:
             echo "ERROR: Forbidden copy pattern found in production JS bundle!"
             exit 1
           fi
-          if grep -rnE "TURNSTILE_SECRET_KEY|CLOUDFLARE_ACCESS_AUD|suvra-api|ENABLE_ENQUIRY_INTAKE|ENABLE_PUBLIC_CMS_API|ENABLE_PRICING_PUBLICATION" dist/assets/*.js; then
+          if grep -rnE "TURNSTILE_SECRET_KEY|CLOUDFLARE_ACCESS_AUD|suvra-api|ENABLE_ENQUIRY_INTAKE|ENABLE_PUBLIC_CMS_API|ENABLE_PRICING_PUBLICATION|ENABLE_MEDIA_STORAGE|ENABLE_PUBLIC_MEDIA_DELIVERY|ENABLE_PRIVATE_ATTACHMENTS|MEDIA_SIGNING_SECRET|PRIVATE_ATTACHMENTS_BUCKET" dist/assets/*.js; then
             echo "ERROR: Backend-only configuration identifier leaked into frontend JS bundle!"
             exit 1
           fi
-          if grep -rnE "VITE_ENABLE_CMS_API=\"true\"|VITE_ENABLE_PRICING_API=\"true\"|VITE_ENABLE_ENQUIRY_API=\"true\"" .env.example; then
+          if grep -rnE "VITE_ENABLE_CMS_API=\"true\"|VITE_ENABLE_PRICING_API=\"true\"|VITE_ENABLE_ENQUIRY_API=\"true\"|VITE_ENABLE_MEDIA_API=\"true\"" .env.example; then
             echo "ERROR: Activation flag must default to false in .env.example!"
             exit 1
           fi
@@ -84,7 +84,7 @@ jobs:
 
       - name: Verify no static secrets in wrangler.jsonc
         run: |
-          if grep -rnE "TURNSTILE_SECRET_KEY\s*[\"']\s*:\s*[\"'][^\"']+[\"']" workers/suvra-api/wrangler.jsonc; then
+          if grep -rnE "(TURNSTILE_SECRET_KEY|MEDIA_SIGNING_SECRET)\s*[\"']\s*:\s*[\"'][^\"']+[\"']" workers/suvra-api/wrangler.jsonc; then
             echo "ERROR: Secret literal found in wrangler.jsonc!"
             exit 1
           fi
@@ -98,7 +98,7 @@ jobs:
       - name: Worker TypeScript typecheck
         run: bun run --cwd workers/suvra-api typecheck
 
-      - name: Verify local D1 migrations (0000-0002) apply cleanly and idempotently
+      - name: Verify local D1 migrations (0000-0003) apply cleanly and idempotently
         run: |
           bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
           bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
@@ -108,11 +108,11 @@ jobs:
           bun run --cwd workers/suvra-api db:seed:local
           bun run --cwd workers/suvra-api db:seed:local
 
-      - name: Run Worker B01-B05 security, D1, enquiry, CMS & pricing tests
+      - name: Run Worker B01-B06 security, D1, enquiry, CMS, pricing & R2 media tests
         run: bun run --cwd workers/suvra-api test
 
-      - name: Run dedicated B05 pricing confidentiality & CMS workflow transaction checks
-        run: bun run --cwd workers/suvra-api test tests/b05-pricing.test.ts tests/b05-cms.test.ts tests/b05-security-transactions.test.ts
+      - name: Run dedicated B05 and B06 confidentiality, R2 quarantine, and workflow checks
+        run: bun run --cwd workers/suvra-api test tests/b05-pricing.test.ts tests/b05-cms.test.ts tests/b05-security-transactions.test.ts tests/b06-storage.test.ts tests/b06-validation-quarantine.test.ts tests/b06-auth-download.test.ts tests/b06-cms-lifecycle.test.ts
 
       - name: Audit Worker production runtime dependencies (strict) and report dev advisories
         run: |

@@ -12,8 +12,11 @@ import type {
   enquiries,
   enquiryNotifications,
   idempotencyKeys,
+  mediaAssets,
+  mediaUploadSessions,
   pricingConfigs,
   pricingRevisions,
+  storageUsageCounters,
 } from './schema';
 
 export type EnquiryRow = InferSelectModel<typeof enquiries>;
@@ -113,6 +116,16 @@ export interface ArticleSectionBlock {
   body: string[];
 }
 
+export interface PublicSafeMediaProjection {
+  assetId: string;
+  url: string;
+  mimeType: string;
+  width: number | null;
+  height: number | null;
+  altText: string | null;
+  caption: string | null;
+}
+
 export interface PublicSafeArticleListItem {
   slug: string;
   title: string;
@@ -120,6 +133,8 @@ export interface PublicSafeArticleListItem {
   summary: string;
   readTime: string;
   authorAttribution: string;
+  mediaAssetId: string | null;
+  media: PublicSafeMediaProjection | null;
   publishedAt: string;
   updatedAt: string;
   canonicalPath: string;
@@ -152,6 +167,8 @@ export interface PublicSafeCaseStudyListItem {
   label: string;
   summary: string;
   stack: string[];
+  mediaAssetId: string | null;
+  media: PublicSafeMediaProjection | null;
   publishedAt: string;
   updatedAt: string;
   canonicalPath: string;
@@ -166,6 +183,56 @@ export interface PublicSafeCaseStudyDetail extends PublicSafeCaseStudyListItem {
   intendedOutcomes: string[];
   mediaRef: string | null;
   noindex: boolean;
+}
+
+export type MediaAssetRow = InferSelectModel<typeof mediaAssets>;
+export type NewMediaAssetRow = InferInsertModel<typeof mediaAssets>;
+
+export type MediaUploadSessionRow = InferSelectModel<typeof mediaUploadSessions>;
+export type NewMediaUploadSessionRow = InferInsertModel<typeof mediaUploadSessions>;
+
+export type StorageUsageCounterRow = InferSelectModel<typeof storageUsageCounters>;
+export type NewStorageUsageCounterRow = InferInsertModel<typeof storageUsageCounters>;
+
+export interface AdminSafeMediaSummary {
+  id: string;
+  bucketScope: string;
+  category: string;
+  storageTier: string;
+  objectKey: string;
+  originalFilenameSanitized: string;
+  declaredMimeType: string;
+  sniffedMimeType: string | null;
+  fileExtension: string;
+  byteSize: number;
+  sha256: string | null;
+  width: number | null;
+  height: number | null;
+  altText: string | null;
+  caption: string | null;
+  lifecycleStatus: string;
+  validationStatus: string;
+  screeningStatus: string;
+  screeningProvider: string | null;
+  isClientAuthorizedProject: boolean;
+  clientAuthorizationId: string | null;
+  linkedResourceType: string | null;
+  linkedResourceId: string | null;
+  legalHold: boolean;
+  retentionUntil: string | null;
+  version: number;
+  createdByActor: string;
+  submittedByActor: string | null;
+  submittedAt: string | null;
+  approvedByActor: string | null;
+  approvedAt: string | null;
+  withdrawnByActor: string | null;
+  withdrawnAt: string | null;
+  withdrawalReason: string | null;
+  deletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  publicDeliveryUrl: string | null;
 }
 
 export type AdminIdentityRow = InferSelectModel<typeof adminIdentities>;

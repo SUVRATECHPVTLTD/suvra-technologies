@@ -1,5 +1,5 @@
 const SENSITIVE_KEY_PATTERN =
-  /^(authorization|cookie|set-cookie|cf-access-jwt-assertion|cf_authorization|turnstiletoken|password|secret|token|apikey|api_key|fullname|email|phone|mobile|whatsapp|projectdescription|description|message|body|rawbody|env|bindings|salt|ip|clientip|remoteip|query|payload|startingprice|internalnotes|internalevidenceref|rejectedreason|approvalnote|changesummary|publishedsnapshot|sections|implementation|intendedoutcomes|challenge|approach|summary)$/i;
+  /^(authorization|cookie|set-cookie|cf-access-jwt-assertion|cf_authorization|turnstiletoken|password|secret|token|uploadtoken|downloadtoken|mediasigningsecret|apikey|api_key|fullname|email|phone|mobile|whatsapp|projectdescription|description|message|body|rawbody|env|bindings|salt|ip|clientip|remoteip|query|payload|startingprice|internalnotes|internalevidenceref|rejectedreason|approvalnote|changesummary|publishedsnapshot|sections|implementation|intendedoutcomes|challenge|approach|summary|objectkey|quarantinekey|originalfilename|attachmentkey|privatekey)$/i;
 
 const JWT_LIKE_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g;
 const EMAIL_LIKE_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;

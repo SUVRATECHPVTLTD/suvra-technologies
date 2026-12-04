@@ -89,6 +89,13 @@ export const SafeMediaRefSchema = z
   .nullable()
   .optional();
 
+export const MediaAssetIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z0-9-]{8,64}$/, 'Media asset ID must be 8-64 alphanumeric or hyphen characters.')
+  .nullable()
+  .optional();
+
 export function deriveArticleCanonicalPath(slug: string): string {
   return `/blog/${slug}`;
 }
@@ -208,6 +215,7 @@ export const ArticleDraftPayloadSchema = z
       .max(15, 'Article cannot exceed 15 sections.'),
     relatedSlugs: z.array(SlugFieldSchema).max(6, 'Maximum 6 related slugs allowed.').default([]),
     mediaRef: SafeMediaRefSchema,
+    mediaAssetId: MediaAssetIdSchema,
     seoTitle: SafeTextField('SEO title', 5, 160),
     seoDescription: SafeTextField('SEO description', 20, 320),
     noindex: z.boolean().default(false),
@@ -244,6 +252,7 @@ export const CaseStudyDraftPayloadSchema = z
       .min(1, 'At least one technology stack tag is required.')
       .max(15, 'Maximum 15 technology tags allowed.'),
     mediaRef: SafeMediaRefSchema,
+    mediaAssetId: MediaAssetIdSchema,
     clientAuthorizationId: z.string().trim().min(8).max(64).nullable().optional(),
     seoTitle: SafeTextField('SEO title', 5, 160),
     seoDescription: SafeTextField('SEO description', 20, 320),

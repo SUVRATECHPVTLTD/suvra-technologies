@@ -39,23 +39,24 @@
 
 ---
 
-## 4. R2 Object Storage & Media Security
+## 4. R2 Object Storage & Media Security (`Implemented Locally in B06`)
 
-- **Allowlisted MIME & Byte Limits**: Presigned uploads verify `Content-Type` against `['image/png', 'image/jpeg', 'image/webp', 'application/pdf']` and cap upload `Content-Length <= 5 MB` (verified again on upload completion).
-- **No Scriptable Uploads**: Never allow `.svg`, `.html`, `.js`, or `.xml` uploads from user/enquiry attachments into public buckets (prevents stored XSS on asset origins).
-- **Private Attachment Isolation**: Client attachments go exclusively to `suvra-private-attachments` with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, served via `60s` signed URLs only to authenticated `owner`/`editor` admins.
+- **Two-Bucket Scope & MIME Separation**: `PUBLIC_MEDIA_BUCKET` (`public_cms`) accepts only `['image/png', 'image/jpeg', 'image/webp']` (`MAX_IMAGE_UPLOAD_BYTES` default/cap `5 MiB`); `PRIVATE_ATTACHMENTS_BUCKET` (`private_attachments`) permits `['image/png', 'image/jpeg', 'image/webp', 'application/pdf']` (`MAX_PRIVATE_DOC_BYTES` default/cap `10 MiB`). SVG, XML, HTML, scripts, executables (`MZ`, `ELF`), and ZIP/Office (`PK\x03\x04`) payloads are rejected cleanly.
+- **Quarantine-First Pipeline & Structural Validation**: Three-step Worker-controlled flow (`POST /uploads` -> `PUT /uploads/:id/content` with `X-Upload-Token` -> `POST /uploads/:id/complete`). Rejects compression bombs (`Content-Encoding`), verifies SHA-256 checksums, validates magic bytes + dimensions (`<= 4096x4096`, `<= 16,777,216` px), and blocks active PDF keywords (`/JavaScript`, `/JS`, `/OpenAction`, `/Launch`, `/RichMedia`, `/EmbeddedFile`). *(Honest B06 Boundary: Full pixel re-encoding and automated EXIF/metadata stripping are not performed locally yet.)*
+- **Fail-Closed Malware Screening**: `synthetic_local` mode is restricted strictly to `APP_ENV="local"`; `staging` and `production` default to `fail_closed_unconfigured` and reject media activation until an external screening provider is connected.
+- **Private Attachment Isolation**: Private attachments are never served on `/api/media/*` (`404`), remain Owner-only in `/api/admin/media*`, and stream with `Content-Disposition: attachment` + `X-Content-Type-Options: nosniff` behind short-lived (`60s`) HMAC download tokens (`X-Download-Token`).
 
 ---
 
 ## 5. Edge Security Headers, CORS & Audit Logging
 
-- **Strict CORS & Cache Control**: Worker middleware responds with `Access-Control-Allow-Origin` matching only exact configured frontend origins (`ALLOWED_ORIGINS` for public endpoints; `ADMIN_ALLOWED_ORIGINS` for `/api/admin/*`) and enforces `Cache-Control: no-store` on `/api/admin/*`, `/api/pricing*`, `/api/articles*`, `/api/case-studies*`, and `/api/enquiries*` so unpublished/withdrawn pricing or CMS revisions are never cached at CDN or browser layers.
+- **Strict CORS, CORP & Cache Control**: Worker middleware responds with `Access-Control-Allow-Origin` matching only exact configured frontend origins (`ALLOWED_ORIGINS` for public endpoints; `ADMIN_ALLOWED_ORIGINS` for `/api/admin/*`) and enforces `Cache-Control: no-store` on `/api/admin/*`, `/api/pricing*`, `/api/articles*`, `/api/case-studies*`, `/api/media*`, and `/api/enquiries*`. Public verified image streams on `GET/HEAD /api/media/:assetId` emit `Cross-Origin-Resource-Policy: cross-origin`, while all JSON APIs, error responses, and private downloads emit `Cross-Origin-Resource-Policy: same-site`.
 - **Production Security Headers (`public/_headers` + Worker)**:
   - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (enable after full custom domain HTTPS verification)
   - `X-Content-Type-Options: nosniff`
   - `X-Frame-Options: SAMEORIGIN` (and `frame-ancestors 'self'` in CSP)
   - `Referrer-Policy: strict-origin-when-cross-origin`
   - `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()`
-  - Production `Content-Security-Policy` restricting `script-src 'self' https://challenges.cloudflare.com`, `connect-src 'self' <api-origin> https://challenges.cloudflare.com`, `img-src 'self' data: <r2-public-origin>`, `style-src 'self' 'unsafe-inline'` (or nonce-based if SSR added).
-- **Immutable Audit Trail**: Every admin mutation and governance action appends sanitized records to `audit_logs` (`actor_identity_id`, `actor_email_masked`, `actor_role`, `event_type`, `target_category`, `target_id`, `created_at`).
-- **Key Rotation Cadence**: Rotate `TURNSTILE_SECRET_KEY`, `IP_HASH_SALT`, backup encryption keys, and webhook tokens every `180 days` or immediately upon team access change.
+  - Production `Content-Security-Policy` restricting `script-src 'self' https://challenges.cloudflare.com`, `connect-src 'self' <api-origin> https://challenges.cloudflare.com`, `img-src 'self' data: <api-origin> <r2-public-origin>`, `style-src 'self' 'unsafe-inline'` (or nonce-based if SSR added).
+- **Immutable Audit Trail**: Every admin mutation, media quarantine/withdrawal/download, and governance action appends sanitized records to `audit_logs` (`actor_identity_id`, `actor_email_masked`, `actor_role`, `event_type`, `target_category`, `target_id`, `created_at`).
+- **Key Rotation Cadence**: Rotate `TURNSTILE_SECRET_KEY`, `MEDIA_SIGNING_SECRET`, `IP_HASH_SALT`, backup encryption keys, and webhook tokens every `180 days` or immediately upon team access change.

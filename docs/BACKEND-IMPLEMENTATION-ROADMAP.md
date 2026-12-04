@@ -24,10 +24,12 @@
    - **Phase B03 (Completed Locally)**: Implemented local Cloudflare D1 + Drizzle ORM (`7` tables, SQL migrations, repeatable baseline seed of `14` unpublished INR services + `assistant_config` kill-switch OFF singleton, repositories, privacy retention helpers, atomic `D1IdempotencyAdapter`, `D1SecurityAuditSink`, `GET /api/ready`, and live `databaseState`).
    - **Phase B04 (Completed Locally — Intake Disabled by Default)**: Added SQL migration `0001`, `enquiry_notifications` outbox (`8` total D1 tables), `POST /api/enquiries` & `POST /api/contact` with `D1EnquiryTransactionService` (`reservation_token` fencing + atomic 4-statement `db.batch`), Crockford Base32 reference codes, `NoopLocalTestNotificationAdapter`, protected admin lead management (`GET /api/admin/enquiries`, `GET /api/admin/enquiries/:id`, `PATCH /api/admin/enquiries/:id/status`), and explicit-flag frontend integration (`VITE_ENABLE_ENQUIRY_API="false"` / `ENABLE_ENQUIRY_INTAKE="false"` by default).
    - **Phase B05 (Completed Locally — Public Activation Flags Disabled by Default)**: Added SQL migration `0002_complex_silk_fever.sql` (`14` total D1 tables including `pricing_revisions`, `cms_articles`, `cms_article_revisions`, `cms_case_studies`, `cms_case_study_revisions`, `client_authorizations`), immutable draft/review/approve/publish/unpublish/restore workflows, client authorization revocation auto-unpublish, Owner/Editor RBAC extensions, `GET /api/pricing*`, `GET /api/articles*`, `GET /api/case-studies*`, `GET /api/admin/audit-logs`, and opt-in frontend integration (`VITE_ENABLE_CMS_API="false"`, `VITE_ENABLE_PRICING_API="false"` by default).
+   - **Phase B06 (Completed Locally — Public/Media Flags Disabled by Default)**: Added SQL migration `0003_funny_big_bertha.sql` (`17` total D1 tables including `media_assets`, `media_upload_sessions`, `storage_usage_counters`, `media_asset_id` CMS foreign keys, and extended `'media'` audit category), local R2 bucket bindings (`PUBLIC_MEDIA_BUCKET`, `PRIVATE_ATTACHMENTS_BUCKET`), quarantine-first three-step uploads, structural magic/dimension validation, `standard_only` tier enforcement, fail-closed `fail_closed_unconfigured` screening outside local dev, gated `GET/HEAD /api/media/:assetId`, Owner-only private downloads & bounded `/reconcile`, and opt-in frontend rendering (`VITE_ENABLE_MEDIA_API="false"` by default).
 2. **Core API Endpoints**:
    - `GET /api/health`, `GET /api/ready` (D1 `SELECT 1` probe), and `GET /api/version` (`B01–B03`)
    - `POST /api/enquiries` & `POST /api/contact` + Admin Lead Triage APIs (`B04` — verified locally; production activation gated on Gate 1 compliance & Founder authorization)
    - `GET /api/pricing*`, `/api/articles*`, `/api/case-studies*` + Admin CMS/Pricing/Audit APIs (`B05` — verified locally with synthetic tests; `14/14` pricing rows remain unpublished `Custom Pricing`)
+   - `GET/HEAD /api/media/:assetId` + `/api/admin/media*` (`B06` — verified locally in Miniflare D1/R2 and Playwright E2E; `0` media rows seeded by default)
 3. **Frontend Staging & Production Deployment Gate**:
    - Turnstile widget slot, inline Privacy Notice, separate consent checkboxes, idempotency key retention, confirmed receipt UI, and opt-in CMS/pricing context are wired cleanly behind `VITE_ENABLE_*` flags (`"false"` default).
    - Connect remote staging D1 (`suvra-d1-staging`) and enable preview flags only after Gate 1 legal sign-off and passing `GET /api/pricing` confidentiality checks (`0` unpublished draft leaks).
@@ -35,15 +37,16 @@
 
 ---
 
-## Milestone 2 — Visual Zero Trust Admin Console & R2 Media (`B06+ Next Phase`)
+## Milestone 2 — Visual Zero Trust Admin Console UI (`B08+ Phase`)
 
-**Goal**: Provide a separate visual Zero Trust Admin workspace consuming the B04/B05 APIs plus R2 media uploads and Workers AI controls.
+**Goal**: Provide a separate visual Zero Trust Admin workspace consuming the B04–B06 APIs.
 
 1. Configure **Cloudflare Zero Trust Access** policy protecting `admin.<domain>` and `/api/admin/*` (`<= 50` free seats).
-2. Build separate authenticated Admin Console UI modules consuming existing B04/B05 endpoints:
+2. Build separate authenticated Admin Console UI modules consuming existing B04–B06 endpoints:
    - **Enquiries Inbox** (status triage & internal notes)
    - **INR Pricing & Revision Manager** (`owner`-only approve/publish toggle `pricingStatus = 'approved'` + `isPublished = true`)
    - **CMS Editorial & Case Study Authorization Manager**
+   - **R2 Media Upload & Governance Manager** (`POST/PUT/POST /api/admin/media/uploads*`, approval/withdraw/reconcile)
    - **Audit Log Viewer** (`GET /api/admin/audit-logs`)
 3. Verify RBAC separation end-to-end across UI and API.
 
@@ -60,11 +63,11 @@
 
 ---
 
-## Milestone 4 — R2 Media CMS, Case Studies & OCI Automated Off-Site Backups
+## Milestone 4 — Remote R2 Provisioning, External Malware Screening & OCI Automated Backups
 
-**Goal**: Add client-authorized media/CMS publishing and resilient encrypted off-site backups.
+**Goal**: Cut over verified B05/B06 CMS & R2 pipelines to remote cloud storage with external AV screening and resilient encrypted off-site backups.
 
-1. Provision Cloudflare R2 (`suvra-public-media` & `suvra-private-attachments` on Standard tier) + `/api/admin/media/presign` (`<= 5 MB`, safe MIME allowlist).
-2. Enable Phase 2 D1 CMS tables (`case_studies` with `client_authorized = 1` gate, `articles`, `ai_knowledge_entries`) and optional `HTMLRewriter` / SSG meta injection for non-JS social crawlers.
+1. Provision remote Cloudflare R2 buckets (`suvra-public-media` & `suvra-private-attachments` on `standard_only` tier), connect external malware screening before setting `MEDIA_SCREENING_MODE="external_webhook"`, and set `MEDIA_SIGNING_SECRET`.
+2. Configure `ai_knowledge_entries` + optional `HTMLRewriter` / SSG meta injection for non-JS social crawlers.
 3. Configure daily Cloudflare Worker Cron exporting encrypted D1 snapshots to **OCI Object Storage (`10 GB` Always Free)** + monthly restore verification drill.
 4. *(Future Optional)* Provision OCI `VM.Standard.A1.Flex` behind `cloudflared` Tunnel only when real heavy async workloads justify compute hosting.

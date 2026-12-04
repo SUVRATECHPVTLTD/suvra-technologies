@@ -8,6 +8,7 @@ import { Container, SectionHeader } from '../components/ui/Container';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/FeedbackStates';
 import { AnimatedHeading } from '../components/ui/MotionPrimitives';
 import { SeoHead } from '../components/ui/SeoHead';
+import { VerifiedCmsMedia } from '../components/ui/VerifiedCmsMedia';
 import { usePublicCaseStudies } from '../context/PublicContentContext';
 import { PRODUCT_DIRECTIONS, getProjectBySlug } from '../data/company';
 import { suvraApi } from '../services/apiClient';
@@ -367,6 +368,15 @@ function CaseStudyDetailView({ project }: { project: PublicCaseStudyDetail }) {
           <p className="mt-4 text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed max-w-3xl">
             {project.summary}
           </p>
+
+          <VerifiedCmsMedia
+            media={project.media}
+            fallbackAlt={`${project.title} showcase visual`}
+            showCaption
+            className="mt-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5"
+            aspectClassName="max-h-[420px] rounded-xl bg-[var(--bg-elevated)]"
+            imgClassName="w-full h-full object-cover"
+          />
 
           <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-8">

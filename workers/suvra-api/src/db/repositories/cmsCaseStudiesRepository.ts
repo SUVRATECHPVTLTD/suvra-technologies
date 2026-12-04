@@ -1,4 +1,5 @@
 import { and, desc, eq, isNull, or, gt } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import type { z } from 'zod';
 import {
   computeContentHash,
@@ -15,6 +16,10 @@ import {
   createPublicationService,
   type AuditActorContext,
 } from '../../lib/cms/publicationService';
+import {
+  buildPublicMediaProjection,
+  validateMediaAssetForCmsBinding,
+} from '../../lib/media/cmsMediaBinding';
 import type { SuvraDatabase } from '../client';
 import {
   type CaseStudyCategory,
@@ -24,6 +29,7 @@ import {
   clientAuthorizations,
   cmsCaseStudies,
   cmsCaseStudyRevisions,
+  mediaAssets,
 } from '../schema';
 import type {
   ClientAuthorizationRow,
@@ -57,6 +63,8 @@ export interface AdminCaseStudyListItem {
 }
 
 export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database) {
+  const mediaClientAuthorizations = alias(clientAuthorizations, 'media_client_auth');
+
   return {
     async listPublicPublished(params?: {
       category?: CaseStudyCategory;
@@ -87,6 +95,19 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
           canonicalPath: cmsCaseStudyRevisions.canonicalPath,
           authStatus: clientAuthorizations.verificationStatus,
           authExpiresAt: clientAuthorizations.expiresAt,
+          mediaId: mediaAssets.id,
+          mediaBucketScope: mediaAssets.bucketScope,
+          mediaLifecycleStatus: mediaAssets.lifecycleStatus,
+          mediaValidationStatus: mediaAssets.validationStatus,
+          mediaScreeningStatus: mediaAssets.screeningStatus,
+          mediaSniffedMimeType: mediaAssets.sniffedMimeType,
+          mediaWidth: mediaAssets.width,
+          mediaHeight: mediaAssets.height,
+          mediaAltText: mediaAssets.altText,
+          mediaCaption: mediaAssets.caption,
+          mediaIsClientAuthorizedProject: mediaAssets.isClientAuthorizedProject,
+          mediaClientAuthStatus: mediaClientAuthorizations.verificationStatus,
+          mediaClientAuthExpiresAt: mediaClientAuthorizations.expiresAt,
         })
         .from(cmsCaseStudies)
         .innerJoin(
@@ -96,6 +117,11 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
         .leftJoin(
           clientAuthorizations,
           eq(clientAuthorizations.id, cmsCaseStudyRevisions.clientAuthorizationId)
+        )
+        .leftJoin(mediaAssets, eq(mediaAssets.id, cmsCaseStudyRevisions.mediaAssetId))
+        .leftJoin(
+          mediaClientAuthorizations,
+          eq(mediaClientAuthorizations.id, mediaAssets.clientAuthorizationId)
         )
         .where(
           and(
@@ -121,26 +147,31 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
 
       const hasMore = rows.length > limit;
       return {
-        items: rows.slice(0, limit).map((row) => ({
-          slug: row.slug,
-          title: row.title,
-          category: row.category,
-          projectClassification: row.projectClassification,
-          isConcept: row.isConcept === 1,
-          label:
-            row.isConcept === 1
-              ? row.displayLabel === 'Architecture Blueprint'
-                ? 'Architecture Blueprint'
-                : 'Concept Demonstration'
-              : 'Authorized Client Project',
-          summary: row.summary,
-          stack: JSON.parse(row.stackJson) as string[],
-          publishedAt: row.publishedAt ?? row.updatedAt,
-          updatedAt: row.updatedAt,
-          canonicalPath: row.canonicalPath,
-          seoTitle: row.seoTitle,
-          seoDescription: row.seoDescription,
-        })),
+        items: rows.slice(0, limit).map((row) => {
+          const media = buildPublicMediaProjection(row, nowIso);
+          return {
+            slug: row.slug,
+            title: row.title,
+            category: row.category,
+            projectClassification: row.projectClassification,
+            isConcept: row.isConcept === 1,
+            label:
+              row.isConcept === 1
+                ? row.displayLabel === 'Architecture Blueprint'
+                  ? 'Architecture Blueprint'
+                  : 'Concept Demonstration'
+                : 'Authorized Client Project',
+            summary: row.summary,
+            stack: JSON.parse(row.stackJson) as string[],
+            mediaAssetId: media ? media.assetId : null,
+            media,
+            publishedAt: row.publishedAt ?? row.updatedAt,
+            updatedAt: row.updatedAt,
+            canonicalPath: row.canonicalPath,
+            seoTitle: row.seoTitle,
+            seoDescription: row.seoDescription,
+          };
+        }),
         limit,
         offset,
         hasMore,
@@ -172,6 +203,19 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
           seoDescription: cmsCaseStudyRevisions.seoDescription,
           canonicalPath: cmsCaseStudyRevisions.canonicalPath,
           noindex: cmsCaseStudyRevisions.noindex,
+          mediaId: mediaAssets.id,
+          mediaBucketScope: mediaAssets.bucketScope,
+          mediaLifecycleStatus: mediaAssets.lifecycleStatus,
+          mediaValidationStatus: mediaAssets.validationStatus,
+          mediaScreeningStatus: mediaAssets.screeningStatus,
+          mediaSniffedMimeType: mediaAssets.sniffedMimeType,
+          mediaWidth: mediaAssets.width,
+          mediaHeight: mediaAssets.height,
+          mediaAltText: mediaAssets.altText,
+          mediaCaption: mediaAssets.caption,
+          mediaIsClientAuthorizedProject: mediaAssets.isClientAuthorizedProject,
+          mediaClientAuthStatus: mediaClientAuthorizations.verificationStatus,
+          mediaClientAuthExpiresAt: mediaClientAuthorizations.expiresAt,
         })
         .from(cmsCaseStudies)
         .innerJoin(
@@ -181,6 +225,11 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
         .leftJoin(
           clientAuthorizations,
           eq(clientAuthorizations.id, cmsCaseStudyRevisions.clientAuthorizationId)
+        )
+        .leftJoin(mediaAssets, eq(mediaAssets.id, cmsCaseStudyRevisions.mediaAssetId))
+        .leftJoin(
+          mediaClientAuthorizations,
+          eq(mediaClientAuthorizations.id, mediaAssets.clientAuthorizationId)
         )
         .where(
           and(
@@ -203,6 +252,7 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
         .limit(1);
 
       if (!row) return null;
+      const media = buildPublicMediaProjection(row, nowIso);
 
       return {
         slug: row.slug,
@@ -223,6 +273,8 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
         intendedOutcomes: JSON.parse(row.intendedOutcomesJson) as string[],
         stack: JSON.parse(row.stackJson) as string[],
         mediaRef: row.mediaRef,
+        mediaAssetId: media ? media.assetId : null,
+        media,
         publishedAt: row.publishedAt ?? row.updatedAt,
         updatedAt: row.updatedAt,
         canonicalPath: row.canonicalPath,
@@ -350,7 +402,7 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
       nowIso?: string;
     }): Promise<
       | { ok: true; data: { caseStudy: CmsCaseStudyRow; revision: CmsCaseStudyRevisionRow } }
-      | { ok: false; code: 'CONFLICT'; message: string }
+      | { ok: false; code: 'CONFLICT' | 'PRECONDITION_FAILED'; message: string }
     > {
       const input = CreateCaseStudyPayloadSchema.parse(params.rawInput);
       const nowIso = params.nowIso ?? new Date().toISOString();
@@ -367,6 +419,15 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
           code: 'CONFLICT',
           message: `A case study with slug '${input.slug}' already exists.`,
         };
+      }
+
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: input.mediaAssetId,
+        stage: 'draft',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
       }
 
       const caseStudyId = crypto.randomUUID();
@@ -393,6 +454,7 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
         intendedOutcomes: input.intendedOutcomes,
         stack: input.stack,
         mediaRef: input.mediaRef ?? null,
+        mediaAssetId: input.mediaAssetId ?? null,
         clientAuthorizationId: boundClientAuthId,
         seoTitle: input.seoTitle,
         seoDescription: input.seoDescription,
@@ -427,11 +489,11 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
           `INSERT INTO cms_case_study_revisions (
             id, case_study_id, revision_number, parent_revision_id,
             title, category, display_label, summary, challenge, approach,
-            implementation_json, intended_outcomes_json, stack_json, media_ref,
+            implementation_json, intended_outcomes_json, stack_json, media_ref, media_asset_id,
             client_authorization_id, seo_title, seo_description, canonical_path, noindex,
             review_status, change_summary, content_hash,
             created_by_identity_id, created_by_actor, created_at, updated_at
-          ) VALUES (?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           revisionId,
@@ -446,6 +508,7 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
           JSON.stringify(input.intendedOutcomes),
           JSON.stringify(input.stack),
           input.mediaRef ?? null,
+          input.mediaAssetId ?? null,
           boundClientAuthId,
           input.seoTitle,
           input.seoDescription,
@@ -554,6 +617,15 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
         boundClientAuthId = authRow.id;
       }
 
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: input.mediaAssetId,
+        stage: 'draft',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
+      }
+
       const contentHash = await computeContentHash({
         slug: detail.caseStudy.slug,
         title: input.title,
@@ -567,6 +639,7 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
         intendedOutcomes: input.intendedOutcomes,
         stack: input.stack,
         mediaRef: input.mediaRef ?? null,
+        mediaAssetId: input.mediaAssetId ?? null,
         clientAuthorizationId: boundClientAuthId,
         seoTitle: input.seoTitle,
         seoDescription: input.seoDescription,
@@ -630,7 +703,7 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
               `UPDATE cms_case_study_revisions
                SET title = ?, category = ?, display_label = ?, summary = ?, challenge = ?, approach = ?,
                    implementation_json = ?, intended_outcomes_json = ?, stack_json = ?, media_ref = ?,
-                   client_authorization_id = ?, seo_title = ?, seo_description = ?, canonical_path = ?,
+                   media_asset_id = ?, client_authorization_id = ?, seo_title = ?, seo_description = ?, canonical_path = ?,
                    noindex = ?, change_summary = ?, content_hash = ?, updated_at = ?
                WHERE id = ? AND case_study_id = ? AND review_status = 'draft' AND (SELECT changes()) = 1`
             )
@@ -645,6 +718,7 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
               JSON.stringify(input.intendedOutcomes),
               JSON.stringify(input.stack),
               input.mediaRef ?? null,
+              input.mediaAssetId ?? null,
               boundClientAuthId,
               input.seoTitle,
               input.seoDescription,
@@ -661,12 +735,12 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
               `INSERT INTO cms_case_study_revisions (
                 id, case_study_id, revision_number, parent_revision_id,
                 title, category, display_label, summary, challenge, approach,
-                implementation_json, intended_outcomes_json, stack_json, media_ref,
+                implementation_json, intended_outcomes_json, stack_json, media_ref, media_asset_id,
                 client_authorization_id, seo_title, seo_description, canonical_path, noindex,
                 review_status, change_summary, content_hash,
                 created_by_identity_id, created_by_actor, created_at, updated_at
               )
-              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
+              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
               WHERE (SELECT changes()) = 1`
             )
             .bind(
@@ -684,6 +758,7 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
               JSON.stringify(input.intendedOutcomes),
               JSON.stringify(input.stack),
               input.mediaRef ?? null,
+              input.mediaAssetId ?? null,
               boundClientAuthId,
               input.seoTitle,
               input.seoDescription,
@@ -782,6 +857,15 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
           code: 'PRECONDITION_FAILED',
           message: `Case study revision in status '${rev.reviewStatus}' cannot be submitted for review.`,
         };
+      }
+
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: rev.mediaAssetId,
+        stage: 'draft',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
       }
 
       const nextStatus = detail.caseStudy.status === 'published' ? 'published' : 'in_review';
@@ -894,6 +978,15 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
           code: 'PRECONDITION_FAILED',
           message: 'Case study revision must be submitted for review before Owner approval.',
         };
+      }
+
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: rev.mediaAssetId,
+        stage: 'approve',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
       }
 
       // Real client work cannot be approved without an active verified client authorization.
@@ -1344,12 +1437,12 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
           `INSERT INTO cms_case_study_revisions (
             id, case_study_id, revision_number, parent_revision_id,
             title, category, display_label, summary, challenge, approach,
-            implementation_json, intended_outcomes_json, stack_json, media_ref,
+            implementation_json, intended_outcomes_json, stack_json, media_ref, media_asset_id,
             client_authorization_id, seo_title, seo_description, canonical_path, noindex,
             review_status, change_summary, content_hash,
             created_by_identity_id, created_by_actor, created_at, updated_at
           )
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
           WHERE (SELECT changes()) = 1`
         )
         .bind(
@@ -1367,6 +1460,7 @@ export function createCmsCaseStudiesRepository(db: SuvraDatabase, d1: D1Database
           sourceRev.intendedOutcomesJson,
           sourceRev.stackJson,
           sourceRev.mediaRef,
+          sourceRev.mediaAssetId,
           sourceRev.clientAuthorizationId,
           sourceRev.seoTitle,
           sourceRev.seoDescription,

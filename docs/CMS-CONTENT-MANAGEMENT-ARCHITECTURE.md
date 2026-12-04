@@ -24,7 +24,7 @@
 
 Because articles and case studies store structured JSON blocks rather than raw HTML blobs (`src/lib/cms/contentValidation.ts`):
 - **Markup & URL Stripping**: `SafeTextField` rejects `<script>`, `<iframe>`, `<svg>`, `<style>`, `<object>`, event handlers (`on*=`), `javascript:`, `vbscript:`, `data:text/html`, and generic HTML tags (`<...>`).
-- **Safe Media Path Contract (B05 Pre-R2)**: `SafeMediaRefSchema` restricts `mediaRef` strictly to verified relative paths (`/assets/*.png|jpg|jpeg|webp` or `cms/*.png|jpg|jpeg|webp`) without `..` path traversal. No remote Cloudflare R2 buckets or presigned uploads are provisioned in B05 (deferred to B06+).
+- **Safe Media Path Contract & B06 R2 Extension**: `SafeMediaRefSchema` restricts `mediaRef` strings to verified relative paths (`/assets/*.png|jpg|jpeg|webp`, `/Suvra-Technologies-Brand-Assets/*`, or `cms/*.png|jpg|jpeg|webp`) without `..` path traversal, while Phase B06 extends article and case-study revisions with nullable approved `media_asset_id` links backed by local R2 storage (`MEDIA-STORAGE-ARCHITECTURE.md` & `CMS-MEDIA-INTEGRATION-GUIDE.md`).
 - **Derived Canonical Paths**: Article slugs derive `/blog/<slug>` and case study slugs derive `/case-studies/<slug>` (`STRICT_SLUG_REGEX`, excluding reserved route keywords `admin`, `api`, `new`, `edit`, `draft`, `revisions`, `approve`, `publish`, `unpublish`, `archive`).
 
 ---

@@ -22,6 +22,13 @@
       "when": 1796218624972,
       "tag": "0002_complex_silk_fever",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796375831813,
+      "tag": "0003_funny_big_bertha",
+      "breakpoints": true
     }
   ]
 }

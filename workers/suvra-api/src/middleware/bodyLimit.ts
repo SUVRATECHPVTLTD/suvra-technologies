@@ -3,9 +3,19 @@ import { ApiError } from '../lib/errors';
 import type { AppContextEnv } from '../types/api';
 
 const BODY_INSPECTED_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const MEDIA_BINARY_UPLOAD_PATH_REGEX = /^\/api\/admin\/media\/uploads\/[^/]+\/content$/;
 
 export const bodyLimitMiddleware: MiddlewareHandler<AppContextEnv> = async (c, next) => {
-  if (!BODY_INSPECTED_METHODS.has(c.req.method.toUpperCase())) {
+  const method = c.req.method.toUpperCase();
+  if (!BODY_INSPECTED_METHODS.has(method)) {
+    await next();
+    return;
+  }
+
+  const pathname = new URL(c.req.url).pathname;
+  if (method === 'PUT' && MEDIA_BINARY_UPLOAD_PATH_REGEX.test(pathname)) {
+    // Dedicated binary quarantine upload streams chunk-by-chunk inside its authenticated handler
+    // against session-declared bounds (5 MiB public image / 10 MiB private document).
     await next();
     return;
   }

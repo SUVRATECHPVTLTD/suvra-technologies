@@ -21,6 +21,7 @@ export type CanonicalRouteId =
   | 'public.article_detail'
   | 'public.case_studies_list'
   | 'public.case_study_detail'
+  | 'public.media_get'
   | 'diagnostic.verify_request'
   | 'admin.me'
   | 'admin.security_context'
@@ -64,6 +65,20 @@ export type CanonicalRouteId =
   | 'admin.case_study_restore'
   | 'admin.case_study_authorizations_create'
   | 'admin.case_study_authorization_revoke'
+  | 'admin.media_uploads_create'
+  | 'admin.media_upload_status'
+  | 'admin.media_upload_content'
+  | 'admin.media_upload_complete'
+  | 'admin.media_list'
+  | 'admin.media_reconcile'
+  | 'admin.media_detail'
+  | 'admin.media_metadata'
+  | 'admin.media_submit_review'
+  | 'admin.media_approve'
+  | 'admin.media_withdraw'
+  | 'admin.media_delete'
+  | 'admin.media_download_token'
+  | 'admin.media_download'
   | 'unknown_route';
 
 export type ApiErrorCode =
@@ -125,6 +140,17 @@ export type AdminPermission =
   | 'seo:draft_write'
   | 'seo:approve'
   | 'seo:publish'
+  | 'media:read'
+  | 'media:upload'
+  | 'media:edit_metadata'
+  | 'media:submit_review'
+  | 'media:approve'
+  | 'media:withdraw'
+  | 'media:delete'
+  | 'media:private_read'
+  | 'media:private_upload'
+  | 'media:reconcile'
+  | 'media:audit'
   | 'audit:read'
   | 'security:inspect';
 
@@ -147,6 +173,8 @@ export type RouteScope =
   | 'unknown';
 
 export type PublicProcessingBasis = 'consent' | 'pre_contractual_request';
+export type MediaStorageTierPolicy = 'standard_only';
+export type MediaScreeningMode = 'synthetic_local' | 'fail_closed_unconfigured' | 'external_webhook';
 
 export interface CloudflareRateLimiterBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -162,10 +190,23 @@ export interface WorkerBindings {
   ENABLE_ENQUIRY_INTAKE?: string;
   ENABLE_PUBLIC_CMS_API?: string;
   ENABLE_PRICING_PUBLICATION?: string;
+  ENABLE_MEDIA_STORAGE?: string;
+  ENABLE_PUBLIC_MEDIA_DELIVERY?: string;
+  ENABLE_PRIVATE_ATTACHMENTS?: string;
   ENQUIRY_PROCESSING_BASIS?: string;
   ALLOWED_PRIVACY_NOTICE_VERSIONS?: string;
   ENQUIRY_RETENTION_DAYS?: string;
   MAX_BODY_BYTES?: string;
+  MAX_IMAGE_UPLOAD_BYTES?: string;
+  MAX_PRIVATE_DOC_BYTES?: string;
+  MAX_PUBLIC_MEDIA_BUCKET_BYTES?: string;
+  MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES?: string;
+  MAX_PENDING_MEDIA_UPLOADS?: string;
+  MEDIA_UPLOAD_TOKEN_TTL_SECONDS?: string;
+  MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS?: string;
+  MEDIA_STORAGE_TIER_POLICY?: string;
+  MEDIA_SCREENING_MODE?: string;
+  MEDIA_SIGNING_SECRET?: string;
   ENFORCE_TURNSTILE?: string;
   ENABLE_DEV_TURNSTILE_BYPASS?: string;
   TURNSTILE_ALLOWED_HOSTNAMES?: string;
@@ -179,6 +220,8 @@ export interface WorkerBindings {
   ADMIN_EDITOR_EMAILS?: string;
   IP_HASH_SALT?: string;
   DB?: D1Database;
+  PUBLIC_MEDIA_BUCKET?: R2Bucket;
+  PRIVATE_ATTACHMENTS_BUCKET?: R2Bucket;
   RATE_LIMITER?: CloudflareRateLimiterBinding;
 }
 
@@ -192,10 +235,23 @@ export interface RuntimeConfig {
   enableEnquiryIntake: boolean;
   enablePublicCmsApi: boolean;
   enablePricingPublication: boolean;
+  enableMediaStorage: boolean;
+  enablePublicMediaDelivery: boolean;
+  enablePrivateAttachments: boolean;
   enquiryProcessingBasis: PublicProcessingBasis;
   allowedPrivacyNoticeVersions: readonly string[];
   enquiryRetentionDays?: number;
   maxBodyBytes: number;
+  maxImageUploadBytes: number;
+  maxPrivateDocBytes: number;
+  maxPublicMediaBucketBytes: number;
+  maxPrivateAttachmentsBucketBytes: number;
+  maxPendingMediaUploads: number;
+  mediaUploadTokenTtlSeconds: number;
+  mediaDownloadTokenTtlSeconds: number;
+  mediaStorageTierPolicy: MediaStorageTierPolicy;
+  mediaScreeningMode: MediaScreeningMode;
+  mediaSigningSecret?: string;
   enforceTurnstile: boolean;
   enableDevTurnstileBypass: boolean;
   turnstileAllowedHostnames: readonly string[];

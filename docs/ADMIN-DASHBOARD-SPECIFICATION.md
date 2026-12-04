@@ -1,6 +1,6 @@
 # Admin Dashboard Specification — Suvra Technologies
 
-**Status**: `BACKEND ADMIN APIs IMPLEMENTED LOCALLY (B04–B05); VISUAL ADMIN CONSOLE UI DEFERRED TO B06+`  
+**Status**: `BACKEND ADMIN APIs IMPLEMENTED LOCALLY (B04–B06); VISUAL ADMIN CONSOLE UI DEFERRED TO B08+`  
 **Security Boundary**: Hosted separately (`admin.<official-domain>` or protected route) behind **Cloudflare Zero Trust Access** (`CF-Access-Jwt-Assertion` + explicit RBAC + `ADMIN_ALLOWED_ORIGINS` + cross-site CSRF checks). Zero admin UI routes exist inside the public `dist/` bundle today.
 
 ---
@@ -11,12 +11,12 @@
 |---|---|---|
 | **Enquiry & Lead Triage Inbox** | **Phase 1 (`B04 API Implemented`)** | Filterable table (`new`, `reviewing`, `contacted`, `archived`, `spam`), reference code lookup, `sourceChannel` tag, internal notes, optimistic version locking, CSV export (audit-logged). |
 | **Service Pricing & Publication Manager** | **Phase 1 (`B05 API Implemented`)** | Edit all `14` services exclusively in `INR` (`₹`, `en-IN`), manage immutable `pricing_revisions`, two-stage `draft -> submit-review -> owner approve -> owner publish -> unpublish -> restore`, and `ENABLE_PRICING_PUBLICATION` gate. **Defaults all `14` rows to unpublished.** |
-| **Suvra AI Assistant & Cost Control Panel** | **Phase 1 (D1 Table Ready — `B06+`)** | Master kill-switch (`aiBackendEnabled = 0`), live daily usage meter (`ai_request_count / daily_ai_budget_requests`), FAQ-interception hit rate, `maxInputChars`, `maxOutputTokens`, copy editor. |
-| **Security & Audit Log Viewer** | **Phase 1 (`B05 API Implemented`)** | Owner-only read-only chronological log (`GET /api/admin/audit-logs`) covering pricing, CMS, authorization, auth, and enquiry audit events with masked emails and redacted metadata. |
-| **Case Studies & Portfolio CMS** | **Phase 2 (`B05 API Implemented`)** | Versioned `cms_case_studies` & `cms_case_study_revisions` + `client_authorizations`. **Mandatory Guard**: Non-concept client case studies cannot publish without active verified `client_authorizations`; revocation auto-unpublishes live studies. |
-| **Blog & Editorial Manager** | **Phase 2 (`B05 API Implemented`)** | Versioned structured section editor (`Architecture`, `Cloud Strategy`, `AI & Automation`, `Product Engineering`), revision restore, SEO title/description/noindex governance. |
-| **R2 Media Uploader** | **Phase 2 (`B06+ Deferred`)** | Presigned upload flow for verified screenshots/assets (`image/png`, `image/jpeg`, `image/webp`, `<= 5 MB`); B05 validates safe relative `mediaRef` path strings only without provisioning R2 buckets. |
-| **AI Grounded Knowledge Editor** | **Phase 2 (`B06+ Deferred`)** | CRUD for `ai_knowledge_entries` (English / Hindi / Hinglish). Validation rejects any numeric pricing unless read cleanly from approved `pricing_configs`. |
+| **Suvra AI Assistant & Cost Control Panel** | **Phase 1 (D1 Table Ready — `B07+`)** | Master kill-switch (`aiBackendEnabled = 0`), live daily usage meter (`ai_request_count / daily_ai_budget_requests`), FAQ-interception hit rate, `maxInputChars`, `maxOutputTokens`, copy editor. |
+| **Security & Audit Log Viewer** | **Phase 1 (`B05/B06 API Implemented`)** | Owner-only read-only chronological log (`GET /api/admin/audit-logs`) covering pricing, CMS, media, authorization, auth, and enquiry audit events with masked emails and redacted metadata. |
+| **Case Studies & Portfolio CMS** | **Phase 2 (`B05/B06 API Implemented`)** | Versioned `cms_case_studies` & `cms_case_study_revisions` + `client_authorizations` + verified `media_asset_id`. **Mandatory Guard**: Non-concept client case studies cannot publish without active verified `client_authorizations`; revocation auto-unpublishes live studies. |
+| **Blog & Editorial Manager** | **Phase 2 (`B05/B06 API Implemented`)** | Versioned structured section editor (`Architecture`, `Cloud Strategy`, `AI & Automation`, `Product Engineering`), verified `media_asset_id`, revision restore, SEO metadata governance. |
+| **R2 Media Upload & Governance Manager** | **Phase 2 (`B06 API Implemented Locally`)** | Three-step quarantine upload (`POST uploads` -> `PUT content` -> `POST complete`) for verified `public_cms` images (`PNG`, `JPEG`, `WebP`, `<= 5 MiB`) and Owner-only `private_attachments` (`<= 10 MiB` PDF/image), approval/withdrawal, private signed downloads, and bounded quota reconciliation (`suvraApi.*AdminMedia*` client ready). |
+| **AI Grounded Knowledge Editor** | **Phase 2 (`B07+ Deferred`)** | CRUD for `ai_knowledge_entries` (English / Hindi / Hinglish). Validation rejects any numeric pricing unless read cleanly from approved `pricing_configs`. |
 | **Refund & Cancellation Request Triage** | **Phase 2 (`Deferred`)** | Structured review queue (`submitted -> verifying_milestone -> approved_settlement | declined`) with dual confirmation before external settlement. |
 | **Legal Policy Publication Manager** | **Phase 2 (`Deferred`)** | Tracks review transitions (`draft -> pending_review -> approved -> published`) and `effectiveDate` for legal policy pages; enforces `noindex` until `owner` explicitly publishes reviewed text. |
 
@@ -36,6 +36,8 @@ Identity resolution checks active `admin_identities` records in D1 first (deacti
 | Approve, reject, publish, unpublish, archive articles & case studies | **Allowed (Exclusive)** | Denied (`403`) |
 | Create/verify/revoke `client_authorizations` | **Allowed (Exclusive)** | Denied (`403`) |
 | Toggle AI Assistant kill-switch (`aiBackendEnabled`) & daily cap | **Allowed (Exclusive)** | Denied (`403`) |
+| Upload/edit/submit `public_cms` images & read `public_cms` list | Allowed | Allowed (`public_cms` text only; governance fields blocked) |
+| Upload/read/download `private_attachments`, approve/withdraw/delete media, run `/reconcile` | **Allowed (Exclusive)** | Denied (`403`) |
 | View `GET /api/admin/audit-logs` | **Allowed (Exclusive)** | Denied (`403`) |
 
 ---

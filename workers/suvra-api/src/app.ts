@@ -33,12 +33,14 @@ import { createAdminArticleRoutes } from './routes/adminArticles';
 import { createAdminAuditRoutes } from './routes/adminAudit';
 import { createAdminCaseStudyRoutes } from './routes/adminCaseStudies';
 import { createAdminEnquiryRoutes } from './routes/adminEnquiries';
+import { createAdminMediaRoutes } from './routes/adminMedia';
 import { createAdminPricingRoutes } from './routes/adminPricing';
 import { createAdminSecurityRoutes } from './routes/adminSecurity';
 import { createEnquiryRoutes } from './routes/enquiries';
 import { healthRoutes } from './routes/health';
 import { createPublicArticleRoutes } from './routes/publicArticles';
 import { createPublicCaseStudyRoutes } from './routes/publicCaseStudies';
+import { createPublicMediaRoutes } from './routes/publicMedia';
 import { createPublicPricingRoutes } from './routes/publicPricing';
 import { createReadyRoutes } from './routes/ready';
 import { createSecurityCheckRoutes } from './routes/securityCheck';
@@ -202,6 +204,13 @@ export function createApp(options?: CreateAppOptions): Hono<AppContextEnv> {
   );
   app.route(
     '/api',
+    createPublicMediaRoutes({
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
     createSecurityCheckRoutes({
       resolveRateLimiter,
       resolveIdempotencyAdapter,
@@ -250,6 +259,14 @@ export function createApp(options?: CreateAppOptions): Hono<AppContextEnv> {
   app.route(
     '/api',
     createAdminCaseStudyRoutes({
+      jwtVerifier,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createAdminMediaRoutes({
       jwtVerifier,
       resolveRateLimiter,
       auditSink: baseAuditSink,

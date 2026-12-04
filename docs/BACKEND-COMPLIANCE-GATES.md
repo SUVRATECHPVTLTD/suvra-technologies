@@ -55,9 +55,10 @@
 
 ---
 
-## Gate 5 — Before Storing Client Files (`Cloudflare R2`) or Off-Site Backups (`OCI`)
+## Gate 5 — Before Storing Client Files (`Cloudflare R2`) or Off-Site Backups (`OCI`) in Cloud
 
-1. **Signed DPA & Access Isolation**: Execute the internal Data Processing Agreement addendum (`CLIENT-CONTRACT-FRAMEWORK.md`) whenever R2/OCI holds Client end-user personal data.
-2. **Zero Public Buckets for Private Files**: Enforce private R2 buckets, presigned short-TTL URLs, strict MIME/byte limits, and server-side Zero Trust RBAC checks (`/admin/*`).
-3. **Encrypted Cross-Region Backups & Breach Runbook**: Encrypt OCI/D1 backup dumps at rest; document two distinct Indian incident reporting tracks: (a) **CERT-In Directions (2022, active today)** requiring **6-hour** reporting for covered cyber security incidents, and (b) **DPDP Act, 2023 Sec. 8(6) & DPDP Rules, 2025 Rule 7 (commencing May 13–14, 2027)** requiring intimation **"without delay"** to DPBI and affected Data Principals plus a **detailed report within 72 hours**, coordinated with legal counsel.
-4. **Audit Verification**: Verify `npm run lint`, `npm run build`, automated security scan, and `node scripts/verify-browser.mjs` pass after updating both backend routes and legal policy disclosures.
+1. **Signed DPA & Access Isolation**: Execute the internal Data Processing Agreement addendum (`CLIENT-CONTRACT-FRAMEWORK.md`) whenever R2/OCI holds Client end-user personal data or `private_attachments` files.
+2. **External Malware Screening & Metadata Handling**: Phase B06 implements local quarantine uploads, magic/dimension validation, `synthetic_local` testing, Owner-only `60s` private download tokens, and immediate public media withdrawal, while locking `staging`/`production` to `MEDIA_SCREENING_MODE="fail_closed_unconfigured"`. Before enabling `ENABLE_MEDIA_STORAGE="true"` outside local dev, integrate an approved external malware scanner, supply a >=32-char `MEDIA_SIGNING_SECRET`, and strip sensitive EXIF metadata prior to upload.
+3. **Zero Public Buckets for Private Files**: Enforce private R2 bucket isolation (`PRIVATE_ATTACHMENTS_BUCKET`), short-TTL signed tokens (`120s` upload / `60s` download), strict MIME/byte limits (`standard_only` tier), and server-side Zero Trust Owner RBAC checks (`/api/admin/media*`).
+4. **Encrypted Cross-Region Backups & Breach Runbook**: Encrypt OCI/D1 backup dumps at rest; document two distinct Indian incident reporting tracks: (a) **CERT-In Directions (2022, active today)** requiring **6-hour** reporting for covered cyber security incidents, and (b) **DPDP Act, 2023 Sec. 8(6) & DPDP Rules, 2025 Rule 7 (commencing May 13–14, 2027)** requiring intimation **"without delay"** to DPBI and affected Data Principals plus a **detailed report within 72 hours**, coordinated with legal counsel.
+5. **Audit Verification**: Verify `bun run lint`, `bun run build`, Worker `test` + `typecheck`, automated security/CI checks, and `bun scripts/verify-browser.mjs` pass after updating both backend routes and legal policy disclosures.

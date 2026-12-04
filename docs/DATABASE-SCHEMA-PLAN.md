@@ -17,13 +17,13 @@
 | `idempotency_keys` | Phase 1 (`B03/B04 Implemented`) | Atomic fenced `db.batch()` request deduplication & response replay cache | Low (route operation + request SHA-256 fingerprint) |
 | `assistant_config` | Phase 1 (`B03 Implemented`) | Singleton (`id = 'default'`) kill-switch (`ai_backend_enabled = 0`), budgets & copy | Low (internal config) |
 | `assistant_usage_logs` | Phase 1 (`B03 Implemented`) | Daily atomic request/Neuron counters (`YYYY-MM-DD` bucket) | Zero PII (aggregate counts only) |
-| `audit_logs` | Phase 1 (`B03/B04/B05 Implemented`) | Application-level append-only security/auth/commercial/CMS trail (email masked, redacted meta) | Low (masked email + action ID) |
-| `cms_articles` & `cms_article_revisions` | Phase 2 (`B05 Implemented`) | Versioned technical blog articles, structured JSON sections & approval/publish snapshots | Public editorial once published |
-| `cms_case_studies`, `cms_case_study_revisions` & `client_authorizations` | Phase 2 (`B05 Implemented`) | Versioned concept blueprints & client-authorized projects with explicit expiry/revocation gates | Low (`internal_evidence_ref` Owner-restricted) |
-| `media_assets` | Phase 2 (`B06+ Deferred`, R2) | R2 object key inventory, MIME type, size, alt text | Low / Scoped attachments |
+| `audit_logs` | Phase 1 (`B03–B06 Implemented`) | Application-level append-only security/auth/commercial/CMS/media trail (email masked, redacted meta) | Low (masked email + action ID) |
+| `cms_articles` & `cms_article_revisions` | Phase 2 (`B05/B06 Implemented`) | Versioned technical blog articles, structured JSON sections, `media_asset_id` FK & approval/publish snapshots | Public editorial once published |
+| `cms_case_studies`, `cms_case_study_revisions` & `client_authorizations` | Phase 2 (`B05/B06 Implemented`) | Versioned concept blueprints & client-authorized projects with `media_asset_id` FK & explicit expiry/revocation gates | Low (`internal_evidence_ref` Owner-restricted) |
+| `media_assets`, `media_upload_sessions`, `storage_usage_counters` | Phase 2 (`B06 Implemented Locally`, R2) | Two-bucket R2 metadata, quarantine upload session reservations, atomic quota counters & audit workflow | Public `public_cms` visuals / Restricted `private_attachments` |
 | `ai_knowledge_entries` | Phase 2 (`B07+ Deferred`, AI) | Curated grounded FAQ snippets for Workers AI | Public knowledge |
 
-> **Canonical Schema Reference**: See [`docs/DATABASE-SCHEMA-REFERENCE.md`](./DATABASE-SCHEMA-REFERENCE.md) for the exact `14`-table B05 Drizzle DDL (`0000`–`0002`), SQLite `CHECK` constraints, indexes, and verified query plans, and [`docs/DATABASE-MIGRATION-GUIDE.md`](./DATABASE-MIGRATION-GUIDE.md) for local `wrangler d1` workflows.
+> **Canonical Schema Reference**: See [`docs/DATABASE-SCHEMA-REFERENCE.md`](./DATABASE-SCHEMA-REFERENCE.md) for the exact `17`-table B06 Drizzle DDL (`0000`–`0003_funny_big_bertha.sql`), SQLite `CHECK` constraints, indexes, and verified query plans, and [`docs/DATABASE-MIGRATION-GUIDE.md`](./DATABASE-MIGRATION-GUIDE.md) for local `wrangler d1` workflows.
 > **Design Decision**: `founder_profile` is **omitted as a standalone DB table** unless leadership later opts into CMS editing; even then, `optional_media_enabled` must remain `0` (`false`) per the permanent photo-free Founder & Leadership freeze. `services`, `industries`, and `locations` remain static TypeScript modules (`src/data/*`) in Phase 1–B05 to conserve D1 reads (`5M/day` free limit).
 
 ---
@@ -110,9 +110,9 @@
   - `idx_audit_logs_created ON audit_logs(created_at DESC)`
   - `idx_audit_logs_actor ON audit_logs(actor_email, created_at DESC)`
 
-### 2.6 B05 Implemented CMS Tables & Remaining B06+ Tables (`media_assets`, `ai_knowledge_entries`)
+### 2.6 B05/B06 Implemented CMS & Media Tables + Deferred B07+ Tables
 - **Implemented in B05 (`0002_complex_silk_fever.sql`)**: `pricing_revisions`, `cms_articles`, `cms_article_revisions`, `cms_case_studies`, `cms_case_study_revisions`, and `client_authorizations`. See [`docs/DATABASE-SCHEMA-REFERENCE.md`](./DATABASE-SCHEMA-REFERENCE.md) and [`docs/CMS-CONTENT-MANAGEMENT-ARCHITECTURE.md`](./CMS-CONTENT-MANAGEMENT-ARCHITECTURE.md) for canonical definitions, revision hashes, approval timestamps, and immediate revocation semantics.
-- **`media_assets` (`B06+ Deferred` — R2)**: `id PK`, `r2_key UNIQUE`, `bucket_scope` (`'public_cms' | 'private_attachment'`), `mime_type`, `byte_size INTEGER`, `alt_text`, `uploaded_by`, `created_at`.
+- **Implemented Locally in B06 (`0003_funny_big_bertha.sql`)**: `media_assets` (`src/db/schema/mediaAssets.ts`), `media_upload_sessions` (`src/db/schema/mediaUploadSessions.ts`), and `storage_usage_counters` (`src/db/schema/storageUsageCounters.ts`), plus `media_asset_id` FKs on CMS revisions and `'media'` events in `audit_logs`. See [`docs/MEDIA-STORAGE-ARCHITECTURE.md`](./MEDIA-STORAGE-ARCHITECTURE.md).
 - **`ai_knowledge_entries` (`B07+ Deferred` — Workers AI)**: `id PK`, `topic_key UNIQUE`, `language` (`'en' | 'hi' | 'hinglish'`), `question_patterns_json`, `verified_answer`, `route_href`, `is_active INTEGER DEFAULT 1`, `updated_by`, `updated_at`.
 
 ---

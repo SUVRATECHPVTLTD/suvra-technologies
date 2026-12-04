@@ -29,7 +29,7 @@ export const auditLogs = sqliteTable(
     check('chk_audit_logs_request_id_len', sql`length(${table.requestId}) BETWEEN 8 AND 64`),
     check(
       'chk_audit_logs_event_category',
-      sql`${table.eventCategory} IN ('security', 'auth', 'rbac', 'data_access', 'commercial', 'cms', 'system')`
+      sql`${table.eventCategory} IN ('security', 'auth', 'rbac', 'data_access', 'commercial', 'cms', 'media', 'system')`
     ),
     check(
       'chk_audit_logs_event_type',
@@ -73,7 +73,21 @@ export const auditLogs = sqliteTable(
         'CONTENT_REVISION_RESTORED',
         'CLIENT_AUTHORIZATION_CREATED',
         'CLIENT_AUTHORIZATION_VERIFIED',
-        'CLIENT_AUTHORIZATION_REVOKED'
+        'CLIENT_AUTHORIZATION_REVOKED',
+        'MEDIA_UPLOAD_INITIATED',
+        'MEDIA_UPLOAD_COMPLETED',
+        'MEDIA_UPLOAD_FAILED',
+        'MEDIA_VALIDATION_FAILED',
+        'MEDIA_QUARANTINED',
+        'MEDIA_REVIEW_SUBMITTED',
+        'MEDIA_APPROVED',
+        'MEDIA_WITHDRAWN',
+        'MEDIA_DELETED',
+        'MEDIA_DOWNLOAD_TOKEN_ISSUED',
+        'MEDIA_DOWNLOADED',
+        'MEDIA_PUBLIC_ACCESS_DENIED',
+        'MEDIA_QUOTA_EXCEEDED',
+        'MEDIA_RECONCILIATION_EXECUTED'
       )`
     ),
     check(
@@ -97,6 +111,9 @@ export const auditLogs = sqliteTable(
         'case_study',
         'case_study_revision',
         'client_authorization',
+        'media_asset',
+        'media_upload',
+        'storage_quota',
         'admin_identity',
         'assistant_config',
         'idempotency',

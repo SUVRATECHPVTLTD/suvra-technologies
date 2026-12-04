@@ -2,8 +2,8 @@
 
 **Engine**: Cloudflare D1 (Distributed SQLite)  
 **ORM / Schema Layer**: Drizzle ORM (`drizzle-orm/sqlite-core` `0.45.4`)  
-**Migration Baseline**: `workers/suvra-api/migrations/0000_friendly_excalibur.sql` + `0001_true_kulan_gath.sql` + `0002_complex_silk_fever.sql`  
-**Phase Status**: **Phase B05 Verified Locally** (`14` tables in Local D1 + Miniflare D1 Test Suite; Remote Cloudflare D1 provisioning remains deferred until founder-authorized cloud cutover).
+**Migration Baseline**: `0000_friendly_excalibur.sql` + `0001_true_kulan_gath.sql` + `0002_complex_silk_fever.sql` + `0003_funny_big_bertha.sql`  
+**Phase Status**: **Phase B06 Verified Locally** (`17` tables in Local D1 + Miniflare D1/R2 Test Suite; Remote Cloudflare D1 & R2 provisioning remain deferred until founder-authorized cloud cutover).
 
 ---
 
@@ -98,6 +98,7 @@ erDiagram
     text sections_json
     text related_slugs_json
     text media_ref
+    text media_asset_id FK
     text seo_title
     text seo_description
     text canonical_path
@@ -141,6 +142,7 @@ erDiagram
     text intended_outcomes_json
     text stack_json
     text media_ref
+    text media_asset_id FK
     text client_authorization_id
     text seo_title
     text seo_description
@@ -274,6 +276,49 @@ erDiagram
     text updated_at
   }
 
+  media_assets {
+    text id PK
+    text bucket_scope
+    text category
+    text storage_tier
+    text object_key UK
+    text quarantine_key
+    text sniffed_mime_type
+    integer byte_size
+    text sha256
+    integer width
+    integer height
+    text lifecycle_status
+    text validation_status
+    text screening_status
+    text client_authorization_id FK
+    integer legal_hold
+    integer version
+  }
+
+  media_upload_sessions {
+    text id PK
+    text media_asset_id FK
+    text bucket_scope
+    text category
+    integer declared_max_bytes
+    integer reserved_quota_bytes
+    integer actual_byte_size
+    text upload_status
+    text token_nonce
+    text expires_at
+  }
+
+  storage_usage_counters {
+    text bucket_scope PK
+    integer active_bytes
+    integer reserved_bytes
+    integer active_object_count
+    integer pending_session_count
+    text last_reconciled_at
+    text updated_at
+  }
+
   admin_identities ||--o{ pricing_configs : "updated_by_identity_id (SET NULL)"
   admin_identities ||--o{ pricing_revisions : "created/approved/published (SET NULL)"
   pricing_configs ||--o{ pricing_revisions : "service_id (CASCADE)"
@@ -283,6 +328,10 @@ erDiagram
   admin_identities ||--o{ assistant_config : "updated_by_identity_id (SET NULL)"
   admin_identities ||--o{ audit_logs : "actor_identity_id (SET NULL)"
   enquiries ||--o{ enquiry_notifications : "enquiry_id (CASCADE)"
+  media_assets ||--o{ media_upload_sessions : "media_asset_id (CASCADE)"
+  client_authorizations ||--o{ media_assets : "client_authorization_id (SET NULL)"
+  media_assets ||--o{ cms_article_revisions : "media_asset_id (SET NULL)"
+  media_assets ||--o{ cms_case_study_revisions : "media_asset_id (SET NULL)"
 ```
 
 ---
@@ -426,12 +475,12 @@ Application-level append-only security and governance audit trail (`createAuditL
 - **Columns**:
   - `id` (`TEXT PRIMARY KEY`)
   - `request_id` (`TEXT NOT NULL`): Server-generated UUIDv4 (`length BETWEEN 8 AND 64`).
-  - `event_category` (`TEXT NOT NULL`): `'security' | 'auth' | 'rbac' | 'data_access' | 'commercial' | 'cms' | 'system'`.
-  - `event_type` (`TEXT NOT NULL`): All `40` canonical audit events across B01–B05 (including B05 commercial & CMS events: `PRICING_DRAFT_CREATED`, `PRICING_DRAFT_UPDATED`, `PRICING_REVIEW_SUBMITTED`, `PRICING_APPROVED`, `PRICING_REJECTED`, `PRICING_PUBLISHED`, `PRICING_UNPUBLISHED`, `PRICING_REVISION_RESTORED`, `CONTENT_DRAFT_CREATED`, `CONTENT_DRAFT_UPDATED`, `CONTENT_REVIEW_SUBMITTED`, `CONTENT_APPROVED`, `CONTENT_REJECTED`, `CONTENT_PUBLISHED`, `CONTENT_UNPUBLISHED`, `CONTENT_ARCHIVED`, `CONTENT_REVISION_RESTORED`, `CLIENT_AUTHORIZATION_CREATED`, `CLIENT_AUTHORIZATION_VERIFIED`, `CLIENT_AUTHORIZATION_REVOKED`).
+  - `event_category` (`TEXT NOT NULL`): `'security' | 'auth' | 'rbac' | 'data_access' | 'commercial' | 'cms' | 'media' | 'system'`.
+  - `event_type` (`TEXT NOT NULL`): All canonical audit events across B01–B06 (including B05 commercial/CMS events and B06 media events: `MEDIA_UPLOAD_INITIATED`, `MEDIA_UPLOAD_COMPLETED`, `MEDIA_UPLOAD_FAILED`, `MEDIA_VALIDATION_FAILED`, `MEDIA_QUARANTINED`, `MEDIA_REVIEW_SUBMITTED`, `MEDIA_APPROVED`, `MEDIA_WITHDRAWN`, `MEDIA_DELETED`, `MEDIA_DOWNLOAD_TOKEN_ISSUED`, `MEDIA_DOWNLOADED`, `MEDIA_PUBLIC_ACCESS_DENIED`, `MEDIA_QUOTA_EXCEEDED`, `MEDIA_RECONCILIATION_EXECUTED`).
   - `actor_identity_id` (`TEXT REFERENCES admin_identities(id) ON DELETE SET NULL`)
   - `actor_email_masked` (`TEXT`)
   - `actor_role` (`TEXT`): Nullable `'owner' | 'editor'`.
-  - `target_category` (`TEXT NOT NULL`): `'route' | 'enquiry' | 'enquiry_notification' | 'pricing' | 'pricing_revision' | 'article' | 'article_revision' | 'case_study' | 'case_study_revision' | 'client_authorization' | 'admin_identity' | 'assistant_config' | 'idempotency' | 'database' | 'system'`.
+  - `target_category` (`TEXT NOT NULL`): `'route' | 'enquiry' | 'enquiry_notification' | 'pricing' | 'pricing_revision' | 'article' | 'article_revision' | 'case_study' | 'case_study_revision' | 'client_authorization' | 'admin_identity' | 'assistant_config' | 'idempotency' | 'database' | 'media_asset' | 'media_upload' | 'storage_quota' | 'system'`.
   - `target_id` (`TEXT NOT NULL`): Canonical route ID or entity ID (`length BETWEEN 1 AND 128`).
   - `outcome` (`TEXT NOT NULL`): `'allow' | 'deny' | 'error'`.
   - `reason_code` (`TEXT`)
@@ -531,3 +580,16 @@ Key hot-path queries verified via SQLite `EXPLAIN QUERY PLAN` in `tests/b03-data
 - `idempotencyRepository.getByScopedKey(...)`: uses `SEARCH idempotency_keys USING INDEX uidx_idempotency_scoped_key (scoped_key=?)`.
 - `cmsArticlesRepository.getPublicBySlug(...)` / `listPublicPublished()`: uses `uq_cms_articles_slug` / `idx_cms_articles_status_pub` joined by PK to `cms_article_revisions`.
 - `cmsCaseStudiesRepository.getPublicBySlug(...)` / `listPublicPublished()`: uses `uq_cms_case_studies_slug` / `idx_cms_case_studies_status_pub` joined by PK to `cms_case_study_revisions`.
+
+---
+
+### 2.11 Phase B06 Media Tables (`0003_funny_big_bertha.sql`)
+
+Three normalized media tables + nullable indexed `media_asset_id` foreign-key links (`ON DELETE SET NULL`) on `cms_article_revisions` and `cms_case_study_revisions` coordinate Cloudflare R2 object state atomically with D1:
+
+- **`media_assets`** (`src/db/schema/mediaAssets.ts`): Stores sanitized metadata, `bucket_scope` (`'public_cms' | 'private_attachments'`), `category`, `storage_tier = 'standard'`, unique `object_key`, `sniffed_mime_type`, `sha256`, bounded dimensions (`width`/`height` `1..4096`), `lifecycle_status` (`'quarantined' | 'validated' | 'in_review' | 'approved' | 'rejected' | 'withdrawn' | 'delete_pending' | 'deleted'`), `validation_status`, `screening_status`, `client_authorization_id`, `legal_hold`, optimistic `version`, and approval/withdrawal actor timestamps (`chk_media_assets_approved_integrity`).
+- **`media_upload_sessions`** (`src/db/schema/mediaUploadSessions.ts`): Quarantine reservation tracking (`'initiated' | 'uploaded_quarantine' | 'completed' | 'expired' | 'failed' | 'cancelled'`), `declared_max_bytes` (`>= 1024`), `reserved_quota_bytes`, `actual_byte_size`, `token_nonce`, and UTC `expires_at`.
+- **`storage_usage_counters`** (`src/db/schema/storageUsageCounters.ts`): Per-scope rows (`public_cms`, `private_attachments`) holding non-negative `active_bytes`, `reserved_bytes`, `active_object_count`, `pending_session_count`, and `last_reconciled_at`.
+- **`audit_logs` (B06 extension)**: Rebuilt with `'media'` event category, `MEDIA_*` audit events, and `'media_asset' | 'media_upload' | 'storage_quota'` target categories.
+
+

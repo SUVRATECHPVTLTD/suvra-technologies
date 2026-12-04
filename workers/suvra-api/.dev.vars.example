@@ -3,15 +3,29 @@
 
 APP_ENV="local"
 APP_NAME="suvra-api"
-APP_VERSION="0.4.0-b04"
+APP_VERSION="0.6.0-b06"
 ALLOWED_ORIGINS="http://localhost:3000,http://127.0.0.1:3000"
 ADMIN_ALLOWED_ORIGINS="http://localhost:3000"
 ENABLE_ASSISTANT_AI="false"
 ENABLE_ENQUIRY_INTAKE="false"
+ENABLE_PUBLIC_CMS_API="false"
+ENABLE_PRICING_PUBLICATION="false"
+ENABLE_MEDIA_STORAGE="false"
+ENABLE_PUBLIC_MEDIA_DELIVERY="false"
+ENABLE_PRIVATE_ATTACHMENTS="false"
 ENQUIRY_PROCESSING_BASIS="consent"
 ALLOWED_PRIVACY_NOTICE_VERSIONS="b04-local-test-v1,v0.2.0-local-test"
 # ENQUIRY_RETENTION_DAYS=""
 MAX_BODY_BYTES="65536"
+MAX_IMAGE_UPLOAD_BYTES="5242880"
+MAX_PRIVATE_DOC_BYTES="10485760"
+MAX_PUBLIC_MEDIA_BUCKET_BYTES="1073741824"
+MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES="2147483648"
+MAX_PENDING_MEDIA_UPLOADS="20"
+MEDIA_UPLOAD_TOKEN_TTL_SECONDS="120"
+MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS="60"
+MEDIA_STORAGE_TIER_POLICY="standard_only"
+MEDIA_SCREENING_MODE="synthetic_local"
 
 # Local-only security testing toggles (strictly prohibited in staging/production):
 ENFORCE_TURNSTILE="false"
@@ -24,11 +38,13 @@ DEV_AUTH_BYPASS="false"
 # ADMIN_OWNER_EMAILS="founder@example.local"
 # ADMIN_EDITOR_EMAILS="editor@example.local"
 
-# Local D1 database binding (`DB`) is emulated locally via `wrangler.jsonc` and `.wrangler/state`.
-# Staging/production D1 bindings stay empty (`d1_databases: []`) until compliance gate sign-off.
+# Local D1 database (`DB`) & R2 buckets (`PUBLIC_MEDIA_BUCKET`, `PRIVATE_ATTACHMENTS_BUCKET`)
+# are emulated locally via `wrangler.jsonc` and `.wrangler/state`.
+# Staging/production bindings stay empty (`d1_databases: []`, `r2_buckets: []`) until compliance gate sign-off.
 
 # Deferred cloud secrets (set ONLY via `wrangler secret put` in staging/production):
 # TURNSTILE_SECRET_KEY=""
 # CLOUDFLARE_ACCESS_AUD=""
 # CLOUDFLARE_ACCESS_TEAM_DOMAIN=""
 # IP_HASH_SALT=""
+# MEDIA_SIGNING_SECRET=""

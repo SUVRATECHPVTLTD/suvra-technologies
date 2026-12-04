@@ -12,6 +12,7 @@ import {
 import { INDUSTRIES_DATA, getIndustryBySlug } from '../data/industries';
 import { SERVICES_DATA, getServiceBySlug } from '../data/services';
 import type {
+  AdminSafeMediaSummary,
   ApiResult,
   BlogArticle,
   CareerRole,
@@ -20,6 +21,12 @@ import type {
   FAQItem,
   IndustryItem,
   LocationCoverage,
+  MediaBucketScope,
+  MediaCategory,
+  MediaDownloadTokenResult,
+  MediaLifecycleStatus,
+  MediaReconciliationReport,
+  MediaUploadInitiationResult,
   ProductDirection,
   ProjectConcept,
   PublicArticleDetail,
@@ -27,6 +34,7 @@ import type {
   PublicCaseStudyDetail,
   PublicCaseStudySummary,
   PublicListPagination,
+  PublicSafeMediaProjection,
   ServiceItem,
 } from '../types/cms';
 import type { PublicPricingCollectionResponse } from '../types/pricing';
@@ -46,6 +54,7 @@ const API_BASE_URL = readEnvFlag('VITE_API_BASE_URL').replace(/\/$/, '');
 const ENABLE_ENQUIRY_API = readEnvFlag('VITE_ENABLE_ENQUIRY_API') === 'true';
 const ENABLE_CMS_API = readEnvFlag('VITE_ENABLE_CMS_API') === 'true';
 const ENABLE_PRICING_API = readEnvFlag('VITE_ENABLE_PRICING_API') === 'true';
+const ENABLE_MEDIA_API = readEnvFlag('VITE_ENABLE_MEDIA_API') === 'true';
 const TURNSTILE_SITE_KEY = readEnvFlag('VITE_TURNSTILE_SITE_KEY');
 const PRIVACY_NOTICE_VERSION = readEnvFlag('VITE_PRIVACY_NOTICE_VERSION') || 'b04-local-test-v1';
 
@@ -176,6 +185,41 @@ function parsePublicPricingCollectionPayload(raw: unknown): PublicPricingCollect
   };
 }
 
+const VALID_PUBLIC_MEDIA_MIME_TYPES = new Set<string>([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+]);
+
+const VALID_PUBLIC_MEDIA_URL_REGEX = /^\/?api\/media\/([a-zA-Z0-9-]{8,64})$/;
+const VALID_MEDIA_ASSET_ID_REGEX = /^[a-zA-Z0-9-]{8,64}$/;
+
+function parsePublicMediaProjection(raw: unknown): PublicSafeMediaProjection | null {
+  if (!ENABLE_MEDIA_API || !raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (
+    typeof r.assetId !== 'string' ||
+    !VALID_MEDIA_ASSET_ID_REGEX.test(r.assetId) ||
+    typeof r.url !== 'string' ||
+    !VALID_PUBLIC_MEDIA_URL_REGEX.test(r.url) ||
+    typeof r.mimeType !== 'string' ||
+    !VALID_PUBLIC_MEDIA_MIME_TYPES.has(r.mimeType)
+  ) {
+    return null;
+  }
+
+  return {
+    assetId: r.assetId,
+    url: r.url.startsWith('/') ? r.url : `/${r.url}`,
+    mimeType: r.mimeType,
+    width: typeof r.width === 'number' && r.width > 0 ? r.width : null,
+    height: typeof r.height === 'number' && r.height > 0 ? r.height : null,
+    altText: typeof r.altText === 'string' && r.altText.trim() ? r.altText.trim() : null,
+    caption: typeof r.caption === 'string' && r.caption.trim() ? r.caption.trim() : null,
+  };
+}
+
 function parseArticleSummary(raw: unknown): PublicArticleSummary | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -201,6 +245,11 @@ function parseArticleSummary(raw: unknown): PublicArticleSummary | null {
     sectionsPreview: Array.isArray(r.sectionsPreview)
       ? r.sectionsPreview.filter((s): s is string => typeof s === 'string')
       : undefined,
+    mediaAssetId:
+      typeof r.mediaAssetId === 'string' && VALID_MEDIA_ASSET_ID_REGEX.test(r.mediaAssetId)
+        ? r.mediaAssetId
+        : null,
+    media: parsePublicMediaProjection(r.media),
     publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : null,
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : '',
   };
@@ -276,6 +325,11 @@ function parseCaseStudySummary(raw: unknown): PublicCaseStudySummary | null {
     isConcept: r.isConcept,
     summary: r.summary,
     stack: r.stack.filter((item): item is string => typeof item === 'string'),
+    mediaAssetId:
+      typeof r.mediaAssetId === 'string' && VALID_MEDIA_ASSET_ID_REGEX.test(r.mediaAssetId)
+        ? r.mediaAssetId
+        : null,
+    media: parsePublicMediaProjection(r.media),
     publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : null,
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : '',
   };
@@ -438,6 +492,21 @@ export const suvraApi = {
 
   isPricingApiEnabled(): boolean {
     return ENABLE_PRICING_API && Boolean(API_BASE_URL);
+  },
+
+  isMediaApiEnabled(): boolean {
+    return ENABLE_MEDIA_API && ENABLE_CMS_API && Boolean(API_BASE_URL);
+  },
+
+  resolvePublicMediaUrl(url: string | null | undefined): string | null {
+    if (!this.isMediaApiEnabled() || typeof url !== 'string') {
+      return null;
+    }
+    const match = VALID_PUBLIC_MEDIA_URL_REGEX.exec(url.trim());
+    if (!match) {
+      return null;
+    }
+    return `${API_BASE_URL}/api/media/${match[1]}`;
   },
 
   getTurnstileSiteKey(): string {
@@ -1051,5 +1120,174 @@ export const suvraApi = {
         options.signal.removeEventListener('abort', onExternalAbort);
       }
     }
+  },
+
+  // Future B08 Admin Media API contract methods (never invoked by public routes)
+  async listAdminMediaAssets(filters?: {
+    bucketScope?: MediaBucketScope;
+    category?: MediaCategory;
+    lifecycleStatus?: MediaLifecycleStatus;
+    limit?: number;
+    offset?: number;
+  }): Promise<ApiResult<{ items: AdminSafeMediaSummary[]; hasMore: boolean }>> {
+    if (!API_BASE_URL) {
+      return {
+        ok: false,
+        source: 'local-fixture',
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Worker API base URL is not configured.',
+        data: { items: [], hasMore: false },
+      };
+    }
+    const query = new URLSearchParams();
+    if (filters?.bucketScope) query.set('bucketScope', filters.bucketScope);
+    if (filters?.category) query.set('category', filters.category);
+    if (filters?.lifecycleStatus) query.set('lifecycleStatus', filters.lifecycleStatus);
+    if (filters?.limit !== undefined) query.set('limit', String(filters.limit));
+    if (filters?.offset !== undefined) query.set('offset', String(filters.offset));
+    const qs = query.toString();
+
+    const result = await fetchJsonWithTimeoutAndRetry(
+      `${API_BASE_URL}/api/admin/media${qs ? `?${qs}` : ''}`,
+      { maxRetries: 0 }
+    );
+    if (!result.ok || !isPlainSuccessEnvelope(result.body)) {
+      return {
+        ok: false,
+        source: 'cloudflare-worker',
+        status: result.ok ? result.status : result.status,
+        code: result.ok ? 'INVALID_RESPONSE_CONTRACT' : result.code,
+        message: result.ok ? 'Unexpected admin media response.' : result.message,
+        data: { items: [], hasMore: false },
+      };
+    }
+    const items = Array.isArray(result.body.data.items)
+      ? (result.body.data.items as AdminSafeMediaSummary[])
+      : [];
+    return {
+      ok: true,
+      source: 'cloudflare-worker',
+      status: result.status,
+      data: {
+        items,
+        hasMore: result.body.data.hasMore === true,
+      },
+    };
+  },
+
+  async initiateAdminMediaUpload(payload: {
+    bucketScope: MediaBucketScope;
+    category: MediaCategory;
+    originalFilename: string;
+    declaredMimeType: string;
+    declaredMaxBytes: number;
+    altText?: string;
+    caption?: string;
+    isClientAuthorizedProject?: boolean;
+    clientAuthorizationId?: string;
+  }): Promise<ApiResult<MediaUploadInitiationResult | null>> {
+    if (!API_BASE_URL) {
+      return {
+        ok: false,
+        source: 'local-fixture',
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Worker API base URL is not configured.',
+        data: null,
+      };
+    }
+    const res = await fetch(`${API_BASE_URL}/api/admin/media/uploads`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const raw = await res.json().catch(() => null);
+    if (!res.ok || !isPlainSuccessEnvelope(raw)) {
+      const err = isWorkerErrorEnvelope(raw) ? raw.error : undefined;
+      return {
+        ok: false,
+        source: 'cloudflare-worker',
+        status: res.status,
+        code: err?.code ?? `HTTP_${res.status}`,
+        message: err?.message ?? 'Failed to initiate upload session.',
+        data: null,
+      };
+    }
+    return {
+      ok: true,
+      source: 'cloudflare-worker',
+      status: res.status,
+      data: raw.data as unknown as MediaUploadInitiationResult,
+    };
+  },
+
+  async issueAdminMediaDownloadToken(
+    assetId: string
+  ): Promise<ApiResult<MediaDownloadTokenResult | null>> {
+    if (!API_BASE_URL || !VALID_MEDIA_ASSET_ID_REGEX.test(assetId)) {
+      return {
+        ok: false,
+        source: 'local-fixture',
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid media asset ID or API base URL.',
+        data: null,
+      };
+    }
+    const res = await fetch(`${API_BASE_URL}/api/admin/media/${encodeURIComponent(assetId)}/download-token`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+    });
+    const raw = await res.json().catch(() => null);
+    if (!res.ok || !isPlainSuccessEnvelope(raw)) {
+      const err = isWorkerErrorEnvelope(raw) ? raw.error : undefined;
+      return {
+        ok: false,
+        source: 'cloudflare-worker',
+        status: res.status,
+        code: err?.code ?? `HTTP_${res.status}`,
+        message: err?.message ?? 'Failed to issue download token.',
+        data: null,
+      };
+    }
+    return {
+      ok: true,
+      source: 'cloudflare-worker',
+      status: res.status,
+      data: raw.data as unknown as MediaDownloadTokenResult,
+    };
+  },
+
+  async triggerAdminMediaReconciliation(dryRun = true): Promise<ApiResult<MediaReconciliationReport | null>> {
+    if (!API_BASE_URL) {
+      return {
+        ok: false,
+        source: 'local-fixture',
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Worker API base URL is not configured.',
+        data: null,
+      };
+    }
+    const res = await fetch(`${API_BASE_URL}/api/admin/media/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ dryRun }),
+    });
+    const raw = await res.json().catch(() => null);
+    if (!res.ok || !isPlainSuccessEnvelope(raw)) {
+      const err = isWorkerErrorEnvelope(raw) ? raw.error : undefined;
+      return {
+        ok: false,
+        source: 'cloudflare-worker',
+        status: res.status,
+        code: err?.code ?? `HTTP_${res.status}`,
+        message: err?.message ?? 'Failed to execute media reconciliation.',
+        data: null,
+      };
+    }
+    return {
+      ok: true,
+      source: 'cloudflare-worker',
+      status: res.status,
+      data: raw.data as unknown as MediaReconciliationReport,
+    };
   },
 };

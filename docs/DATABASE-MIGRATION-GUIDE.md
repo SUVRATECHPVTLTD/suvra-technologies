@@ -10,8 +10,10 @@
 
 - **Local Development (`wrangler.jsonc` default environment)**:
   - Binds `DB` to `suvra-d1-local` using local sentinel UUID `00000000-0000-0000-0000-000000000000` (local Miniflare SQLite persisted under `.wrangler/state/`, excluded from Git).
+  - Binds local Cloudflare R2 buckets `PUBLIC_MEDIA_BUCKET` (`suvra-public-media-local`) and `PRIVATE_ATTACHMENTS_BUCKET` (`suvra-private-attachments-local`) cleanly inside Wrangler local persistence.
+  - Sequential migrations `0000_friendly_excalibur.sql` -> `0001_true_kulan_gath.sql` -> `0002_complex_silk_fever.sql` -> `0003_funny_big_bertha.sql` establish `17` normalized D1 tables.
 - **Staging & Production (`env.staging`, `env.production`)**:
-  - Intentionally declare `"d1_databases": []` until founder authorization and Phase B03+ remote D1 provisioning (`wrangler d1 create suvra-d1-staging` / `suvra-d1-prod`).
+  - Intentionally declare `"d1_databases": []` and `"r2_buckets": []` until founder authorization and remote provisioning (`wrangler d1 create suvra-d1-staging` / `suvra-d1-prod`).
   - `src/app.ts` and `src/routes/ready.ts` fail closed (`500 CONFIG_ERROR` / `503 SERVICE_UNAVAILABLE`) if `APP_ENV` is `'staging'` or `'production'` without a valid `DB` binding.
 
 ---

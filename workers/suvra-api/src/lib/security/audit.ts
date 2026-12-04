@@ -9,6 +9,7 @@ export type SecurityAuditEventCategory =
   | 'data_access'
   | 'commercial'
   | 'cms'
+  | 'media'
   | 'system';
 
 export type SecurityAuditTargetCategory =
@@ -22,6 +23,9 @@ export type SecurityAuditTargetCategory =
   | 'case_study'
   | 'case_study_revision'
   | 'client_authorization'
+  | 'media_asset'
+  | 'media_upload'
+  | 'storage_quota'
   | 'admin_identity'
   | 'assistant_config'
   | 'idempotency'
@@ -68,7 +72,21 @@ export type SecurityAuditEventType =
   | 'CONTENT_REVISION_RESTORED'
   | 'CLIENT_AUTHORIZATION_CREATED'
   | 'CLIENT_AUTHORIZATION_VERIFIED'
-  | 'CLIENT_AUTHORIZATION_REVOKED';
+  | 'CLIENT_AUTHORIZATION_REVOKED'
+  | 'MEDIA_UPLOAD_INITIATED'
+  | 'MEDIA_UPLOAD_COMPLETED'
+  | 'MEDIA_UPLOAD_FAILED'
+  | 'MEDIA_VALIDATION_FAILED'
+  | 'MEDIA_QUARANTINED'
+  | 'MEDIA_REVIEW_SUBMITTED'
+  | 'MEDIA_APPROVED'
+  | 'MEDIA_WITHDRAWN'
+  | 'MEDIA_DELETED'
+  | 'MEDIA_DOWNLOAD_TOKEN_ISSUED'
+  | 'MEDIA_DOWNLOADED'
+  | 'MEDIA_PUBLIC_ACCESS_DENIED'
+  | 'MEDIA_QUOTA_EXCEEDED'
+  | 'MEDIA_RECONCILIATION_EXECUTED';
 
 export interface SecurityAuditEvent {
   id: string;
@@ -145,6 +163,21 @@ export function inferEventCategory(eventType: SecurityAuditEventType): SecurityA
     case 'CLIENT_AUTHORIZATION_VERIFIED':
     case 'CLIENT_AUTHORIZATION_REVOKED':
       return 'cms';
+    case 'MEDIA_UPLOAD_INITIATED':
+    case 'MEDIA_UPLOAD_COMPLETED':
+    case 'MEDIA_UPLOAD_FAILED':
+    case 'MEDIA_VALIDATION_FAILED':
+    case 'MEDIA_QUARANTINED':
+    case 'MEDIA_REVIEW_SUBMITTED':
+    case 'MEDIA_APPROVED':
+    case 'MEDIA_WITHDRAWN':
+    case 'MEDIA_DELETED':
+    case 'MEDIA_DOWNLOAD_TOKEN_ISSUED':
+    case 'MEDIA_DOWNLOADED':
+    case 'MEDIA_PUBLIC_ACCESS_DENIED':
+    case 'MEDIA_QUOTA_EXCEEDED':
+    case 'MEDIA_RECONCILIATION_EXECUTED':
+      return 'media';
     case 'DB_READINESS_FAILED':
     case 'RETENTION_CLEANUP_EXECUTED':
     case 'ENQUIRY_CREATED':

@@ -7,7 +7,15 @@ const DEFAULT_LOCAL_PRIVACY_NOTICE_VERSIONS = ['b04-local-test-v1', 'v0.2.0-loca
 const DEFAULT_MAX_BODY_BYTES = 65_536;
 const MIN_BODY_BYTES = 1_024;
 const MAX_ALLOWED_BODY_BYTES = 1_048_576;
+const DEFAULT_MAX_IMAGE_UPLOAD_BYTES = 5_242_880;
+const DEFAULT_MAX_PRIVATE_DOC_BYTES = 10_485_760;
+const DEFAULT_MAX_PUBLIC_MEDIA_BUCKET_BYTES = 1_073_741_824;
+const DEFAULT_MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES = 2_147_483_648;
+const DEFAULT_MAX_PENDING_MEDIA_UPLOADS = 20;
+const DEFAULT_MEDIA_UPLOAD_TOKEN_TTL_SECONDS = 120;
+const DEFAULT_MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS = 60;
 let isolateFallbackSalt: string | undefined;
+let isolateFallbackMediaSecret: string | undefined;
 
 function getIsolateFallbackSalt(): string {
   if (!isolateFallbackSalt) {
@@ -16,20 +24,40 @@ function getIsolateFallbackSalt(): string {
   return isolateFallbackSalt;
 }
 
+function getIsolateFallbackMediaSecret(): string {
+  if (!isolateFallbackMediaSecret) {
+    isolateFallbackMediaSecret = `${crypto.randomUUID()}-${crypto.randomUUID()}`;
+  }
+  return isolateFallbackMediaSecret;
+}
+
 const RawEnvSchema = z.object({
   APP_ENV: z.enum(['local', 'staging', 'production']).default('local'),
   APP_NAME: z.string().trim().min(1).max(64).default('suvra-api'),
-  APP_VERSION: z.string().trim().min(1).max(40).default('0.5.0-b05'),
+  APP_VERSION: z.string().trim().min(1).max(40).default('0.6.0-b06'),
   ALLOWED_ORIGINS: z.string().optional(),
   ADMIN_ALLOWED_ORIGINS: z.string().optional(),
   ENABLE_ASSISTANT_AI: z.enum(['true', 'false']).default('false'),
   ENABLE_ENQUIRY_INTAKE: z.enum(['true', 'false']).default('false'),
   ENABLE_PUBLIC_CMS_API: z.enum(['true', 'false']).default('false'),
   ENABLE_PRICING_PUBLICATION: z.enum(['true', 'false']).default('false'),
+  ENABLE_MEDIA_STORAGE: z.enum(['true', 'false']).default('false'),
+  ENABLE_PUBLIC_MEDIA_DELIVERY: z.enum(['true', 'false']).default('false'),
+  ENABLE_PRIVATE_ATTACHMENTS: z.enum(['true', 'false']).default('false'),
   ENQUIRY_PROCESSING_BASIS: z.enum(['consent', 'pre_contractual_request']).default('consent'),
   ALLOWED_PRIVACY_NOTICE_VERSIONS: z.string().optional(),
   ENQUIRY_RETENTION_DAYS: z.string().optional(),
   MAX_BODY_BYTES: z.string().optional(),
+  MAX_IMAGE_UPLOAD_BYTES: z.string().optional(),
+  MAX_PRIVATE_DOC_BYTES: z.string().optional(),
+  MAX_PUBLIC_MEDIA_BUCKET_BYTES: z.string().optional(),
+  MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES: z.string().optional(),
+  MAX_PENDING_MEDIA_UPLOADS: z.string().optional(),
+  MEDIA_UPLOAD_TOKEN_TTL_SECONDS: z.string().optional(),
+  MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS: z.string().optional(),
+  MEDIA_STORAGE_TIER_POLICY: z.string().optional(),
+  MEDIA_SCREENING_MODE: z.string().optional(),
+  MEDIA_SIGNING_SECRET: z.string().optional(),
   ENFORCE_TURNSTILE: z.enum(['true', 'false']).optional(),
   ENABLE_DEV_TURNSTILE_BYPASS: z.enum(['true', 'false']).default('false'),
   TURNSTILE_ALLOWED_HOSTNAMES: z.string().optional(),
@@ -98,21 +126,37 @@ function parseOriginList(
   return Array.from(new Set(validated));
 }
 
-function parseMaxBodyBytes(rawValue: string | undefined): number {
+function parseBoundedInt(
+  rawValue: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+  label: string
+): number {
   if (!rawValue || rawValue.trim() === '') {
-    return DEFAULT_MAX_BODY_BYTES;
+    return fallback;
   }
 
   if (!/^\d+$/.test(rawValue.trim())) {
-    throw new ApiError(500, 'CONFIG_ERROR', 'Invalid body size limit configuration.');
+    throw new ApiError(500, 'CONFIG_ERROR', `Invalid ${label} configuration.`);
   }
 
   const parsed = Number.parseInt(rawValue.trim(), 10);
-  if (parsed < MIN_BODY_BYTES || parsed > MAX_ALLOWED_BODY_BYTES) {
-    throw new ApiError(500, 'CONFIG_ERROR', 'Body size limit configuration is out of safe bounds.');
+  if (parsed < min || parsed > max) {
+    throw new ApiError(500, 'CONFIG_ERROR', `${label} configuration is out of safe bounds.`);
   }
 
   return parsed;
+}
+
+function parseMaxBodyBytes(rawValue: string | undefined): number {
+  return parseBoundedInt(
+    rawValue,
+    DEFAULT_MAX_BODY_BYTES,
+    MIN_BODY_BYTES,
+    MAX_ALLOWED_BODY_BYTES,
+    'body size limit'
+  );
 }
 
 function parseEmailList(raw: string | undefined): string[] {
@@ -235,10 +279,23 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     ENABLE_ENQUIRY_INTAKE: bindings.ENABLE_ENQUIRY_INTAKE,
     ENABLE_PUBLIC_CMS_API: bindings.ENABLE_PUBLIC_CMS_API,
     ENABLE_PRICING_PUBLICATION: bindings.ENABLE_PRICING_PUBLICATION,
+    ENABLE_MEDIA_STORAGE: bindings.ENABLE_MEDIA_STORAGE,
+    ENABLE_PUBLIC_MEDIA_DELIVERY: bindings.ENABLE_PUBLIC_MEDIA_DELIVERY,
+    ENABLE_PRIVATE_ATTACHMENTS: bindings.ENABLE_PRIVATE_ATTACHMENTS,
     ENQUIRY_PROCESSING_BASIS: bindings.ENQUIRY_PROCESSING_BASIS,
     ALLOWED_PRIVACY_NOTICE_VERSIONS: bindings.ALLOWED_PRIVACY_NOTICE_VERSIONS,
     ENQUIRY_RETENTION_DAYS: bindings.ENQUIRY_RETENTION_DAYS,
     MAX_BODY_BYTES: bindings.MAX_BODY_BYTES,
+    MAX_IMAGE_UPLOAD_BYTES: bindings.MAX_IMAGE_UPLOAD_BYTES,
+    MAX_PRIVATE_DOC_BYTES: bindings.MAX_PRIVATE_DOC_BYTES,
+    MAX_PUBLIC_MEDIA_BUCKET_BYTES: bindings.MAX_PUBLIC_MEDIA_BUCKET_BYTES,
+    MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES: bindings.MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES,
+    MAX_PENDING_MEDIA_UPLOADS: bindings.MAX_PENDING_MEDIA_UPLOADS,
+    MEDIA_UPLOAD_TOKEN_TTL_SECONDS: bindings.MEDIA_UPLOAD_TOKEN_TTL_SECONDS,
+    MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS: bindings.MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS,
+    MEDIA_STORAGE_TIER_POLICY: bindings.MEDIA_STORAGE_TIER_POLICY,
+    MEDIA_SCREENING_MODE: bindings.MEDIA_SCREENING_MODE,
+    MEDIA_SIGNING_SECRET: bindings.MEDIA_SIGNING_SECRET,
     ENFORCE_TURNSTILE: bindings.ENFORCE_TURNSTILE,
     ENABLE_DEV_TURNSTILE_BYPASS: bindings.ENABLE_DEV_TURNSTILE_BYPASS,
     TURNSTILE_ALLOWED_HOSTNAMES: bindings.TURNSTILE_ALLOWED_HOSTNAMES,
@@ -285,6 +342,34 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     );
   }
 
+  const mediaStorageTierPolicy = (data.MEDIA_STORAGE_TIER_POLICY?.trim() || 'standard_only');
+  if (mediaStorageTierPolicy !== 'standard_only') {
+    throw new ApiError(
+      500,
+      'CONFIG_ERROR',
+      'Only standard_only R2 storage tier policy is permitted to preserve free-tier cost boundaries.'
+    );
+  }
+
+  const rawScreeningMode =
+    data.MEDIA_SCREENING_MODE?.trim() ||
+    (appEnv === 'local' ? 'synthetic_local' : 'fail_closed_unconfigured');
+  if (
+    rawScreeningMode !== 'synthetic_local' &&
+    rawScreeningMode !== 'fail_closed_unconfigured' &&
+    rawScreeningMode !== 'external_webhook'
+  ) {
+    throw new ApiError(500, 'CONFIG_ERROR', 'Unsupported media screening mode configured.');
+  }
+
+  if (isNonLocal && rawScreeningMode === 'synthetic_local') {
+    throw new ApiError(
+      500,
+      'CONFIG_ERROR',
+      'Synthetic local media screening cannot be configured outside local development.'
+    );
+  }
+
   const allowedOrigins = parseOriginList(data.ALLOWED_ORIGINS, appEnv, {
     allowDefaultLocal: true,
     label: 'Public origin',
@@ -301,9 +386,62 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
         : [];
 
   const maxBodyBytes = parseMaxBodyBytes(data.MAX_BODY_BYTES);
+  const maxImageUploadBytes = parseBoundedInt(
+    data.MAX_IMAGE_UPLOAD_BYTES,
+    DEFAULT_MAX_IMAGE_UPLOAD_BYTES,
+    1_024,
+    5_242_880,
+    'max image upload bytes'
+  );
+  const maxPrivateDocBytes = parseBoundedInt(
+    data.MAX_PRIVATE_DOC_BYTES,
+    DEFAULT_MAX_PRIVATE_DOC_BYTES,
+    1_024,
+    10_485_760,
+    'max private document bytes'
+  );
+  const maxPublicMediaBucketBytes = parseBoundedInt(
+    data.MAX_PUBLIC_MEDIA_BUCKET_BYTES,
+    DEFAULT_MAX_PUBLIC_MEDIA_BUCKET_BYTES,
+    65_536,
+    9_000_000_000,
+    'public media bucket quota bytes'
+  );
+  const maxPrivateAttachmentsBucketBytes = parseBoundedInt(
+    data.MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES,
+    DEFAULT_MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES,
+    65_536,
+    9_000_000_000,
+    'private attachments bucket quota bytes'
+  );
+  const maxPendingMediaUploads = parseBoundedInt(
+    data.MAX_PENDING_MEDIA_UPLOADS,
+    DEFAULT_MAX_PENDING_MEDIA_UPLOADS,
+    1,
+    200,
+    'max pending media uploads'
+  );
+  const mediaUploadTokenTtlSeconds = parseBoundedInt(
+    data.MEDIA_UPLOAD_TOKEN_TTL_SECONDS,
+    DEFAULT_MEDIA_UPLOAD_TOKEN_TTL_SECONDS,
+    15,
+    600,
+    'media upload token TTL'
+  );
+  const mediaDownloadTokenTtlSeconds = parseBoundedInt(
+    data.MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS,
+    DEFAULT_MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS,
+    10,
+    300,
+    'media download token TTL'
+  );
+
   const enableEnquiryIntake = data.ENABLE_ENQUIRY_INTAKE === 'true';
   const enablePublicCmsApi = data.ENABLE_PUBLIC_CMS_API === 'true';
   const enablePricingPublication = data.ENABLE_PRICING_PUBLICATION === 'true';
+  const enableMediaStorage = data.ENABLE_MEDIA_STORAGE === 'true';
+  const enablePublicMediaDelivery = data.ENABLE_PUBLIC_MEDIA_DELIVERY === 'true';
+  const enablePrivateAttachments = data.ENABLE_PRIVATE_ATTACHMENTS === 'true';
   const enquiryProcessingBasis = data.ENQUIRY_PROCESSING_BASIS;
   const allowedPrivacyNoticeVersions = parsePrivacyNoticeVersions(
     data.ALLOWED_PRIVACY_NOTICE_VERSIONS,
@@ -373,6 +511,54 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     );
   }
 
+  const rawMediaSigningSecret = data.MEDIA_SIGNING_SECRET?.trim();
+  if (rawMediaSigningSecret !== undefined && rawMediaSigningSecret.length > 0 && rawMediaSigningSecret.length < 32) {
+    throw new ApiError(
+      500,
+      'CONFIG_ERROR',
+      'Configured media signing secret must be at least 32 characters.'
+    );
+  }
+
+  if (isNonLocal && (enablePublicMediaDelivery || enablePrivateAttachments) && !enableMediaStorage) {
+    throw new ApiError(
+      500,
+      'CONFIG_ERROR',
+      'Public media delivery or private attachments cannot be enabled while ENABLE_MEDIA_STORAGE is false.'
+    );
+  }
+
+  if (isNonLocal && (enableMediaStorage || enablePublicMediaDelivery || enablePrivateAttachments)) {
+    if (!enforceZeroTrust) {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'Media storage cannot be enabled outside local development without Zero Trust protection.'
+      );
+    }
+    if (!rawMediaSigningSecret || rawMediaSigningSecret.length < 32) {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'MEDIA_SIGNING_SECRET (minimum 32 chars) is required before enabling media storage outside local development.'
+      );
+    }
+    if (rawScreeningMode === 'fail_closed_unconfigured') {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'Media storage cannot be enabled outside local development while malware screening is fail_closed_unconfigured.'
+      );
+    }
+  }
+
+  const mediaSigningSecret =
+    rawMediaSigningSecret && rawMediaSigningSecret.length >= 32
+      ? rawMediaSigningSecret
+      : appEnv === 'local'
+        ? getIsolateFallbackMediaSecret()
+        : undefined;
+
   const rawSalt = data.IP_HASH_SALT?.trim();
   if (rawSalt !== undefined && rawSalt.length > 0 && rawSalt.length < 16) {
     throw new ApiError(500, 'CONFIG_ERROR', 'Configured client IP hashing salt must be at least 16 characters.');
@@ -394,10 +580,23 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     enableEnquiryIntake,
     enablePublicCmsApi,
     enablePricingPublication,
+    enableMediaStorage,
+    enablePublicMediaDelivery,
+    enablePrivateAttachments,
     enquiryProcessingBasis,
     allowedPrivacyNoticeVersions,
     ...(enquiryRetentionDays !== undefined ? { enquiryRetentionDays } : {}),
     maxBodyBytes,
+    maxImageUploadBytes,
+    maxPrivateDocBytes,
+    maxPublicMediaBucketBytes,
+    maxPrivateAttachmentsBucketBytes,
+    maxPendingMediaUploads,
+    mediaUploadTokenTtlSeconds,
+    mediaDownloadTokenTtlSeconds,
+    mediaStorageTierPolicy: 'standard_only',
+    mediaScreeningMode: rawScreeningMode,
+    ...(mediaSigningSecret ? { mediaSigningSecret } : {}),
     enforceTurnstile,
     enableDevTurnstileBypass: !isNonLocal && data.ENABLE_DEV_TURNSTILE_BYPASS === 'true',
     turnstileAllowedHostnames,

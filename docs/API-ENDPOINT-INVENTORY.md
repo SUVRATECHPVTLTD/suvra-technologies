@@ -1,8 +1,8 @@
 # API Endpoint Inventory & Contracts — Suvra Technologies
 
-**Status**: `B01–B05 IMPLEMENTED LOCALLY (PRODUCTION DEPLOYMENT & PUBLIC ACTIVATION FLAGS DISABLED BY DEFAULT)`  
+**Status**: `B01–B06 IMPLEMENTED LOCALLY (PRODUCTION DEPLOYMENT & PUBLIC ACTIVATION FLAGS DISABLED BY DEFAULT)`  
 **Target Framework**: Hono on Cloudflare Workers (`TypeScript` + `Zod` + `Drizzle ORM`)  
-**Base URL & Opt-In Envs**: `VITE_API_BASE_URL` (requires `VITE_ENABLE_ENQUIRY_API="true"`, `VITE_ENABLE_CMS_API="true"`, `VITE_ENABLE_PRICING_API="true"` explicitly for remote reads/writes)
+**Base URL & Opt-In Envs**: `VITE_API_BASE_URL` (requires `VITE_ENABLE_ENQUIRY_API="true"`, `VITE_ENABLE_CMS_API="true"`, `VITE_ENABLE_PRICING_API="true"`, `VITE_ENABLE_MEDIA_API="true"` explicitly for remote reads/writes)
 
 ---
 
@@ -23,9 +23,10 @@ Before provisioning Worker routes, every candidate endpoint is evaluated against
 | `GET/POST/PATCH /api/admin/articles*` & `/api/admin/case-studies*` | **Implemented Locally (B05 — Zero Trust)** | Full versioned draft/review/approve/reject/publish/unpublish/archive/restore CMS lifecycle + client authorization create/revoke endpoints |
 | `GET /api/admin/audit-logs` | **Implemented Locally (B05 — Zero Trust)** | Owner-only bounded (`limit <= 50`) audit log reader with masked emails |
 | `GET/PATCH /api/admin/enquiries*` | **Implemented Locally (B04 — Zero Trust)** | Protected Owner/Editor lead listing, detail inspection, and optimistic-locked status triage |
-| `POST /api/chat` & `/api/admin/assistant` | **Deferred (`B06+` Workers AI)** | Serves Suvra AI Assistant when enabled, enforcing FAQ interception + daily Neuron caps (`ai_backend_enabled = 0` today) |
+| `GET/HEAD /api/media/:assetId` | **Implemented Locally (B06 — Disabled by Default)** | Serves approved, validated `public_cms` images linked to published CMS entries when `ENABLE_PUBLIC_MEDIA_DELIVERY="true"` (`503` when disabled; `404` for private/withdrawn/revoked assets) |
+| `POST/GET/PUT /api/admin/media*` | **Implemented Locally (B06 — Zero Trust)** | Quarantine-first R2 uploads (`POST uploads`, `PUT uploads/:id/content`, `POST uploads/:id/complete`), Owner approval/withdraw/delete, Owner-only private downloads & bounded `/reconcile` (see [`MEDIA-UPLOAD-AND-DOWNLOAD-API-CONTRACT.md`](./MEDIA-UPLOAD-AND-DOWNLOAD-API-CONTRACT.md)) |
+| `POST /api/chat` & `/api/admin/assistant` | **Deferred (`B07+` Workers AI)** | Serves Suvra AI Assistant when enabled, enforcing FAQ interception + daily Neuron caps (`ai_backend_enabled = 0` today) |
 | `GET /api/services`, `/industries`, `/locations`, `/faqs` | **Static (Build-Time)** | Stable corporate catalog & SEO routes kept static in TypeScript (`src/data/*`) to conserve D1 reads |
-| `POST /api/admin/media/presign` | **Deferred (`B06+` R2)** | Phase 2 signed R2 upload URL generator (`mediaRef` strings validated without R2 buckets in B05) |
 
 ---
 
@@ -154,4 +155,5 @@ Every `/api/admin/*` route requires a valid `CF-Access-Jwt-Assertion` verified a
 | `/api/admin/articles*` | `GET`, `POST`, `PATCH` | `owner`, `editor` (`approve`/`publish`/`unpublish`/`archive`: **`owner`**) | **Implemented Locally (B05)**: Versioned structured blog articles workflow (`submit-review`, `approve`, `reject`, `publish`, `unpublish`, `archive`, `restore`) |
 | `/api/admin/case-studies*` | `GET`, `POST`, `PATCH` | `owner`, `editor` (`approve`/`publish`/`unpublish`/`archive`/auth: **`owner`**) | **Implemented Locally (B05)**: Versioned case studies workflow + client authorization verify/revoke endpoints (`internalEvidenceRef` redacted for `editor`) |
 | `/api/admin/audit-logs` | `GET` | **`owner` only** | **Implemented Locally (B05)**: Bounded (`limit <= 50`) audit viewer with masked emails |
-| `/api/admin/assistant`, `/media/presign`, `/ai-knowledge` | `GET`, `POST`, `PATCH` | `owner` / `editor` | **Deferred (`B06+`)**: Workers AI controls, R2 presign uploads, and grounded knowledge management |
+| `/api/admin/media*` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` | `owner`, `editor` (`approve`/`withdraw`/`delete`/`reconcile`/private scope: **`owner`**) | **Implemented Locally (B06)**: Quarantine R2 uploads, structural validation, screening, approval/withdrawal, private signed downloads, and bounded quota reconciliation (`MEDIA-UPLOAD-AND-DOWNLOAD-API-CONTRACT.md`) |
+| `/api/admin/assistant`, `/ai-knowledge` | `GET`, `POST`, `PATCH` | `owner` / `editor` | **Deferred (`B07+`)**: Workers AI controls and grounded knowledge management |

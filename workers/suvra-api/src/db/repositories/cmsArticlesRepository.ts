@@ -12,9 +12,18 @@ import {
   createPublicationService,
   type AuditActorContext,
 } from '../../lib/cms/publicationService';
+import {
+  buildPublicMediaProjection,
+  validateMediaAssetForCmsBinding,
+} from '../../lib/media/cmsMediaBinding';
 import type { SuvraDatabase } from '../client';
 import { type ArticleCategory, type CmsResourceStatus } from '../constants';
-import { cmsArticleRevisions, cmsArticles } from '../schema';
+import {
+  clientAuthorizations,
+  cmsArticleRevisions,
+  cmsArticles,
+  mediaAssets,
+} from '../schema';
 import type {
   ArticleSectionBlock,
   CmsArticleRevisionRow,
@@ -59,7 +68,9 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
       category?: ArticleCategory;
       limit?: number;
       offset?: number;
+      nowIso?: string;
     }): Promise<PaginatedResult<PublicSafeArticleListItem>> {
+      const nowIso = params?.nowIso ?? new Date().toISOString();
       const { limit, offset } = clampPagination(params?.limit ?? 20, params?.offset ?? 0);
 
       const categoryCondition = params?.category
@@ -79,11 +90,29 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
           canonicalPath: cmsArticleRevisions.canonicalPath,
           seoTitle: cmsArticleRevisions.seoTitle,
           seoDescription: cmsArticleRevisions.seoDescription,
+          mediaId: mediaAssets.id,
+          mediaBucketScope: mediaAssets.bucketScope,
+          mediaLifecycleStatus: mediaAssets.lifecycleStatus,
+          mediaValidationStatus: mediaAssets.validationStatus,
+          mediaScreeningStatus: mediaAssets.screeningStatus,
+          mediaSniffedMimeType: mediaAssets.sniffedMimeType,
+          mediaWidth: mediaAssets.width,
+          mediaHeight: mediaAssets.height,
+          mediaAltText: mediaAssets.altText,
+          mediaCaption: mediaAssets.caption,
+          mediaIsClientAuthorizedProject: mediaAssets.isClientAuthorizedProject,
+          mediaClientAuthStatus: clientAuthorizations.verificationStatus,
+          mediaClientAuthExpiresAt: clientAuthorizations.expiresAt,
         })
         .from(cmsArticles)
         .innerJoin(
           cmsArticleRevisions,
           eq(cmsArticleRevisions.id, cmsArticles.publishedRevisionId)
+        )
+        .leftJoin(mediaAssets, eq(mediaAssets.id, cmsArticleRevisions.mediaAssetId))
+        .leftJoin(
+          clientAuthorizations,
+          eq(clientAuthorizations.id, mediaAssets.clientAuthorizationId)
         )
         .where(
           and(
@@ -98,26 +127,34 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
 
       const hasMore = rows.length > limit;
       return {
-        items: rows.slice(0, limit).map((row) => ({
-          slug: row.slug,
-          title: row.title,
-          category: row.category,
-          summary: row.summary,
-          readTime: row.readTime,
-          authorAttribution: row.authorAttribution,
-          publishedAt: row.publishedAt ?? row.updatedAt,
-          updatedAt: row.updatedAt,
-          canonicalPath: row.canonicalPath,
-          seoTitle: row.seoTitle,
-          seoDescription: row.seoDescription,
-        })),
+        items: rows.slice(0, limit).map((row) => {
+          const media = buildPublicMediaProjection(row, nowIso);
+          return {
+            slug: row.slug,
+            title: row.title,
+            category: row.category,
+            summary: row.summary,
+            readTime: row.readTime,
+            authorAttribution: row.authorAttribution,
+            mediaAssetId: media ? media.assetId : null,
+            media,
+            publishedAt: row.publishedAt ?? row.updatedAt,
+            updatedAt: row.updatedAt,
+            canonicalPath: row.canonicalPath,
+            seoTitle: row.seoTitle,
+            seoDescription: row.seoDescription,
+          };
+        }),
         limit,
         offset,
         hasMore,
       };
     },
 
-    async getPublicPublishedBySlug(slug: string): Promise<PublicSafeArticleDetail | null> {
+    async getPublicPublishedBySlug(
+      slug: string,
+      nowIso = new Date().toISOString()
+    ): Promise<PublicSafeArticleDetail | null> {
       const [row] = await db
         .select({
           slug: cmsArticles.slug,
@@ -135,11 +172,29 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
           seoDescription: cmsArticleRevisions.seoDescription,
           canonicalPath: cmsArticleRevisions.canonicalPath,
           noindex: cmsArticleRevisions.noindex,
+          mediaId: mediaAssets.id,
+          mediaBucketScope: mediaAssets.bucketScope,
+          mediaLifecycleStatus: mediaAssets.lifecycleStatus,
+          mediaValidationStatus: mediaAssets.validationStatus,
+          mediaScreeningStatus: mediaAssets.screeningStatus,
+          mediaSniffedMimeType: mediaAssets.sniffedMimeType,
+          mediaWidth: mediaAssets.width,
+          mediaHeight: mediaAssets.height,
+          mediaAltText: mediaAssets.altText,
+          mediaCaption: mediaAssets.caption,
+          mediaIsClientAuthorizedProject: mediaAssets.isClientAuthorizedProject,
+          mediaClientAuthStatus: clientAuthorizations.verificationStatus,
+          mediaClientAuthExpiresAt: clientAuthorizations.expiresAt,
         })
         .from(cmsArticles)
         .innerJoin(
           cmsArticleRevisions,
           eq(cmsArticleRevisions.id, cmsArticles.publishedRevisionId)
+        )
+        .leftJoin(mediaAssets, eq(mediaAssets.id, cmsArticleRevisions.mediaAssetId))
+        .leftJoin(
+          clientAuthorizations,
+          eq(clientAuthorizations.id, mediaAssets.clientAuthorizationId)
         )
         .where(
           and(
@@ -159,6 +214,7 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
       const verifiedRelated = rawRelated.filter(
         (relSlug) => relSlug !== row.slug && publishedSlugSet.has(relSlug)
       );
+      const media = buildPublicMediaProjection(row, nowIso);
 
       return {
         slug: row.slug,
@@ -170,6 +226,8 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
         sections: JSON.parse(row.sectionsJson) as ArticleSectionBlock[],
         relatedSlugs: verifiedRelated,
         mediaRef: row.mediaRef,
+        mediaAssetId: media ? media.assetId : null,
+        media,
         publishedAt: row.publishedAt ?? row.updatedAt,
         updatedAt: row.updatedAt,
         canonicalPath: row.canonicalPath,
@@ -285,7 +343,7 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
       nowIso?: string;
     }): Promise<
       | { ok: true; data: { article: CmsArticleRow; revision: CmsArticleRevisionRow } }
-      | { ok: false; code: 'CONFLICT'; message: string }
+      | { ok: false; code: 'CONFLICT' | 'PRECONDITION_FAILED'; message: string }
     > {
       const input = CreateArticlePayloadSchema.parse(params.rawInput);
       const nowIso = params.nowIso ?? new Date().toISOString();
@@ -304,6 +362,15 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
         };
       }
 
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: input.mediaAssetId,
+        stage: 'draft',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
+      }
+
       const articleId = crypto.randomUUID();
       const revisionId = crypto.randomUUID();
       const canonicalPath = deriveArticleCanonicalPath(input.slug);
@@ -317,6 +384,7 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
         sections: input.sections,
         relatedSlugs: input.relatedSlugs,
         mediaRef: input.mediaRef ?? null,
+        mediaAssetId: input.mediaAssetId ?? null,
         seoTitle: input.seoTitle,
         seoDescription: input.seoDescription,
         canonicalPath,
@@ -349,11 +417,11 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
           `INSERT INTO cms_article_revisions (
             id, article_id, revision_number, parent_revision_id,
             title, category, summary, read_time, author_attribution,
-            sections_json, related_slugs_json, media_ref,
+            sections_json, related_slugs_json, media_ref, media_asset_id,
             seo_title, seo_description, canonical_path, noindex,
             review_status, change_summary, content_hash,
             created_by_identity_id, created_by_actor, created_at, updated_at
-          ) VALUES (?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           revisionId,
@@ -366,6 +434,7 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
           JSON.stringify(input.sections),
           JSON.stringify(input.relatedSlugs),
           input.mediaRef ?? null,
+          input.mediaAssetId ?? null,
           input.seoTitle,
           input.seoDescription,
           canonicalPath,
@@ -437,6 +506,15 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
         };
       }
 
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: input.mediaAssetId,
+        stage: 'draft',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
+      }
+
       const canonicalPath = deriveArticleCanonicalPath(detail.article.slug);
       const contentHash = await computeContentHash({
         slug: detail.article.slug,
@@ -448,6 +526,7 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
         sections: input.sections,
         relatedSlugs: input.relatedSlugs,
         mediaRef: input.mediaRef ?? null,
+        mediaAssetId: input.mediaAssetId ?? null,
         seoTitle: input.seoTitle,
         seoDescription: input.seoDescription,
         canonicalPath,
@@ -501,7 +580,7 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
             .prepare(
               `UPDATE cms_article_revisions
                SET title = ?, category = ?, summary = ?, read_time = ?, author_attribution = ?,
-                   sections_json = ?, related_slugs_json = ?, media_ref = ?,
+                   sections_json = ?, related_slugs_json = ?, media_ref = ?, media_asset_id = ?,
                    seo_title = ?, seo_description = ?, canonical_path = ?, noindex = ?,
                    change_summary = ?, content_hash = ?, updated_at = ?
                WHERE id = ? AND article_id = ? AND review_status = 'draft' AND (SELECT changes()) = 1`
@@ -515,6 +594,7 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
               JSON.stringify(input.sections),
               JSON.stringify(input.relatedSlugs),
               input.mediaRef ?? null,
+              input.mediaAssetId ?? null,
               input.seoTitle,
               input.seoDescription,
               canonicalPath,
@@ -530,12 +610,12 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
               `INSERT INTO cms_article_revisions (
                 id, article_id, revision_number, parent_revision_id,
                 title, category, summary, read_time, author_attribution,
-                sections_json, related_slugs_json, media_ref,
+                sections_json, related_slugs_json, media_ref, media_asset_id,
                 seo_title, seo_description, canonical_path, noindex,
                 review_status, change_summary, content_hash,
                 created_by_identity_id, created_by_actor, created_at, updated_at
               )
-              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
+              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
               WHERE (SELECT changes()) = 1`
             )
             .bind(
@@ -551,6 +631,7 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
               JSON.stringify(input.sections),
               JSON.stringify(input.relatedSlugs),
               input.mediaRef ?? null,
+              input.mediaAssetId ?? null,
               input.seoTitle,
               input.seoDescription,
               canonicalPath,
@@ -641,6 +722,15 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
           code: 'PRECONDITION_FAILED',
           message: `Article revision in status '${rev.reviewStatus}' cannot be submitted for review.`,
         };
+      }
+
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: rev.mediaAssetId,
+        stage: 'draft',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
       }
 
       const nextStatus = detail.article.status === 'published' ? 'published' : 'in_review';
@@ -747,6 +837,15 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
           code: 'PRECONDITION_FAILED',
           message: 'Article revision must be submitted for review before Owner approval.',
         };
+      }
+
+      const mediaCheck = await validateMediaAssetForCmsBinding(d1, {
+        mediaAssetId: rev.mediaAssetId,
+        stage: 'approve',
+        nowIso,
+      });
+      if (!mediaCheck.ok) {
+        return mediaCheck;
       }
 
       const nextStatus = detail.article.status === 'published' ? 'published' : 'approved';
@@ -1157,12 +1256,12 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
           `INSERT INTO cms_article_revisions (
             id, article_id, revision_number, parent_revision_id,
             title, category, summary, read_time, author_attribution,
-            sections_json, related_slugs_json, media_ref,
+            sections_json, related_slugs_json, media_ref, media_asset_id,
             seo_title, seo_description, canonical_path, noindex,
             review_status, change_summary, content_hash,
             created_by_identity_id, created_by_actor, created_at, updated_at
           )
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
           WHERE (SELECT changes()) = 1`
         )
         .bind(
@@ -1178,6 +1277,7 @@ export function createCmsArticlesRepository(db: SuvraDatabase, d1: D1Database) {
           sourceRev.sectionsJson,
           sourceRev.relatedSlugsJson,
           sourceRev.mediaRef,
+          sourceRev.mediaAssetId,
           sourceRev.seoTitle,
           sourceRev.seoDescription,
           sourceRev.canonicalPath,

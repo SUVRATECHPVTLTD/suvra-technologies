@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { adminIdentities } from './adminIdentities';
 import { cmsArticles } from './cmsArticles';
+import { mediaAssets } from './mediaAssets';
 
 export const cmsArticleRevisions = sqliteTable(
   'cms_article_revisions',
@@ -20,6 +21,9 @@ export const cmsArticleRevisions = sqliteTable(
     sectionsJson: text('sections_json').notNull(),
     relatedSlugsJson: text('related_slugs_json').notNull().default('[]'),
     mediaRef: text('media_ref'),
+    mediaAssetId: text('media_asset_id').references(() => mediaAssets.id, {
+      onDelete: 'set null',
+    }),
     seoTitle: text('seo_title').notNull(),
     seoDescription: text('seo_description').notNull(),
     canonicalPath: text('canonical_path').notNull(),
@@ -52,6 +56,7 @@ export const cmsArticleRevisions = sqliteTable(
   (table) => [
     uniqueIndex('uq_cms_article_rev_num').on(table.articleId, table.revisionNumber),
     index('idx_cms_article_rev_status').on(table.articleId, table.reviewStatus),
+    index('idx_cms_article_rev_media').on(table.mediaAssetId),
     check('chk_art_rev_num_pos', sql`${table.revisionNumber} >= 1`),
     check('chk_art_rev_title_len', sql`length(${table.title}) BETWEEN 5 AND 180`),
     check(

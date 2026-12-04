@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { usePublicServicePricing } from '../../context/PublicContentContext';
+import { suvraApi } from '../../services/apiClient';
 import type {
   BlogArticle,
   IndustryItem,
@@ -28,6 +29,7 @@ import type {
   PublicCaseStudySummary,
   ServiceItem,
 } from '../../types/cms';
+import { VerifiedCmsMedia } from '../ui/VerifiedCmsMedia';
 
 const SERVICE_ICON_MAP: Record<string, typeof Globe> = {
   'website-development': Globe,
@@ -287,6 +289,11 @@ function PortfolioSchematicVisual({ slug }: { slug: string }) {
 }
 
 export function ProjectCard({ project }: { project: ProjectConcept | PublicCaseStudySummary }) {
+  const [mediaLoadError, setMediaLoadError] = useState(false);
+  const projectMedia = 'media' in project ? project.media ?? null : null;
+  const resolvedMediaUrl = suvraApi.resolvePublicMediaUrl(projectMedia?.url);
+  const showVerifiedMedia = Boolean(suvraApi.isMediaApiEnabled() && projectMedia && resolvedMediaUrl && !mediaLoadError);
+
   return (
     <Link
       to={`/case-studies/${project.slug}`}
@@ -299,7 +306,17 @@ export function ProjectCard({ project }: { project: ProjectConcept | PublicCaseS
             className="pointer-events-none absolute inset-0 bg-blueprint-grid opacity-[0.28] dark:opacity-[0.18]"
           />
           <div className="relative z-10">
-            <PortfolioSchematicVisual slug={project.slug} />
+            {showVerifiedMedia ? (
+              <VerifiedCmsMedia
+                media={projectMedia}
+                fallbackAlt={`${project.title} visual`}
+                aspectClassName="h-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                imgClassName="w-full h-full object-cover"
+                onLoadError={() => setMediaLoadError(true)}
+              />
+            ) : (
+              <PortfolioSchematicVisual slug={project.slug} />
+            )}
           </div>
         </div>
 
@@ -336,12 +353,21 @@ export function ProjectCard({ project }: { project: ProjectConcept | PublicCaseS
 }
 
 export function BlogCard({ article }: { article: BlogArticle | PublicArticleSummary }) {
+  const articleMedia = 'media' in article ? article.media ?? null : null;
+
   return (
     <Link
       to={`/blog/${article.slug}`}
       className="group rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 flex flex-col justify-between transition-all duration-200 hover:border-[#2563EB]/60 dark:hover:border-[#06B6D4]/60 hover:-translate-y-0.5 hover:shadow-[var(--shadow-card)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
     >
       <div>
+        <VerifiedCmsMedia
+          media={articleMedia}
+          fallbackAlt={`${article.title} cover image`}
+          className="mb-4"
+          aspectClassName="aspect-[16/9] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+          imgClassName="w-full h-full object-cover"
+        />
         <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
           <span>{article.category}</span>
           <span aria-hidden="true">·</span>
