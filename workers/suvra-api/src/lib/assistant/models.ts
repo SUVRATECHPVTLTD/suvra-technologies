@@ -25,12 +25,13 @@ export const PER_MESSAGE_ROLE_OVERHEAD_TOKENS = 16;
 export const MAX_GROUNDING_PROMPT_CHARS = 7_200;
 export const MAX_TOTAL_PROMPT_TOKENS = 3_600;
 export const MAX_TOTAL_PROMPT_BYTES = 14_000;
+export const MAX_TOTAL_PROMPT_UPPER_BOUND_TOKENS = 14_500;
 
 /**
  * Verified Cloudflare Workers AI catalog (checked 2026-12 for Suvra Technologies B07).
  * Neuron conversion rates mirror Cloudflare Workers AI published per-1M-token rates
  * against the 10,000 Neurons/day Workers AI free allocation resetting daily at 00:00 UTC
- * (Suvra hard ceiling: 8,000/day in seed defaults, max 9,500 in env validation).
+ * (Suvra enforced application ceilings: 8,000 estimated Neurons/day and 500 AI invocations/day).
  */
 export const WORKERS_AI_MODEL_CATALOG: Record<VerifiedWorkersAiModel, WorkersAiModelSpec> = {
   '@cf/meta/llama-3.1-8b-instruct-fp8-fast': {
@@ -85,7 +86,9 @@ export function resolveModelSpec(modelId: string): WorkersAiModelSpec {
 }
 
 /**
- * Conservative UTF-8 byte-based token estimator (~3 UTF-8 bytes/token) accounting for Devanagari multi-byte overhead.
+ * Ordinary display/telemetry token estimator (~3 UTF-8 bytes/token).
+ * Used ONLY for approximate post-execution estimates when provider usage counts are absent,
+ * NEVER as a pre-execution worst-case budget bound.
  */
 export function estimateTokensFromText(text: string): number {
   if (!text) {
@@ -93,6 +96,80 @@ export function estimateTokensFromText(text: string): number {
   }
   const byteLen = new TextEncoder().encode(text).length;
   return Math.max(1, Math.ceil(byteLen / 3));
+}
+
+/**
+ * Provable worst-case byte-level BPE token upper bound (`1 UTF-8 byte = 1 base BPE token`).
+ * For Llama 3.1/3.2 tiktoken byte-level BPE, base tokens cover every byte 0x00..0xFF and merges
+ * can only decrease or preserve token count, guaranteeing `actual_tokens <= utf8_byte_length`
+ * across arbitrary ASCII, Devanagari, emojis, symbols, and mixed punctuation.
+ */
+export function calculateUpperBoundTokensFromText(text: string): number {
+  if (!text) {
+    return 0;
+  }
+  return new TextEncoder().encode(text).length;
+}
+
+export interface ConversationTokenBounds {
+  ordinaryTokens: number;
+  upperBoundTokens: number;
+  totalBytes: number;
+}
+
+/**
+ * Computes both ordinary estimated input tokens and the provable BPE worst-case upper bound
+ * across formatted Llama chat messages. Returns `null` (fail closed) on malformed messages
+ * or whenever byte/token/context-window bounds are exceeded.
+ */
+export function calculateConversationInputTokenBounds(
+  messages: ReadonlyArray<{ role: string; content: string }>,
+  maxOutputTokens: number,
+  modelId?: string
+): ConversationTokenBounds | null {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return null;
+  }
+  if (!Number.isFinite(maxOutputTokens) || maxOutputTokens < 1) {
+    return null;
+  }
+
+  const encoder = new TextEncoder();
+  let ordinaryTokens = PROMPT_TEMPLATE_OVERHEAD_TOKENS;
+  let upperBoundTokens = PROMPT_TEMPLATE_OVERHEAD_TOKENS;
+  let totalBytes = 0;
+
+  for (const msg of messages) {
+    if (
+      !msg ||
+      (msg.role !== 'system' && msg.role !== 'user' && msg.role !== 'assistant') ||
+      typeof msg.content !== 'string'
+    ) {
+      return null;
+    }
+    const byteLen = encoder.encode(msg.content).length;
+    totalBytes += byteLen;
+    ordinaryTokens += PER_MESSAGE_ROLE_OVERHEAD_TOKENS + Math.max(1, Math.ceil(byteLen / 3));
+    upperBoundTokens += PER_MESSAGE_ROLE_OVERHEAD_TOKENS + byteLen;
+  }
+
+  if (
+    !Number.isFinite(totalBytes) ||
+    !Number.isFinite(upperBoundTokens) ||
+    totalBytes > MAX_TOTAL_PROMPT_BYTES ||
+    upperBoundTokens > MAX_TOTAL_PROMPT_UPPER_BOUND_TOKENS
+  ) {
+    return null;
+  }
+
+  if (modelId) {
+    const spec = resolveModelSpecStrict(modelId);
+    if (!spec || upperBoundTokens + Math.ceil(maxOutputTokens) > spec.contextWindowTokens) {
+      return null;
+    }
+  }
+
+  return { ordinaryTokens, upperBoundTokens, totalBytes };
 }
 
 export function estimateConversationInputTokens(
@@ -116,10 +193,13 @@ export function calculateNeuronsStrict(
   inputTokens: number,
   outputTokens: number
 ): number {
+  if (!Number.isFinite(inputTokens) || inputTokens < 0 || !Number.isFinite(outputTokens) || outputTokens < 0) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid negative or non-finite token count.');
+  }
   const spec = resolveModelSpec(modelId);
   const raw =
-    (Math.max(0, inputTokens) * spec.inputNeuronsPer1MTokens +
-      Math.max(0, outputTokens) * spec.outputNeuronsPer1MTokens) /
+    (inputTokens * spec.inputNeuronsPer1MTokens +
+      outputTokens * spec.outputNeuronsPer1MTokens) /
     1_000_000;
   return Math.max(1, Math.ceil(raw));
 }
@@ -127,14 +207,24 @@ export function calculateNeuronsStrict(
 export const calculateNeurons = calculateNeuronsStrict;
 
 /**
- * Computes conservative worst-case pre-invocation Neuron reservation using
- * estimated prompt tokens (including template overhead + 20% safety buffer) and configured max_output_tokens.
+ * Computes conservative worst-case pre-invocation Neuron reservation from a provable
+ * upper-bound input token count (chat-template headers + 1 token per UTF-8 byte)
+ * and configured max_output_tokens.
  */
 export function calculateWorstCaseReservationNeurons(
   modelId: string,
-  estimatedInputTokens: number,
+  upperBoundInputTokens: number,
   maxOutputTokens: number
 ): number {
-  const paddedInput = Math.max(128, Math.ceil((estimatedInputTokens + PROMPT_TEMPLATE_OVERHEAD_TOKENS) * 1.2));
-  return calculateNeuronsStrict(modelId, paddedInput, Math.max(64, maxOutputTokens));
+  if (
+    !Number.isFinite(upperBoundInputTokens) ||
+    upperBoundInputTokens < 0 ||
+    !Number.isFinite(maxOutputTokens) ||
+    maxOutputTokens < 0
+  ) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Unable to establish valid upper-bound token limits.');
+  }
+  const boundedInput = Math.max(128, Math.ceil(upperBoundInputTokens));
+  const boundedOutput = Math.max(64, Math.ceil(maxOutputTokens));
+  return calculateNeuronsStrict(modelId, boundedInput, boundedOutput);
 }

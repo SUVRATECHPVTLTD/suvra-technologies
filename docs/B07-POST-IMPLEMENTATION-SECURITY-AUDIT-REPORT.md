@@ -1,15 +1,20 @@
 # B07 Post-Implementation Security Audit & Hardening Report — Suvra Technologies
 
 **Date**: `2026-12-05`  
-**Audited Baseline**: Commit `82d1dac9a32466f865fd1a27dacb24a9ac4eb95f` / GitHub Actions CI run `47504658124`  
+**Audited Baseline**: Commit `82d1dac9a32466f865fd1a27dacb24a9ac4eb95f` / Final Acceptance Patch against `03aa0342cd97fbb29a7b3fe261e2b3601499b436`  
 **Audit Scope**: Independent source-code security, concurrency, accounting, knowledge grounding, frontend integration, CI gate, and dependency audit of Phase **B07 (Live Suvra AI Assistant)** across `workers/suvra-api/` and `src/`.  
-**Verification Boundary**: All fixes verified locally via D1/Miniflare Vitest suites (`85/85`), frontend unit tests (`4/4`), Playwright Chromium E2E suites (`B04`–`B07` + `58`-route sweep), and Wrangler bundle dry-runs using `SyntheticLocalAssistantProvider`. Remote Cloudflare Workers AI (`env.AI.run()`) and cloud provisioning remain disabled and deferred.
+**Verification Boundary**: All fixes verified locally via D1/Miniflare Vitest suites (`88/88` across `17` suites), frontend unit tests (`4/4`), Playwright Chromium E2E suites (`B04`–`B07` + `58`-route sweep), and Wrangler bundle dry-runs using `SyntheticLocalAssistantProvider`. Remote Cloudflare Workers AI (`env.AI.run()`) and cloud provisioning remain disabled and deferred.
 
 ---
 
-## 1. Executive Audit Summary (`H01`–`H07`)
+## 1. Executive Audit Summary (`H01`–`H07` + Final Acceptance Patch)
 
-Following completion of the baseline B07 implementation, an independent code review identified atomic accounting, quota-bypass, concurrency, PII/commercial validation, CMS grounding, frontend DTO/badge honesty, and CI workflow gaps. All seven workstreams (`H01`–`H07`) have now been corrected, expanded with `0005_fearless_tomas.sql` (`22` total D1 tables), covered by adversarial regression suites (`b07-assistant-hardening.test.ts` + `src/__tests__/assistantHardening.test.ts`), and re-verified locally end-to-end.
+Following completion of the baseline B07 implementation and `H01`–`H07` hardening, a final acceptance audit tightened three residual areas against commit `03aa0342cd97fbb29a7b3fe261e2b3601499b436`:
+1. **Service-Specific Commercial Pricing**: Deterministic published pricing rendering (`formatDeterministicPublishedServicePricing()`) and strict 1-to-1 `serviceId + startingPrice + currency='INR' + pricingType + billingInterval + query-service consistency` checks inside `sanitizeAssistantOutput()`.
+2. **Circuit Breaker & Reservation Lifecycle**: Expired `half_open` probe recovery inside `reserveBudgetAndSession`, chained `(SELECT changes()) = 1` atomic settlements preventing duplicate-timestamp re-execution or stale-completion breaker closures, pre-dispatch cancellation reverting aborted probes safely to `'open'`, strict `verifyLivePreDispatchGate()` lease/version/ownership checks, and accurate local timeout wording.
+3. **Conservative Byte-Level BPE Upper Bound & Owner Ceilings**: Separated display token estimation from `calculateUpperBoundTokensFromText()` / `calculateConversationInputTokenBounds()` (`1 UTF-8 byte = 1 BPE token` + chat template overhead, fail-closed on overflow) and enforced owner-confirmed daily application ceilings of **`500` AI invocations/day** and **`8,000` estimated Neurons/day** across `constants.ts`, `env.ts`, `assistantConfigRepository.ts`, `adminAssistant.ts`, and `budgetService.ts`.
+
+All fixes are covered by adversarial regression suites (`b07-assistant-hardening.test.ts`, `b07-final-acceptance.test.ts`, and `src/__tests__/assistantHardening.test.ts`) and re-verified locally end-to-end.
 
 ---
 

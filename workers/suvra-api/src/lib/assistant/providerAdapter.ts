@@ -11,7 +11,10 @@ import {
   estimateTokensFromText,
   resolveModelSpecStrict,
 } from './models';
-import { formatInrPublicAmount, type GroundedKnowledgeBundle } from './safety';
+import {
+  formatDeterministicPublishedServicePricing,
+  type GroundedKnowledgeBundle,
+} from './safety';
 
 export interface ProviderMessage {
   role: 'system' | 'user' | 'assistant';
@@ -43,8 +46,15 @@ export interface AssistantProvider {
   generate(input: AssistantGenerateInput): Promise<AssistantGenerateResult>;
 }
 
+/**
+ * Indicates that the local application wait deadline (`requestTimeoutMs`) elapsed before the
+ * provider responded. Note: this does NOT guarantee cancellation of in-flight remote Workers AI
+ * execution; worst-case reserved Neurons remain conservatively charged.
+ */
 export class AssistantTimeoutError extends Error {
-  constructor(message = 'Assistant AI request timed out.') {
+  constructor(
+    message = 'Local wait timeout elapsed before AI provider response completed (remote execution is not guaranteed to cancel).'
+  ) {
     super(message);
     this.name = 'AssistantTimeoutError';
   }
@@ -158,7 +168,6 @@ export class CloudflareWorkersAiProvider implements AssistantProvider {
 
     const { tokens: estimatedInputTokens } = estimateConversationInputTokens(input.messages);
 
-    const controller = new AbortController();
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
     try {
@@ -168,10 +177,14 @@ export class CloudflareWorkersAiProvider implements AssistantProvider {
         temperature: 0.2,
       });
 
+      // Local wait deadline only: Workers AI `env.AI.run()` does not support guaranteed remote abort.
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeoutId = setTimeout(() => {
-          controller.abort();
-          reject(new AssistantTimeoutError('Workers AI request timed out.'));
+          reject(
+            new AssistantTimeoutError(
+              'Local wait timeout elapsed while awaiting Workers AI response (remote inference cannot be cancelled after dispatch).'
+            )
+          );
         }, input.timeoutMs);
       });
 
@@ -358,12 +371,11 @@ export class SyntheticLocalAssistantProvider implements AssistantProvider {
 
     let priceLine = '';
     if (matchedPrice && matchedPrice.startingPrice !== null) {
-      priceLine =
-        input.language === 'hi'
-          ? ` प्रकाशित शुरुआती शुल्क: ${formatInrPublicAmount(matchedPrice.startingPrice)} INR।`
-          : input.language === 'hinglish'
-            ? ` Published starting price: ${formatInrPublicAmount(matchedPrice.startingPrice)} INR hai.`
-            : ` Published starting pricing is ${formatInrPublicAmount(matchedPrice.startingPrice)} INR.`;
+      priceLine = ` ${formatDeterministicPublishedServicePricing({
+        pricing: matchedPrice,
+        language: input.language,
+        ...(best?.title ? { serviceTitle: best.title } : {}),
+      })}`;
     } else if (/price|pricing|cost|quote|budget|kitna|paisa|kharcha/i.test(q)) {
       priceLine =
         input.language === 'hi'

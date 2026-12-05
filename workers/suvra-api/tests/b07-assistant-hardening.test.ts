@@ -658,16 +658,17 @@ describe('Suvra API Worker — B07 Post-Implementation Security Hardening (H01�
     expect(fakeBody.data.message).not.toContain('49,999');
     expect(fakeBody.data.message).toContain('Custom Pricing');
 
-    // Verify published ₹25,000 IS allowed cleanly, while unapproved ₹95,000 and https://suvra.tech and HTML are blocked/rewritten
+    // Verify published Website Development ₹25,000 INR starting price (one-time) IS allowed cleanly, while HTML and unapproved URLs are blocked/rewritten
     const validSan = sanitizeAssistantOutput({
-      rawOutput: 'Approved tier starts at ₹25,000. Visit https://wa.me/917281921311 or <script>alert(1)</script> https://suvra.tech/fake',
+      rawOutput:
+        'Website Development has an approved starting price of ₹25,000 INR (one-time). Visit https://wa.me/917281921311 or <script>alert(1)</script> https://suvra.tech/fake',
       language: 'en',
       fallbackMessage: 'Fallback',
       publishedPricing: [{ serviceId: 'website-development', pricingType: 'starting_price', startingPrice: 25000, currency: 'INR', locale: 'en-IN', billingInterval: 'one_time', estimatedDuration: null, includedDeliverables: [], exclusions: [], updatedAt: new Date().toISOString() }],
       allowedOrigins: ['https://suvratechnologies.com'],
     });
     expect(validSan.redacted).toBe(false);
-    expect(validSan.text).toContain('₹25,000');
+    expect(validSan.text).toContain('₹25,000 INR');
     expect(validSan.text).toContain('https://wa.me/917281921311');
     expect(validSan.text).not.toContain('<script>');
     expect(validSan.text).not.toContain('suvra.tech');

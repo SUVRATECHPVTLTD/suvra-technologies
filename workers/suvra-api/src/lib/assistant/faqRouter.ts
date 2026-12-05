@@ -1,7 +1,10 @@
 import type { PublishedAiKnowledgeItem, PublicSafePricingProjection } from '../../db/types';
 import type { AssistantAction, AssistantLanguage } from '../../types/api';
 import { getLocalizedCustomPricingNote, getLocalizedFallbackGuidance } from './language';
-import { buildApprovedActions, formatInrPublicAmount } from './safety';
+import {
+  buildApprovedActions,
+  formatDeterministicPublishedServicePricing,
+} from './safety';
 
 export interface DeterministicFaqMatch {
   matched: boolean;
@@ -188,13 +191,11 @@ export function routeDeterministicFaq(params: {
         (p) => p.serviceId === matchedService.entry.serviceSlug
       );
       if (pubPrice && pubPrice.startingPrice !== null) {
-        const formatted = formatInrPublicAmount(pubPrice.startingPrice);
-        const msg =
-          language === 'hi'
-            ? `${matchedService.entry.title} के लिए प्रकाशित शुरुआती मूल्य ${formatted} INR (${pubPrice.billingInterval}) है। सटीक कोटेशन के लिए /start-a-project पर विवरण भेजें।`
-            : language === 'hinglish'
-              ? `${matchedService.entry.title} ki published starting price ${formatted} INR (${pubPrice.billingInterval}) hai. Exact quote ke liye /start-a-project par requirements share karein.`
-              : `${matchedService.entry.title} has an approved published starting rate of ${formatted} INR (${pubPrice.billingInterval}). Share your scope on /start-a-project for an exact quotation.`;
+        const msg = formatDeterministicPublishedServicePricing({
+          pricing: pubPrice,
+          language,
+          serviceTitle: matchedService.entry.title,
+        });
         return {
           matched: true,
           intentKey: `pricing:${matchedService.entry.serviceSlug}`,

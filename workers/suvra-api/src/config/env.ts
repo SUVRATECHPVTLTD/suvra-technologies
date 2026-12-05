@@ -379,14 +379,14 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     data.ASSISTANT_MAX_DAILY_REQUESTS,
     DEFAULT_ASSISTANT_MAX_DAILY_REQUESTS,
     1,
-    10_000,
+    500,
     'assistant max daily requests'
   );
   const assistantMaxDailyNeurons = parseBoundedInt(
     data.ASSISTANT_MAX_DAILY_NEURONS,
     DEFAULT_ASSISTANT_MAX_DAILY_NEURONS,
     100,
-    9_500,
+    8_000,
     'assistant max daily neurons'
   );
   const assistantMaxConcurrentAi = parseBoundedInt(

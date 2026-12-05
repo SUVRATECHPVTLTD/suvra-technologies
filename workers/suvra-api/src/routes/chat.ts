@@ -29,10 +29,8 @@ import {
   getLocalizedSensitiveDataDeflection,
 } from '../lib/assistant/language';
 import {
+  calculateConversationInputTokenBounds,
   calculateNeuronsStrict,
-  estimateConversationInputTokens,
-  MAX_TOTAL_PROMPT_BYTES,
-  MAX_TOTAL_PROMPT_TOKENS,
   resolveModelSpecStrict,
 } from '../lib/assistant/models';
 import {
@@ -105,9 +103,12 @@ function buildBoundedProviderMessages(params: {
   systemPrompt: string;
   boundedContext: Array<{ role: 'user' | 'assistant'; content: string }>;
   userMessage: string;
+  maxOutputTokens: number;
+  modelId: string;
 }): {
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
-  tokens: number;
+  ordinaryTokens: number;
+  upperBoundTokens: number;
   totalBytes: number;
 } | null {
   let context = [...params.boundedContext];
@@ -121,9 +122,13 @@ function buildBoundedProviderMessages(params: {
         content: `<untrusted_visitor_input>\n${params.userMessage}\n</untrusted_visitor_input>`,
       },
     ];
-    const stats = estimateConversationInputTokens(messages);
-    if (stats.tokens <= MAX_TOTAL_PROMPT_TOKENS && stats.totalBytes <= MAX_TOTAL_PROMPT_BYTES) {
-      return { messages, ...stats };
+    const bounds = calculateConversationInputTokenBounds(
+      messages,
+      params.maxOutputTokens,
+      params.modelId
+    );
+    if (bounds) {
+      return { messages, ...bounds };
     }
     if (context.length === 0) {
       return null;
@@ -520,10 +525,21 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       userQuery: body.message,
     });
 
+    const effectiveMaxOutputTokens = Math.min(
+      configRow.maxOutputTokens,
+      config.assistantMaxOutputTokens
+    );
+    const effectiveTimeoutMs = Math.min(
+      configRow.requestTimeoutMs,
+      config.assistantRequestTimeoutMs
+    );
+
     const boundedPrompt = buildBoundedProviderMessages({
       systemPrompt,
       boundedContext,
       userMessage: body.message,
+      maxOutputTokens: effectiveMaxOutputTokens,
+      modelId: activeModelId,
     });
 
     if (!boundedPrompt) {
@@ -557,15 +573,6 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       );
     }
 
-    const effectiveMaxOutputTokens = Math.min(
-      configRow.maxOutputTokens,
-      config.assistantMaxOutputTokens
-    );
-    const effectiveTimeoutMs = Math.min(
-      configRow.requestTimeoutMs,
-      config.assistantRequestTimeoutMs
-    );
-
     const sessionKeyHash = await deriveSessionKeyHash({
       ipHash,
       verifiedCookieSid,
@@ -578,7 +585,8 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       configRow,
       providerMode: provider.mode,
       modelId: activeModelId,
-      estimatedInputTokens: boundedPrompt.tokens,
+      estimatedInputTokens: boundedPrompt.ordinaryTokens,
+      upperBoundInputTokens: boundedPrompt.upperBoundTokens,
       maxOutputTokens: effectiveMaxOutputTokens,
       sessionKeyHash,
       maxDailyRequestsCap: config.assistantMaxDailyRequests,
@@ -780,6 +788,8 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         language: detectedLanguage,
         fallbackMessage: configRow.fallbackMessage || ASSISTANT_DEFAULT_FALLBACK_MESSAGE,
         publishedPricing,
+        userQuery: body.message,
+        knowledgeEntries,
         allowedOrigins: config.allowedOrigins,
       });
 

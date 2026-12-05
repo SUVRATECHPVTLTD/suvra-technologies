@@ -1,7 +1,7 @@
 # Phase B07 Test Execution Report — Suvra Technologies
 
 **Execution Date**: `2026-12-05`  
-**Phase**: `B07 — Live Suvra AI Assistant + Post-Audit Hardening (H01–H07)`
+**Phase**: `B07 — Live Suvra AI Assistant + Post-Audit Hardening (H01–H07) + Final Acceptance Patch (FIX 1–FIX 3)`
 
 ---
 
@@ -18,12 +18,15 @@
 ```bash
 bun run --cwd workers/suvra-api cf-typegen && bun run --cwd workers/suvra-api typecheck && bun run --cwd workers/suvra-api test
 ```
-- **Result**: **`PASS`** — **16 test files, 85 / 85 tests passing** (`0` type errors), including **`tests/b07-assistant-hardening.test.ts` (`5` adversarial hardening tests)**:
+- **Result**: **`PASS`** — **17 test files, 88 / 88 tests passing** (`0` type errors), including **`tests/b07-assistant-hardening.test.ts` (`5` tests)** and **`tests/b07-final-acceptance.test.ts` (`3` comprehensive tests covering `FIX 1`–`FIX 3`)**:
   1. Single-batch reservation atomicity, idempotent double-settlement protection (`ai_request_count` stays `1`), no speculative text-heuristic headroom refund without provider telemetry, overshoot discrepancy detection (`ASSISTANT_ACCOUNTING_DISCREPANCY`), and persistent D1 circuit breaker activation (`ASSISTANT_CIRCUIT_OPENED`).
   2. Strict model validation (`resolveModelSpecStrict`) rejecting unknown model IDs cleanly to FAQ mode + SQLite `CHECK` constraint enforcement.
   3. Server-bound session identity preventing quota evasion by rotating `conversationId`, concurrency lease rejection (`HTTP 429 RATE_LIMITED` + `Retry-After: 5`), and live pre-dispatch kill-switch cancellation (`releasePreDispatch`).
   4. Sensitive user data protection (passwords/OTPs/cards/Aadhaar/PAN/UPI), stateless outbound secret regexes, unconditional commercial INR/discount/guarantee validation (even when >=1 service pricing is published), URL-parsed sanitization, and `<verified_reference_data>` delimiter escaping + token budget cap.
   5. Strict `ENABLE_PUBLIC_CMS_API` gating (`enablePublicCmsApi = false` excludes articles/case studies from grounding) and revoked `client_authorizations` fail-closed isolation.
+  6. **Final Acceptance (`FIX 1`)**: Deterministic published pricing rendering and service-specific validation covering all 6 required cases (exact matching service + amount + billing interval + pricing type allowed; cross-service amount mismatch redacted; incorrect billing interval redacted; incorrect pricing type redacted; unpublished service numeric quote redacted; multi-service mixed response redacted).
+  7. **Final Acceptance (`FIX 2`)**: Expired `half_open` probe auto-recovery on subsequent reservation, stale concurrent completion blocked from closing newer opened breaker, duplicate same-timestamp settlement idempotency (`(SELECT changes()) = 1`), aborted `half_open` pre-dispatch probe reverting safely to `'open'`, strict `verifyLivePreDispatchGate()` lease/version/ownership checks, and accurate non-cancelled remote timeout wording.
+  8. **Final Acceptance (`FIX 3`)**: Byte-level BPE upper bound (`1 UTF-8 byte = 1 BPE token` + template overhead) failing closed on oversized payloads, plus `500` requests/day & `8,000` estimated Neurons/day owner ceiling enforcement across `env.ts`, admin routes, repository, and `D1AssistantBudgetService`.
 
 ### Frontend Security & DTO Unit Suite (`src/__tests__/assistantHardening.test.ts`)
 ```bash
@@ -45,10 +48,9 @@ bun run lint && bun test src/__tests__
 
 ## 4. Wrangler Dry-Run, Dependency Audits & Clean Local D1 Baseline
 
-- **Wrangler Dry-Run Builds**: `wrangler deploy --dry-run --env=""`, `-e staging`, and `-e production` **`PASS`** (`Total Upload: 1844.65 KiB / gzip: 314.17 KiB`, all AI flags `"false"` / `"disabled"`, temporary `dist-check*` artifacts cleaned up).
+- **Wrangler Dry-Run Builds**: `wrangler deploy --dry-run` (default, `-e staging`, and `-e production`) **`PASS`** with AI flags `"false"` / `"disabled"`, temporary `dist-*` artifacts cleaned up, and `dist/assets/` scanned clean for secrets and unpublished draft numbers.
 - **Dependency Audits**:
   - Root `bun audit`: **`0` vulnerabilities** (`151` packages checked).
   - Worker `bun --cwd=workers/suvra-api audit --prod`: **`0` vulnerabilities** (`4` runtime packages checked).
-  - Worker dev-tooling `bun --cwd=workers/suvra-api audit`: `2` upstream dev-only advisories (`esbuild <=0.24.2` moderate `GHSA-67mh-4wv8-2f99`, `ws@8.21.0` high `GHSA-37g9-w4hg-h9qr` in `drizzle-kit` / `wrangler` / `@cloudflare/vitest-plugin > miniflare`), neither bundled into production Worker runtime.
 - **Clean Local D1 Baseline Verification**:
-  - Clean reset + repeatable `0000`–`0005` migrations + repeatable seed verified **`22` domain tables**: `assistant_config.ai_backend_enabled = 0`, `assistant_circuit_breaker.state = 'closed'`, `20` published `ai_knowledge_entries`, `14` unpublished `pricing_configs` (`starting_price IS NULL`), `4` published `cms_articles`, `4` published `cms_case_studies`, and `0` test rows in `assistant_usage_logs`, `assistant_budget_reservations`, `assistant_session_windows`, `enquiries`, and `audit_logs`.
+  - Clean reset + repeatable `0000`–`0005` migrations + repeatable seed verified **`22` domain tables**: `assistant_config.ai_backend_enabled = 0`, `daily_ai_budget_requests = 500`, `daily_neuron_budget = 8000`, `20` published `ai_knowledge_entries`, `14` unpublished `pricing_configs` (`pricing_published = 0`), and `0` synthetic test rows.

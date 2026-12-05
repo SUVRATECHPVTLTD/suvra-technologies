@@ -52,6 +52,8 @@ export const assistantConfig = sqliteTable(
       'chk_assistant_config_session_win',
       sql`${table.sessionWindowSeconds} BETWEEN 60 AND 3600`
     ),
+    // D1 table constraints allow <= 10,000 for schema migration stability; runtime env, admin API,
+    // repository Zod validation, and budgetService strictly enforce max 500 requests/day & 8,000 Neurons/day.
     check(
       'chk_assistant_config_daily_budget',
       sql`${table.dailyAiBudgetRequests} BETWEEN 0 AND 10000`

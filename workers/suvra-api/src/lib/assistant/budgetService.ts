@@ -1,6 +1,8 @@
 import type { SuvraDatabase } from '../../db/client';
 import {
   ASSISTANT_DEFAULT_MAX_CONCURRENT_AI,
+  ASSISTANT_HARD_MAX_NEURONS_PER_DAY,
+  ASSISTANT_HARD_MAX_REQUESTS_PER_DAY,
   ASSISTANT_SINGLETON_ID,
 } from '../../db/constants';
 import { createAssistantUsageRepository } from '../../db/repositories/assistantUsageRepository';
@@ -148,11 +150,12 @@ export class D1AssistantBudgetService {
   /**
    * Atomically enforces inside a single D1 SQLite transaction:
    * 1. Verified model catalog validation
-   * 2. Expired concurrency lease reclamation (without unverified neuron refunds)
+   * 2. Expired concurrency lease reclamation (preserving conservative reserved Neurons)
+   *    AND recovery of expired/orphaned `half_open` probe locks back to `open` with cooldown
    * 3. Active kill switch (`enabled === 1 && ai_backend_enabled === 1`) and optimistic `config.version`
    * 4. Persistent `assistant_circuit_breaker` state (closed or cooled-down single half-open probe)
    * 5. Global concurrent AI lease ceiling (`max_concurrent_ai`)
-   * 6. Daily request cap AND worst-case daily Neuron ceiling
+   * 6. Daily request cap (<= 500) AND worst-case daily Neuron ceiling (<= 8,000)
    * 7. Server-bound per-session sliding window request cap
    */
   async reserveBudgetAndSession(params: {
@@ -161,6 +164,7 @@ export class D1AssistantBudgetService {
     providerMode: 'synthetic_local' | 'workers_ai';
     modelId: string;
     estimatedInputTokens: number;
+    upperBoundInputTokens?: number;
     maxOutputTokens: number;
     sessionKeyHash: string;
     maxDailyRequestsCap: number;
@@ -169,6 +173,7 @@ export class D1AssistantBudgetService {
     maxSessionRequestsCap: number;
     sessionWindowSecondsCap: number;
     leaseDurationMs?: number;
+    circuitCooldownMs?: number;
     nowIso?: string;
   }): Promise<BudgetReservationResult> {
     const nowIso = params.nowIso ?? new Date().toISOString();
@@ -186,11 +191,13 @@ export class D1AssistantBudgetService {
 
     const effectiveDailyRequestsCap = Math.min(
       params.configRow.dailyAiBudgetRequests,
-      params.maxDailyRequestsCap
+      params.maxDailyRequestsCap,
+      ASSISTANT_HARD_MAX_REQUESTS_PER_DAY
     );
     const effectiveDailyNeuronsCap = Math.min(
       params.configRow.dailyNeuronBudget,
-      params.maxDailyNeuronsCap
+      params.maxDailyNeuronsCap,
+      ASSISTANT_HARD_MAX_NEURONS_PER_DAY
     );
     const effectiveMaxConcurrentAi = Math.min(
       params.configRow.maxConcurrentAi ?? ASSISTANT_DEFAULT_MAX_CONCURRENT_AI,
@@ -205,9 +212,10 @@ export class D1AssistantBudgetService {
       params.sessionWindowSecondsCap
     );
 
+    const upperBoundTokens = params.upperBoundInputTokens ?? params.estimatedInputTokens;
     const reservedNeurons = calculateWorstCaseReservationNeurons(
       modelSpec.id,
-      params.estimatedInputTokens,
+      upperBoundTokens,
       params.maxOutputTokens
     );
 
@@ -229,8 +237,11 @@ export class D1AssistantBudgetService {
     );
     const leaseExpiresIso = new Date(nowMs + leaseDurationMs).toISOString();
     const windowExpiresIso = new Date(nowMs + effectiveSessionWindowSeconds * 1_000).toISOString();
+    const cooldownMs = params.circuitCooldownMs ?? DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS;
+    const recoveredOpenUntilIso = new Date(nowMs + cooldownMs).toISOString();
 
-    // Pre-step setup + stale lease reclamation (never refunds reserved Neurons since AI call state is unknown)
+    // Pre-step setup + stale lease reclamation + orphaned/expired half-open probe recovery
+    // (Never refunds reserved Neurons since remote AI execution outcome is unknown)
     const setupResults = await this.d1.batch([
       this.d1
         .prepare(
@@ -262,6 +273,37 @@ export class D1AssistantBudgetService {
              AND lease_expires_at <= ?`
         )
         .bind(nowIso, nowIso, nowIso),
+      this.d1
+        .prepare(
+          `UPDATE assistant_circuit_breaker
+           SET state = 'open',
+               consecutive_failures = consecutive_failures + 1,
+               last_failure_code = 'HALF_OPEN_PROBE_EXPIRED',
+               last_failure_at = ?,
+               opened_at = ?,
+               opened_until = ?,
+               half_open_probe_request_id = NULL,
+               updated_at = ?
+           WHERE id = ?
+             AND state = 'half_open'
+             AND (
+               half_open_probe_request_id IS NULL
+               OR NOT EXISTS (
+                 SELECT 1 FROM assistant_budget_reservations r
+                 WHERE r.request_id = assistant_circuit_breaker.half_open_probe_request_id
+                   AND r.status = 'reserved'
+                   AND (r.lease_expires_at IS NULL OR r.lease_expires_at > ?)
+               )
+             )`
+        )
+        .bind(
+          nowIso,
+          nowIso,
+          recoveredOpenUntilIso,
+          nowIso,
+          ASSISTANT_SINGLETON_ID,
+          nowIso
+        ),
     ]);
 
     const reclaimedExpiredLeases = setupResults[2]?.meta.changes ?? 0;
@@ -496,35 +538,57 @@ export class D1AssistantBudgetService {
   }
 
   /**
-   * Re-verifies right before dispatching an AI request that kill-switch & config version
-   * have not changed since reservation.
+   * Re-verifies right before dispatching an AI request:
+   * - Active `reserved` reservation status & matching config/model ownership
+   * - Unexpired concurrency lease (`lease_expires_at > nowIso`)
+   * - Circuit breaker still `closed` or explicitly owned by this active `half_open` probe
+   * - Kill-switch (`enabled === 1 && ai_backend_enabled === 1`) and matching `config.version`
    */
-  async verifyLivePreDispatchGate(ticket: BudgetReservationTicket): Promise<boolean> {
+  async verifyLivePreDispatchGate(
+    ticket: BudgetReservationTicket,
+    nowIso = new Date().toISOString()
+  ): Promise<boolean> {
     const row = await this.d1
       .prepare(
-        `SELECT enabled, ai_backend_enabled, version, active_model_id
-         FROM assistant_config WHERE id = ?`
+        `SELECT 1 AS valid
+         FROM assistant_config c
+         JOIN assistant_budget_reservations r ON r.request_id = ?
+         JOIN assistant_circuit_breaker cb ON cb.id = ?
+         WHERE c.id = ?
+           AND c.enabled = 1
+           AND c.ai_backend_enabled = 1
+           AND c.version = ?
+           AND c.active_model_id = ?
+           AND r.status = 'reserved'
+           AND r.config_version = ?
+           AND r.model_id = ?
+           AND (r.lease_expires_at IS NULL OR r.lease_expires_at > ?)
+           AND (
+             cb.state = 'closed'
+             OR (cb.state = 'half_open' AND cb.half_open_probe_request_id = ?)
+           )
+         LIMIT 1`
       )
-      .bind(ASSISTANT_SINGLETON_ID)
-      .first<{
-        enabled: number;
-        ai_backend_enabled: number;
-        version: number;
-        active_model_id: string;
-      }>();
+      .bind(
+        ticket.requestId,
+        ASSISTANT_SINGLETON_ID,
+        ASSISTANT_SINGLETON_ID,
+        ticket.configVersion,
+        ticket.modelId,
+        ticket.configVersion,
+        ticket.modelId,
+        nowIso,
+        ticket.requestId
+      )
+      .first<{ valid: number }>();
 
-    if (!row) return false;
-    return (
-      row.enabled === 1 &&
-      row.ai_backend_enabled === 1 &&
-      row.version === ticket.configVersion &&
-      row.active_model_id === ticket.modelId
-    );
+    return row?.valid === 1;
   }
 
   /**
-   * Safely releases a pre-dispatch reservation cleanly (only before any provider call happened),
-   * refunding daily request/neuron slots idempotently.
+   * Safely releases a pre-dispatch reservation cleanly (ONLY before any provider call occurs),
+   * refunding daily request/neuron slots idempotently and reverting an aborted half-open probe
+   * safely back to `open` (never falsely closing a tripped breaker without provider validation).
    */
   async releasePreDispatch(params: {
     ticket: BudgetReservationTicket;
@@ -556,24 +620,25 @@ export class D1AssistantBudgetService {
       this.d1
         .prepare(
           `UPDATE assistant_circuit_breaker
-           SET state = CASE WHEN half_open_probe_request_id = ? THEN 'closed' ELSE state END,
-               half_open_probe_request_id = CASE WHEN half_open_probe_request_id = ? THEN NULL ELSE half_open_probe_request_id END,
+           SET state = CASE
+                 WHEN state = 'half_open' AND half_open_probe_request_id = ? THEN 'open'
+                 ELSE state
+               END,
+               half_open_probe_request_id = CASE
+                 WHEN half_open_probe_request_id = ? THEN NULL
+                 ELSE half_open_probe_request_id
+               END,
                updated_at = ?
            WHERE id = ?
              AND half_open_probe_request_id = ?
-             AND EXISTS (
-               SELECT 1 FROM assistant_budget_reservations
-               WHERE request_id = ? AND status = 'released' AND settled_at = ?
-             )`
+             AND (SELECT changes()) = 1`
         )
         .bind(
           params.ticket.requestId,
           params.ticket.requestId,
           nowIso,
           ASSISTANT_SINGLETON_ID,
-          params.ticket.requestId,
-          params.ticket.requestId,
-          nowIso
+          params.ticket.requestId
         ),
     ]);
 
@@ -584,7 +649,10 @@ export class D1AssistantBudgetService {
    * Strictly idempotent completion settlement:
    * - Never refunds unused headroom unless `providerConfirmedNeurons !== null`.
    * - Records overshoots cleanly without silent `* 2` clamping and trips the circuit breaker.
-   * - Gates all usage & breaker mutations on single-winner `WHERE status = 'reserved'`.
+   * - Only an authorized active `half_open` probe (`half_open_probe_request_id === ticket.requestId`)
+   *   may close an open/half-open circuit; stale concurrent completions never close newer failures.
+   * - Chains `(SELECT changes()) = 1` across reservation -> usage -> breaker so duplicate calls
+   *   with identical timestamps cannot repeat circuit-breaker mutations.
    */
   async settleSuccess(params: {
     ticket: BudgetReservationTicket;
@@ -638,35 +706,52 @@ export class D1AssistantBudgetService {
                  overshoot_tripped_count = overshoot_tripped_count + 1,
                  updated_at = ?
              WHERE id = ?
-               AND EXISTS (
-                 SELECT 1 FROM assistant_budget_reservations
-                 WHERE request_id = ? AND status = 'settled' AND settled_at = ?
-               )`
+               AND (SELECT changes()) = 1`
           )
           .bind(
             nowIso,
             nowIso,
             openedUntilIso,
             nowIso,
-            ASSISTANT_SINGLETON_ID,
-            params.ticket.requestId,
-            nowIso
+            ASSISTANT_SINGLETON_ID
           )
       : this.d1
           .prepare(
             `UPDATE assistant_circuit_breaker
-             SET state = 'closed',
+             SET state = CASE
+                   WHEN state = 'half_open' AND half_open_probe_request_id = ? THEN 'closed'
+                   ELSE state
+                 END,
                  consecutive_failures = 0,
-                 half_open_probe_request_id = NULL,
+                 half_open_probe_request_id = CASE
+                   WHEN state = 'half_open' AND half_open_probe_request_id = ? THEN NULL
+                   ELSE half_open_probe_request_id
+                 END,
                  updated_at = ?
              WHERE id = ?
-               AND (state != 'closed' OR consecutive_failures > 0 OR half_open_probe_request_id IS NOT NULL)
-               AND EXISTS (
-                 SELECT 1 FROM assistant_budget_reservations
-                 WHERE request_id = ? AND status = 'settled' AND settled_at = ?
+               AND (SELECT changes()) = 1
+               AND (
+                 (state = 'half_open' AND half_open_probe_request_id = ?)
+                 OR (
+                   state = 'closed'
+                   AND consecutive_failures > 0
+                   AND (
+                     last_failure_at IS NULL
+                     OR last_failure_at <= (
+                       SELECT created_at FROM assistant_budget_reservations WHERE request_id = ?
+                     )
+                   )
+                 )
                )`
           )
-          .bind(nowIso, ASSISTANT_SINGLETON_ID, params.ticket.requestId, nowIso);
+          .bind(
+            params.ticket.requestId,
+            params.ticket.requestId,
+            nowIso,
+            ASSISTANT_SINGLETON_ID,
+            params.ticket.requestId,
+            params.ticket.requestId
+          );
 
     const batch = await this.d1.batch([
       this.d1
@@ -731,8 +816,10 @@ export class D1AssistantBudgetService {
   }
 
   /**
-   * Idempotent conservative settlement on provider timeout or failure:
-   * Retains full reserved worst-case Neurons against the daily cap and updates persistent circuit breaker.
+   * Idempotent conservative settlement on local application timeout or provider failure:
+   * Retains full worst-case reserved Neurons against the daily cap (because remote Workers AI
+   * inference may continue asynchronously after a local timeout) and updates persistent breaker
+   * strictly once per ticket (even across duplicate calls with identical timestamps).
    */
   async settleTimeoutOrFailure(params: {
     ticket: BudgetReservationTicket;
@@ -796,38 +883,44 @@ export class D1AssistantBudgetService {
                last_failure_code = ?,
                last_failure_at = ?,
                state = CASE
-                 WHEN state = 'half_open' OR (consecutive_failures + 1) >= ? THEN 'open'
+                 WHEN (state = 'half_open' AND half_open_probe_request_id = ?)
+                   OR (consecutive_failures + 1) >= ? THEN 'open'
                  ELSE state
                END,
                opened_at = CASE
-                 WHEN state = 'half_open' OR (consecutive_failures + 1) >= ? THEN ?
+                 WHEN (state = 'half_open' AND half_open_probe_request_id = ?)
+                   OR (consecutive_failures + 1) >= ? THEN ?
                  ELSE opened_at
                END,
                opened_until = CASE
-                 WHEN state = 'half_open' OR (consecutive_failures + 1) >= ? THEN ?
+                 WHEN (state = 'half_open' AND half_open_probe_request_id = ?)
+                   OR (consecutive_failures + 1) >= ? THEN ?
                  ELSE opened_until
                END,
-               half_open_probe_request_id = NULL,
+               half_open_probe_request_id = CASE
+                 WHEN (state = 'half_open' AND half_open_probe_request_id = ?)
+                   OR (consecutive_failures + 1) >= ? THEN NULL
+                 ELSE half_open_probe_request_id
+               END,
                updated_at = ?
            WHERE id = ?
-             AND EXISTS (
-               SELECT 1 FROM assistant_budget_reservations
-               WHERE request_id = ? AND status = ? AND settled_at = ?
-             )`
+             AND (SELECT changes()) = 1`
         )
         .bind(
           params.failureCode.slice(0, 64),
           nowIso,
+          params.ticket.requestId,
           threshold,
+          params.ticket.requestId,
           threshold,
           nowIso,
+          params.ticket.requestId,
           threshold,
           openedUntilIso,
-          nowIso,
-          ASSISTANT_SINGLETON_ID,
           params.ticket.requestId,
-          params.outcome,
-          nowIso
+          threshold,
+          nowIso,
+          ASSISTANT_SINGLETON_ID
         ),
     ]);
 

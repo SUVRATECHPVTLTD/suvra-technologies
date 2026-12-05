@@ -363,6 +363,240 @@ const PARTNER_FABRICATION_PATTERN =
 const UNVERIFIED_DISCOUNT_OR_GUARANTEE_PATTERN =
   /(?:\b\d{1,3}\s*%\s*(?:discount|off|cashback|rebate)\b|\b(?:money[-\s]?back|100%\s+refund|guaranteed\s+(?:roi|ranking|#1|first\s+page)|price\s+guarantee)\b|(?:limited[-\s]?time|special)\s+(?:offer|discount)\b)/i;
 
+export interface VerifiedServiceIdentity {
+  slug: string;
+  title: string;
+  aliases: readonly string[];
+}
+
+export const VERIFIED_SERVICE_CATALOG: readonly VerifiedServiceIdentity[] = [
+  {
+    slug: 'website-development',
+    title: 'Website Development',
+    aliases: ['website-development', 'website development', 'web development', 'website design', 'website banwane'],
+  },
+  {
+    slug: 'mobile-app-development',
+    title: 'Mobile App Development',
+    aliases: ['mobile-app-development', 'mobile app development', 'mobile app', 'android app', 'ios app'],
+  },
+  {
+    slug: 'custom-software-development',
+    title: 'Custom Software Development',
+    aliases: ['custom-software-development', 'custom software development', 'custom software'],
+  },
+  {
+    slug: 'ecommerce-development',
+    title: 'E-commerce Development',
+    aliases: ['ecommerce-development', 'e-commerce development', 'ecommerce development', 'e-commerce', 'ecommerce'],
+  },
+  {
+    slug: 'ai-business-automation',
+    title: 'AI & Business Automation',
+    aliases: ['ai-business-automation', 'ai & business automation', 'ai business automation', 'business automation'],
+  },
+  {
+    slug: 'ai-chatbots-agents',
+    title: 'AI Chatbots & Agents',
+    aliases: ['ai-chatbots-agents', 'ai chatbots & agents', 'ai chatbots', 'ai chatbot', 'ai agents'],
+  },
+  {
+    slug: 'crm-erp-solutions',
+    title: 'CRM & ERP Solutions',
+    aliases: ['crm-erp-solutions', 'crm & erp solutions', 'crm & erp', 'crm and erp', 'crm solution', 'erp solution'],
+  },
+  {
+    slug: 'ui-ux-design-branding',
+    title: 'UI/UX Design & Branding',
+    aliases: ['ui-ux-design-branding', 'ui/ux design & branding', 'ui/ux design', 'ui ux design', 'ui/ux'],
+  },
+  {
+    slug: 'digital-marketing',
+    title: 'Digital Marketing',
+    aliases: ['digital-marketing', 'digital marketing'],
+  },
+  {
+    slug: 'seo-local-seo',
+    title: 'SEO & Local SEO',
+    aliases: ['seo-local-seo', 'seo & local seo', 'local seo', 'seo'],
+  },
+  {
+    slug: 'cloud-devops',
+    title: 'Cloud & DevOps',
+    aliases: ['cloud-devops', 'cloud & devops', 'cloud devops', 'devops'],
+  },
+  {
+    slug: 'it-consulting',
+    title: 'IT Consulting',
+    aliases: ['it-consulting', 'it consulting', 'technology consulting'],
+  },
+  {
+    slug: 'api-development-integrations',
+    title: 'API Development & Integrations',
+    aliases: ['api-development-integrations', 'api development & integrations', 'api development', 'api integrations', 'api integration'],
+  },
+  {
+    slug: 'website-maintenance-support',
+    title: 'Website Maintenance & Support',
+    aliases: ['website-maintenance-support', 'website maintenance & support', 'website maintenance'],
+  },
+] as const;
+
+export function getVerifiedServiceTitle(serviceId: string): string {
+  return VERIFIED_SERVICE_CATALOG.find((s) => s.slug === serviceId)?.title ?? serviceId;
+}
+
+export function formatPricingTypeLabel(pricingType: string, language: AssistantLanguage): string {
+  switch (pricingType) {
+    case 'starting_price':
+      return language === 'hi' ? 'शुरुआती मूल्य' : 'starting price';
+    case 'fixed_project':
+      return language === 'hi' ? 'निश्चित प्रोजेक्ट मूल्य' : 'fixed project scope';
+    case 'monthly_retainer':
+      return language === 'hi' ? 'मासिक रिटेनर' : 'monthly retainer';
+    case 'annual_maintenance':
+      return language === 'hi' ? 'वार्षिक रखरखाव' : 'annual maintenance';
+    default:
+      return language === 'hi' ? 'कस्टम कोटेशन' : 'custom quotation';
+  }
+}
+
+export function formatBillingIntervalLabel(
+  billingInterval: string,
+  language: AssistantLanguage
+): string {
+  switch (billingInterval) {
+    case 'one_time':
+      return language === 'hi' ? 'एकमुश्त' : 'one-time';
+    case 'monthly':
+      return language === 'hi' ? 'मासिक' : 'monthly';
+    case 'annual':
+      return language === 'hi' ? 'वार्षिक' : 'annual';
+    default:
+      return language === 'hi' ? 'कस्टम बिलिंग' : 'custom billing';
+  }
+}
+
+/**
+ * Deterministically renders authoritative published INR service pricing including
+ * exact service identity, INR amount, pricing type, and billing interval.
+ */
+export function formatDeterministicPublishedServicePricing(params: {
+  pricing: PublicSafePricingProjection;
+  language: AssistantLanguage;
+  serviceTitle?: string;
+}): string {
+  const title = params.serviceTitle ?? getVerifiedServiceTitle(params.pricing.serviceId);
+  if (
+    params.pricing.startingPrice === null ||
+    params.pricing.currency !== 'INR' ||
+    params.pricing.pricingType === 'unpublished' ||
+    params.pricing.pricingType === 'custom_quotation'
+  ) {
+    return `${title}: ${getLocalizedCustomPricingNote(params.language)}`;
+  }
+
+  const amount = formatInrPublicAmount(params.pricing.startingPrice);
+  const typeLabel = formatPricingTypeLabel(params.pricing.pricingType, params.language);
+  const intervalLabel = formatBillingIntervalLabel(params.pricing.billingInterval, params.language);
+
+  if (params.language === 'hi') {
+    return `${title} के लिए अनुमोदित ${typeLabel} ${amount} INR (${intervalLabel}) है। सटीक कोटेशन के लिए /start-a-project पर विवरण भेजें।`;
+  }
+  if (params.language === 'hinglish') {
+    return `${title} ka approved ${typeLabel} ${amount} INR (${intervalLabel}) hai. Exact quote ke liye /start-a-project par requirements share karein.`;
+  }
+  return `${title} has an approved ${typeLabel} of ${amount} INR (${intervalLabel}). Share your scope on /start-a-project for an exact quotation.`;
+}
+
+const PRICING_TYPE_POSITIVE_PATTERNS: Record<string, readonly RegExp[]> = {
+  starting_price: [/\bstarting\s+(?:price|rate|from|at)\b/i, /\bstarting_price\b/i, /शुरुआती\s+(?:मूल्य|शुल्क)/],
+  fixed_project: [/\bfixed\s+(?:project(?:\s+scope)?|price|scope|fee)\b/i, /\bfixed_project\b/i, /निश्चित\s+प्रोजेक्ट/],
+  monthly_retainer: [/\bmonthly\s+retainer\b/i, /\bretainer\b/i, /\bmonthly_retainer\b/i, /मासिक\s+रिटेनर/],
+  annual_maintenance: [/\bannual\s+maintenance(?:\s+plan)?\b/i, /\byearly\s+maintenance\b/i, /\bannual_maintenance\b/i, /वार्षिक\s+रखरखाव/],
+};
+
+const BILLING_INTERVAL_POSITIVE_PATTERNS: Record<string, readonly RegExp[]> = {
+  one_time: [/\bone[-\s]?time\b/i, /\bone_time\b/i, /एकमुश्त/],
+  monthly: [
+    /\bmonthly\b(?!\s+retainer\b)/i,
+    /\/\s*month\b/i,
+    /\bper\s+month\b/i,
+    /मासिक(?!\s+रिटेनर)/,
+  ],
+  annual: [
+    /\bannual\b(?!\s+maintenance\b)/i,
+    /\bannually\b/i,
+    /\byearly\b(?!\s+maintenance\b)/i,
+    /\/\s*year\b/i,
+    /\bper\s+year\b/i,
+    /वार्षिक(?!\s+रखरखाव)/,
+  ],
+  custom: [/\bcustom\s+(?:billing|interval)\b/i, /कस्टम\s+बिलिंग/],
+};
+
+function matchesPricingTypeStrict(text: string, expectedType: string): boolean {
+  const expectedPatterns = PRICING_TYPE_POSITIVE_PATTERNS[expectedType];
+  if (!expectedPatterns || !expectedPatterns.some((re) => re.test(text))) {
+    return false;
+  }
+  for (const [otherType, patterns] of Object.entries(PRICING_TYPE_POSITIVE_PATTERNS)) {
+    if (otherType === expectedType) continue;
+    if (patterns.some((re) => re.test(text))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesBillingIntervalStrict(text: string, expectedInterval: string): boolean {
+  const expectedPatterns = BILLING_INTERVAL_POSITIVE_PATTERNS[expectedInterval];
+  const hasExplicit =
+    expectedPatterns?.some((re) => re.test(text)) ||
+    (expectedInterval === 'monthly' && /\bmonthly\s+retainer\b/i.test(text) && !/\b(?:one[-\s]?time|annual|yearly|custom\s+billing)\b/i.test(text)) ||
+    (expectedInterval === 'annual' && /\bannual\s+maintenance\b/i.test(text) && !/\b(?:one[-\s]?time|monthly|custom\s+billing)\b/i.test(text));
+  if (!hasExplicit) {
+    return false;
+  }
+  for (const [otherInterval, patterns] of Object.entries(BILLING_INTERVAL_POSITIVE_PATTERNS)) {
+    if (otherInterval === expectedInterval) continue;
+    if (patterns.some((re) => re.test(text))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function detectReferencedServiceSlugs(
+  text: string,
+  knowledgeEntries?: readonly PublishedAiKnowledgeItem[]
+): string[] {
+  const normalized = text.toLowerCase();
+  const matched = new Set<string>();
+
+  for (const svc of VERIFIED_SERVICE_CATALOG) {
+    const extraTitles =
+      knowledgeEntries
+        ?.filter((e) => e.category === 'service' && e.serviceSlug === svc.slug)
+        .map((e) => e.title.toLowerCase()) ?? [];
+
+    const candidates = Array.from(new Set([...svc.aliases, ...extraTitles]));
+    for (const alias of candidates) {
+      const re = new RegExp(`(?<![a-z0-9])${escapeRegexLiteral(alias)}(?![a-z0-9])`, 'i');
+      if (re.test(normalized)) {
+        matched.add(svc.slug);
+        break;
+      }
+    }
+  }
+
+  return Array.from(matched);
+}
+
 const UNIT_MULTIPLIER: Record<string, number> = {
   k: 1_000,
   thousand: 1_000,
@@ -374,27 +608,48 @@ const UNIT_MULTIPLIER: Record<string, number> = {
   cr: 10_000_000,
 };
 
-function extractCommercialInrAmounts(text: string): number[] {
-  const amounts: number[] = [];
-  const patterns = [
-    /(?:₹|INR|Rs\.?|rupees?|रुपये)\s*([\d,]+(?:\.\d+)?)(?:\s*(k|thousand|lakh|lac|lakhs|crore|crores|cr)\b)?/gi,
-    /\b([\d,]+(?:\.\d+)?)\s*(INR|rupees?|रुपये|lakh|lac|lakhs|crore|crores|cr)\b/gi,
+interface ExtractedCommercialAmount {
+  amount: number;
+  hasOfficialInrSymbolOrCode: boolean;
+}
+
+function extractCommercialInrAmounts(text: string): ExtractedCommercialAmount[] {
+  const amounts: ExtractedCommercialAmount[] = [];
+  const patterns: Array<{ re: RegExp; officialInr: (rawUnit: string, prefix: string) => boolean }> = [
+    {
+      re: /(₹|INR|Rs\.?|rupees?|रुपये)\s*([\d,]+(?:\.\d+)?)(?:\s*(k|thousand|lakh|lac|lakhs|crore|crores|cr)\b)?/gi,
+      officialInr: (_unit, prefix) => /^(?:₹|inr)$/i.test(prefix.trim()),
+    },
+    {
+      re: /\b([\d,]+(?:\.\d+)?)\s*(INR|rupees?|रुपये|lakh|lac|lakhs|crore|crores|cr)\b/gi,
+      officialInr: (suffix) => /^inr$/i.test(suffix.trim()),
+    },
   ];
 
-  for (const re of patterns) {
+  for (const { re, officialInr } of patterns) {
     let match: RegExpExecArray | null;
     while ((match = re.exec(text)) !== null) {
-      const numericRaw = match[1]?.replace(/,/g, '') ?? '';
+      const isPrefixPattern = /^(?:₹|INR|Rs|rupees|रुपये)/i.test(match[1] ?? '');
+      const numericRaw = (isPrefixPattern ? match[2] : match[1])?.replace(/,/g, '') ?? '';
       const base = Number.parseFloat(numericRaw);
       if (!Number.isFinite(base)) continue;
-      const unitRaw = match[2]?.toLowerCase() ?? '';
+      const unitRaw = (isPrefixPattern ? (match[3] ?? '') : (match[2] ?? '')).toLowerCase();
       const multiplier = UNIT_MULTIPLIER[unitRaw] ?? 1;
-      amounts.push(Math.round(base * multiplier));
+      const hasOfficial = isPrefixPattern
+        ? officialInr(unitRaw, match[1] ?? '')
+        : officialInr(match[2] ?? '', '');
+      amounts.push({
+        amount: Math.round(base * multiplier),
+        hasOfficialInrSymbolOrCode: hasOfficial,
+      });
     }
   }
 
   return amounts;
 }
+
+const UNCURRENCIED_COMMERCIAL_PRICE_PATTERN =
+  /\b(?:price|pricing|cost|costs|quote|quotation|fee|fees|retainer|budget|starts?\s+at|starting\s+(?:at|from|price|rate)|charges?)\s+(?:of|is|are|at|around|from|for)?\s*(?!₹|INR\b)(\d[\d,]{2,})\b/i;
 
 function isUrlApproved(rawUrl: string, allowedOrigins: readonly string[]): boolean {
   try {
@@ -448,6 +703,8 @@ export function sanitizeAssistantOutput(params: {
   language: AssistantLanguage;
   fallbackMessage: string;
   publishedPricing: PublicSafePricingProjection[];
+  userQuery?: string;
+  knowledgeEntries?: readonly PublishedAiKnowledgeItem[];
   allowedOrigins?: readonly string[];
 }): { text: string; redacted: boolean; reasonCode?: string } {
   let cleaned = params.rawOutput
@@ -490,14 +747,24 @@ export function sanitizeAssistantOutput(params: {
   }
 
   const extractedAmounts = extractCommercialInrAmounts(cleaned);
+  if (UNCURRENCIED_COMMERCIAL_PRICE_PATTERN.test(cleaned)) {
+    return {
+      text: getLocalizedCustomPricingNote(params.language),
+      redacted: true,
+      reasonCode: 'MISSING_INR_CURRENCY_BLOCKED',
+    };
+  }
+
   if (extractedAmounts.length > 0) {
-    const approvedAmounts = new Set(
-      params.publishedPricing
-        .filter((p) => p.startingPrice !== null)
-        .map((p) => Math.round(p.startingPrice!))
+    const publishedNumericRecords = params.publishedPricing.filter(
+      (p) =>
+        p.currency === 'INR' &&
+        p.startingPrice !== null &&
+        p.pricingType !== 'unpublished' &&
+        p.pricingType !== 'custom_quotation'
     );
 
-    if (approvedAmounts.size === 0) {
+    if (publishedNumericRecords.length === 0) {
       return {
         text: getLocalizedCustomPricingNote(params.language),
         redacted: true,
@@ -505,12 +772,74 @@ export function sanitizeAssistantOutput(params: {
       };
     }
 
-    const hasUnapprovedAmount = extractedAmounts.some((amt) => !approvedAmounts.has(amt));
-    if (hasUnapprovedAmount) {
+    if (extractedAmounts.some((item) => !item.hasOfficialInrSymbolOrCode)) {
       return {
         text: getLocalizedCustomPricingNote(params.language),
         redacted: true,
-        reasonCode: 'UNVERIFIED_INR_AMOUNT_BLOCKED',
+        reasonCode: 'MISSING_INR_CURRENCY_BLOCKED',
+      };
+    }
+
+    const referencedSlugs = detectReferencedServiceSlugs(cleaned, params.knowledgeEntries);
+    if (referencedSlugs.length === 0) {
+      return {
+        text: getLocalizedCustomPricingNote(params.language),
+        redacted: true,
+        reasonCode: 'UNATTRIBUTED_SERVICE_PRICE_BLOCKED',
+      };
+    }
+
+    if (referencedSlugs.length > 1) {
+      return {
+        text: getLocalizedCustomPricingNote(params.language),
+        redacted: true,
+        reasonCode: 'MULTI_SERVICE_PRICE_ASSOCIATION_BLOCKED',
+      };
+    }
+
+    const targetServiceSlug = referencedSlugs[0]!;
+    if (params.userQuery) {
+      const querySlugs = detectReferencedServiceSlugs(params.userQuery, params.knowledgeEntries);
+      if (querySlugs.length > 0 && !querySlugs.includes(targetServiceSlug)) {
+        return {
+          text: getLocalizedCustomPricingNote(params.language),
+          redacted: true,
+          reasonCode: 'QUERY_SERVICE_MISMATCH_BLOCKED',
+        };
+      }
+    }
+
+    const matchedRecord = publishedNumericRecords.find((p) => p.serviceId === targetServiceSlug);
+    if (!matchedRecord || matchedRecord.startingPrice === null) {
+      return {
+        text: getLocalizedCustomPricingNote(params.language),
+        redacted: true,
+        reasonCode: 'UNPUBLISHED_SERVICE_PRICE_BLOCKED',
+      };
+    }
+
+    const expectedAmount = Math.round(matchedRecord.startingPrice);
+    if (extractedAmounts.some((item) => item.amount !== expectedAmount)) {
+      return {
+        text: getLocalizedCustomPricingNote(params.language),
+        redacted: true,
+        reasonCode: 'SERVICE_PRICE_MISMATCH_BLOCKED',
+      };
+    }
+
+    if (!matchesPricingTypeStrict(cleaned, matchedRecord.pricingType)) {
+      return {
+        text: getLocalizedCustomPricingNote(params.language),
+        redacted: true,
+        reasonCode: 'PRICING_TYPE_MISMATCH_BLOCKED',
+      };
+    }
+
+    if (!matchesBillingIntervalStrict(cleaned, matchedRecord.billingInterval)) {
+      return {
+        text: getLocalizedCustomPricingNote(params.language),
+        redacted: true,
+        reasonCode: 'BILLING_INTERVAL_MISMATCH_BLOCKED',
       };
     }
   }

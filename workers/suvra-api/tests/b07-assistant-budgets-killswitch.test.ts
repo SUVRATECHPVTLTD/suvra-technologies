@@ -118,8 +118,8 @@ describe('Suvra API Worker — B07 Atomic Budgets, Session Caps, Timeouts & Kill
 
   it('2. Enforces daily Neuron ceiling strictly before invocation', async () => {
     const d1 = getTestD1Binding();
-    // Worst-case reservation for grounded system prompt + 450 output tokens on 8B FP8 fast is ~26 Neurons
-    await configureAssistantForBudgetTest(d1, { dailyNeuronBudget: 40, dailyAiBudgetRequests: 500 });
+    // Provable UTF-8 byte-level BPE upper-bound reservation for grounded system prompt + 450 output tokens on 8B FP8 fast is ~44-50 Neurons
+    await configureAssistantForBudgetTest(d1, { dailyNeuronBudget: 65, dailyAiBudgetRequests: 500 });
     const app = createApp({ logSink: () => {}, allowTestAdaptersForTesting: true });
     const env = createLocalEnv(d1);
 
@@ -141,8 +141,7 @@ describe('Suvra API Worker — B07 Atomic Budgets, Session Caps, Timeouts & Kill
     const r1 = await sendAdvisory('conv-neuron-1');
     expect(r1.status).toBe(200);
 
-    // Lower daily ceiling below existing + next worst-case reservation (~26 Neurons)
-    await configureAssistantForBudgetTest(d1, { dailyNeuronBudget: 25, dailyAiBudgetRequests: 500 });
+    // Next worst-case reservation (~46 Neurons) would bring total to ~92 > 65 and is atomically blocked
     const r2 = await sendAdvisory('conv-neuron-2');
     expect(r2.status).toBe(429);
     const r2Json = (await r2.json()) as { error: { code: string } };
