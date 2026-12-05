@@ -31,13 +31,33 @@ function getIsolateFallbackMediaSecret(): string {
   return isolateFallbackMediaSecret;
 }
 
+const DEFAULT_ASSISTANT_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+const DEFAULT_ASSISTANT_MAX_DAILY_REQUESTS = 500;
+const DEFAULT_ASSISTANT_MAX_DAILY_NEURONS = 8_000;
+const DEFAULT_ASSISTANT_MAX_SESSION_REQUESTS = 10;
+const DEFAULT_ASSISTANT_SESSION_WINDOW_SECONDS = 600;
+const DEFAULT_ASSISTANT_REQUEST_TIMEOUT_MS = 12_000;
+const DEFAULT_ASSISTANT_MAX_INPUT_CHARS = 500;
+const DEFAULT_ASSISTANT_MAX_OUTPUT_TOKENS = 450;
+const DEFAULT_ASSISTANT_MAX_CONTEXT_TURNS = 4;
+
 const RawEnvSchema = z.object({
   APP_ENV: z.enum(['local', 'staging', 'production']).default('local'),
   APP_NAME: z.string().trim().min(1).max(64).default('suvra-api'),
-  APP_VERSION: z.string().trim().min(1).max(40).default('0.6.0-b06'),
+  APP_VERSION: z.string().trim().min(1).max(40).default('0.7.0-b07'),
   ALLOWED_ORIGINS: z.string().optional(),
   ADMIN_ALLOWED_ORIGINS: z.string().optional(),
   ENABLE_ASSISTANT_AI: z.enum(['true', 'false']).default('false'),
+  ASSISTANT_PROVIDER_MODE: z.enum(['disabled', 'synthetic_local', 'workers_ai']).optional(),
+  ASSISTANT_AI_MODEL: z.string().trim().min(1).max(160).optional(),
+  ASSISTANT_MAX_DAILY_REQUESTS: z.string().optional(),
+  ASSISTANT_MAX_DAILY_NEURONS: z.string().optional(),
+  ASSISTANT_MAX_SESSION_REQUESTS: z.string().optional(),
+  ASSISTANT_SESSION_WINDOW_SECONDS: z.string().optional(),
+  ASSISTANT_REQUEST_TIMEOUT_MS: z.string().optional(),
+  ASSISTANT_MAX_INPUT_CHARS: z.string().optional(),
+  ASSISTANT_MAX_OUTPUT_TOKENS: z.string().optional(),
+  ASSISTANT_MAX_CONTEXT_TURNS: z.string().optional(),
   ENABLE_ENQUIRY_INTAKE: z.enum(['true', 'false']).default('false'),
   ENABLE_PUBLIC_CMS_API: z.enum(['true', 'false']).default('false'),
   ENABLE_PRICING_PUBLICATION: z.enum(['true', 'false']).default('false'),
@@ -276,6 +296,16 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     ALLOWED_ORIGINS: bindings.ALLOWED_ORIGINS,
     ADMIN_ALLOWED_ORIGINS: bindings.ADMIN_ALLOWED_ORIGINS,
     ENABLE_ASSISTANT_AI: bindings.ENABLE_ASSISTANT_AI,
+    ASSISTANT_PROVIDER_MODE: bindings.ASSISTANT_PROVIDER_MODE,
+    ASSISTANT_AI_MODEL: bindings.ASSISTANT_AI_MODEL,
+    ASSISTANT_MAX_DAILY_REQUESTS: bindings.ASSISTANT_MAX_DAILY_REQUESTS,
+    ASSISTANT_MAX_DAILY_NEURONS: bindings.ASSISTANT_MAX_DAILY_NEURONS,
+    ASSISTANT_MAX_SESSION_REQUESTS: bindings.ASSISTANT_MAX_SESSION_REQUESTS,
+    ASSISTANT_SESSION_WINDOW_SECONDS: bindings.ASSISTANT_SESSION_WINDOW_SECONDS,
+    ASSISTANT_REQUEST_TIMEOUT_MS: bindings.ASSISTANT_REQUEST_TIMEOUT_MS,
+    ASSISTANT_MAX_INPUT_CHARS: bindings.ASSISTANT_MAX_INPUT_CHARS,
+    ASSISTANT_MAX_OUTPUT_TOKENS: bindings.ASSISTANT_MAX_OUTPUT_TOKENS,
+    ASSISTANT_MAX_CONTEXT_TURNS: bindings.ASSISTANT_MAX_CONTEXT_TURNS,
     ENABLE_ENQUIRY_INTAKE: bindings.ENABLE_ENQUIRY_INTAKE,
     ENABLE_PUBLIC_CMS_API: bindings.ENABLE_PUBLIC_CMS_API,
     ENABLE_PRICING_PUBLICATION: bindings.ENABLE_PRICING_PUBLICATION,
@@ -318,13 +348,86 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
   const appEnv: AppEnvironment = data.APP_ENV;
   const isNonLocal = appEnv !== 'local';
 
-  if (data.ENABLE_ASSISTANT_AI === 'true') {
+  const enableAssistantAi = data.ENABLE_ASSISTANT_AI === 'true';
+  const assistantProviderMode = data.ASSISTANT_PROVIDER_MODE ?? 'disabled';
+  const assistantAiModel = data.ASSISTANT_AI_MODEL || DEFAULT_ASSISTANT_AI_MODEL;
+
+  if (!assistantAiModel.startsWith('@cf/')) {
+    throw new ApiError(500, 'CONFIG_ERROR', 'ASSISTANT_AI_MODEL must reference a valid Workers AI @cf/ model ID.');
+  }
+
+  if (isNonLocal && assistantProviderMode === 'synthetic_local') {
     throw new ApiError(
       500,
       'CONFIG_ERROR',
-      'Live AI mode cannot be enabled before Workers AI bindings and compliance gates are provisioned.'
+      'Synthetic local assistant provider is strictly prohibited outside local development.'
     );
   }
+
+  if (enableAssistantAi && assistantProviderMode === 'disabled') {
+    throw new ApiError(
+      500,
+      'CONFIG_ERROR',
+      'Live AI mode cannot be enabled before Workers AI provider mode and compliance gates are provisioned.'
+    );
+  }
+
+  const assistantMaxDailyRequests = parseBoundedInt(
+    data.ASSISTANT_MAX_DAILY_REQUESTS,
+    DEFAULT_ASSISTANT_MAX_DAILY_REQUESTS,
+    1,
+    10_000,
+    'assistant max daily requests'
+  );
+  const assistantMaxDailyNeurons = parseBoundedInt(
+    data.ASSISTANT_MAX_DAILY_NEURONS,
+    DEFAULT_ASSISTANT_MAX_DAILY_NEURONS,
+    100,
+    9_500,
+    'assistant max daily neurons'
+  );
+  const assistantMaxSessionRequests = parseBoundedInt(
+    data.ASSISTANT_MAX_SESSION_REQUESTS,
+    DEFAULT_ASSISTANT_MAX_SESSION_REQUESTS,
+    1,
+    50,
+    'assistant max session requests'
+  );
+  const assistantSessionWindowSeconds = parseBoundedInt(
+    data.ASSISTANT_SESSION_WINDOW_SECONDS,
+    DEFAULT_ASSISTANT_SESSION_WINDOW_SECONDS,
+    60,
+    3_600,
+    'assistant session window seconds'
+  );
+  const assistantRequestTimeoutMs = parseBoundedInt(
+    data.ASSISTANT_REQUEST_TIMEOUT_MS,
+    DEFAULT_ASSISTANT_REQUEST_TIMEOUT_MS,
+    2_000,
+    20_000,
+    'assistant request timeout ms'
+  );
+  const assistantMaxInputChars = parseBoundedInt(
+    data.ASSISTANT_MAX_INPUT_CHARS,
+    DEFAULT_ASSISTANT_MAX_INPUT_CHARS,
+    50,
+    1_000,
+    'assistant max input chars'
+  );
+  const assistantMaxOutputTokens = parseBoundedInt(
+    data.ASSISTANT_MAX_OUTPUT_TOKENS,
+    DEFAULT_ASSISTANT_MAX_OUTPUT_TOKENS,
+    64,
+    800,
+    'assistant max output tokens'
+  );
+  const assistantMaxContextTurns = parseBoundedInt(
+    data.ASSISTANT_MAX_CONTEXT_TURNS,
+    DEFAULT_ASSISTANT_MAX_CONTEXT_TURNS,
+    0,
+    8,
+    'assistant max context turns'
+  );
 
   if (isNonLocal && data.DEV_AUTH_BYPASS === 'true') {
     throw new ApiError(
@@ -486,6 +589,23 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     }
   }
 
+  if (isNonLocal && enableAssistantAi) {
+    if (!enforceTurnstile || !enforceZeroTrust) {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'Live AI mode cannot be enabled outside local development without Turnstile and Zero Trust enforcement.'
+      );
+    }
+    if (assistantProviderMode !== 'workers_ai') {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'Live AI mode outside local development must use ASSISTANT_PROVIDER_MODE=workers_ai.'
+      );
+    }
+  }
+
   if (isNonLocal && enableEnquiryIntake) {
     if (!enforceTurnstile || !enforceZeroTrust) {
       throw new ApiError(
@@ -576,7 +696,17 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     appVersion: data.APP_VERSION,
     allowedOrigins,
     adminAllowedOrigins,
-    enableAssistantAi: false,
+    enableAssistantAi,
+    assistantProviderMode,
+    assistantAiModel,
+    assistantMaxDailyRequests,
+    assistantMaxDailyNeurons,
+    assistantMaxSessionRequests,
+    assistantSessionWindowSeconds,
+    assistantRequestTimeoutMs,
+    assistantMaxInputChars,
+    assistantMaxOutputTokens,
+    assistantMaxContextTurns,
     enableEnquiryIntake,
     enablePublicCmsApi,
     enablePricingPublication,

@@ -33,7 +33,7 @@ describe('Suvra API Worker — B01 Endpoints & Security Middleware', () => {
       success: true,
       data: {
         service: 'suvra-api',
-        version: '0.6.0-b06',
+        version: '0.7.0-b07',
         environment: 'local',
       },
     });

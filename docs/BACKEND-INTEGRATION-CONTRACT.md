@@ -40,8 +40,8 @@ This handoff specification connects the completed React frontend (`src/services/
   - **Canonical Envelope (`201 Created`)**: `{ success: true, data: { mode: "submitted", referenceCode: "SUV-YYYY-<10chars>", status: "new", timestampIso, notice } }`.
   - **Server Pipeline**: Validates strict Zod schema (`enquiryNoticeAcknowledged`, `processingConsent`, `marketingConsent`, `privacyNoticeVersion`), reserves idempotency in D1 (`reservation_token` fencing), verifies single-use `turnstileToken`, atomically persists `enquiries` + `enquiry_notifications` + `idempotency_keys` + `audit_logs` via `db.batch()`, and dispatches non-blocking notification adapter (`NoopLocalTestNotificationAdapter` in local testing).
 
-### Public AI Assistant Endpoint (`POST /api/chat`)
-- **Purpose**: Grounded Cloudflare Workers AI endpoint powering **Suvra AI Assistant** when `VITE_ENABLE_ASSISTANT_AI="true"`.
+### Public AI Assistant Endpoint (`POST /api/chat` — Implemented Locally in B07)
+- **Purpose**: Grounded Cloudflare Workers AI endpoint powering **Suvra AI Assistant** when `VITE_ENABLE_ASSISTANT_AI="true"` and `ENABLE_ASSISTANT_AI="true"`.
 - **Request Body (`ChatApiRequest` in `src/types/assistant.ts`)**:
   ```json
   {
@@ -50,14 +50,14 @@ This handoff specification connects the completed React frontend (`src/services/
     "language": "en | hi | hinglish",
     "currentPage": "string (pathname)",
     "limitedConversationContext": [{ "role": "user | assistant", "content": "string" }],
-    "turnstileToken": "string (optional / Turnstile enforced at threshold)"
+    "turnstileToken": "string (optional / Turnstile verified)"
   }
   ```
 - **Server Safeguards**:
-  - Verify current Cloudflare Workers AI free-tier Neuron allowance (`10,000` Neurons/day) before selecting `WORKERS_AI_MODEL` in Worker `workers/suvra-api/wrangler.jsonc` / env (not hardcoded in frontend client).
-  - Enforce FAQ-first interception for deterministic company/contact/pricing queries before calling `env.AI.run()`.
-  - Cap `max_tokens <= 450`, truncate history to last `4` turns, enforce per-IP rate limiting + daily Worker request budget (`500` req/day default), and return `HTTP 429` on exhaustion so the frontend automatically falls back to local `faqEngine.ts`.
-  - Inject only verified Suvra knowledge context + approved/published pricing rows (`isPublished === true && pricingStatus === 'approved'`). Never pass secrets or unpublished draft prices into AI system prompts.
+  - Dual provider adapter (`CloudflareWorkersAiProvider` for `env.AI.run()` and local-only `SyntheticLocalAssistantProvider` strictly blocked outside `APP_ENV="local"`).
+  - Enforces deterministic EN/HI/Hinglish FAQ-first interception (`0` Neurons) before invoking AI inference.
+  - Enforces `maxOutputTokens <= 450`, truncates history to last `4` turns, applies atomic D1 pre-invocation reservation (`500` req/day, `8,000` Neurons/day, `10` req/`600s` per hashed session) + conservative timeout settlement (`12s`), and returns `HTTP 429` on exhaustion so `assistantClient.ts` falls back to `faqEngine.ts`.
+  - Injects strictly published `ai_knowledge_entries`, published CMS summaries, and approved/published `INR` pricing rows (`isPublished === 1 && pricingStatus === 'approved'`). Never persists visitor prompts or transcripts.
 
 ### Protected Admin Endpoints (`/api/admin/*` via Cloudflare Zero Trust)
 - `GET /api/admin/enquiries`, `GET /api/admin/enquiries/:id`, `PATCH /api/admin/enquiries/:id/status` (**Implemented Locally in B04**: Owner/Editor triage `new | reviewing | contacted | archived | spam` with optimistic `expectedVersion` locking)
@@ -65,16 +65,15 @@ This handoff specification connects the completed React frontend (`src/services/
 - `GET/POST/PATCH /api/admin/articles*` & `/api/admin/case-studies*` (**Implemented Locally in B05**: versioned drafts, review/approval/publication/withdrawal + client authorization verify/revoke)
 - `GET /api/admin/audit-logs` (**Implemented Locally in B05**: `owner`-only sanitized audit viewer)
 - `POST/GET/PUT /api/admin/media*` (**Implemented Locally in B06**: quarantine R2 upload flow, validation/screening, Owner approval/withdrawal/deletion, Owner-only private downloads, and bounded `/reconcile`)
-- `GET/PATCH /api/admin/assistant`, `/api/admin/ai-knowledge` (*Deferred to B07+*)
+- `GET/PATCH/POST /api/admin/assistant*` & `GET/POST/PATCH /api/admin/ai-knowledge*` (**Implemented Locally in B07**: Workers AI config/model/budget updates, Owner-only DB kill switch toggle, usage counter telemetry, and versioned grounded knowledge lifecycle)
 - **Edge SEO / Non-JS Crawler Meta Note**: Pair Cloudflare Pages static hosting (`dist/`) with a pre-B10 prerendering step or Cloudflare Worker `HTMLRewriter` pass + dynamic D1-backed XML sitemap prior to production indexing so inner dynamic routes serve route-specific `<title>`, `<meta>`, `og:*`, and `<link rel="canonical">` tags on initial HTTP response.
 - **Founder & Leadership CMS Note**: The Founder & CEO profile intentionally uses a professional, photo-free, typography-based executive presentation. Missing founder photography must not be treated as an outstanding implementation requirement.
 
-## 4. Implemented & Planned D1 Relational Entities (`DATABASE-SCHEMA-REFERENCE.md`)
+## 4. Implemented D1 Relational Entities (`DATABASE-SCHEMA-REFERENCE.md`)
 
-- **B03–B06 Implemented Locally (`17` Tables)**: `enquiries`, `enquiry_notifications`, `pricing_configs`, `pricing_revisions`, `cms_articles`, `cms_article_revisions`, `cms_case_studies`, `cms_case_study_revisions`, `client_authorizations`, `admin_identities`, `idempotency_keys`, `assistant_config`, `assistant_usage_logs`, `audit_logs`, `media_assets`, `media_upload_sessions`, `storage_usage_counters`
-- **Deferred (`B07+`)**: `ai_knowledge_entries` (Workers AI grounded FAQ knowledge)
+- **B03–B07 Implemented Locally (`21` Tables)**: `enquiries`, `enquiry_notifications`, `pricing_configs`, `pricing_revisions`, `cms_articles`, `cms_article_revisions`, `cms_case_studies`, `cms_case_study_revisions`, `client_authorizations`, `admin_identities`, `idempotency_keys`, `assistant_config`, `assistant_usage_logs`, `assistant_budget_reservations`, `assistant_session_windows`, `ai_knowledge_entries`, `ai_knowledge_revisions`, `audit_logs`, `media_assets`, `media_upload_sessions`, `storage_usage_counters`.
 
 ## 5. Required Environment Variables
 
 - Frontend: `VITE_SITE_URL`, `VITE_ALLOW_INDEXING`, `VITE_API_BASE_URL`, `VITE_ENABLE_ENQUIRY_API` (`"false"`), `VITE_ENABLE_CMS_API` (`"false"`), `VITE_ENABLE_PRICING_API` (`"false"`), `VITE_ENABLE_MEDIA_API` (`"false"`), `VITE_TURNSTILE_SITE_KEY`, `VITE_PRIVACY_NOTICE_VERSION`, `VITE_ENABLE_ASSISTANT_AI` (`"false"`)
-- Worker Secrets & Bindings (`workers/suvra-api/wrangler.jsonc` / `wrangler secret put`): `ENABLE_ENQUIRY_INTAKE` (`"false"`), `ENABLE_PUBLIC_CMS_API` (`"false"`), `ENABLE_PRICING_PUBLICATION` (`"false"`), `ENABLE_MEDIA_STORAGE` (`"false"`), `ENABLE_PUBLIC_MEDIA_DELIVERY` (`"false"`), `ENABLE_PRIVATE_ATTACHMENTS` (`"false"`), `ENABLE_ASSISTANT_AI` (`"false"`), `MEDIA_STORAGE_TIER_POLICY` (`"standard_only"`), `MEDIA_SCREENING_MODE` (`"synthetic_local"` locally; `"fail_closed_unconfigured"` non-locally), `MEDIA_SIGNING_SECRET`, `ENQUIRY_PROCESSING_BASIS`, `ALLOWED_PRIVACY_NOTICE_VERSIONS`, `ENQUIRY_RETENTION_DAYS`, `TURNSTILE_SECRET_KEY`, `CLOUDFLARE_ACCESS_AUD`, `CLOUDFLARE_ACCESS_TEAM_DOMAIN`, `ADMIN_OWNER_EMAILS`, `ADMIN_EDITOR_EMAILS`, `IP_HASH_SALT`
+- Worker Secrets & Bindings (`workers/suvra-api/wrangler.jsonc` / `wrangler secret put`): `ENABLE_ENQUIRY_INTAKE` (`"false"`), `ENABLE_PUBLIC_CMS_API` (`"false"`), `ENABLE_PRICING_PUBLICATION` (`"false"`), `ENABLE_MEDIA_STORAGE` (`"false"`), `ENABLE_PUBLIC_MEDIA_DELIVERY` (`"false"`), `ENABLE_PRIVATE_ATTACHMENTS` (`"false"`), `ENABLE_ASSISTANT_AI` (`"false"`), `ASSISTANT_PROVIDER_MODE` (`"disabled"`), `ASSISTANT_AI_MODEL`, `MEDIA_STORAGE_TIER_POLICY` (`"standard_only"`), `MEDIA_SCREENING_MODE` (`"synthetic_local"` locally; `"fail_closed_unconfigured"` non-locally), `MEDIA_SIGNING_SECRET`, `ENQUIRY_PROCESSING_BASIS`, `ALLOWED_PRIVACY_NOTICE_VERSIONS`, `ENQUIRY_RETENTION_DAYS`, `TURNSTILE_SECRET_KEY`, `CLOUDFLARE_ACCESS_AUD`, `CLOUDFLARE_ACCESS_TEAM_DOMAIN`, `ADMIN_OWNER_EMAILS`, `ADMIN_EDITOR_EMAILS`, `IP_HASH_SALT`

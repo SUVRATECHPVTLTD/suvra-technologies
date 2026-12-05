@@ -1,6 +1,6 @@
 # Admin Dashboard Specification — Suvra Technologies
 
-**Status**: `BACKEND ADMIN APIs IMPLEMENTED LOCALLY (B04–B06); VISUAL ADMIN CONSOLE UI DEFERRED TO B08+`  
+**Status**: `BACKEND ADMIN APIs IMPLEMENTED LOCALLY (B04–B07); VISUAL ADMIN CONSOLE UI DEFERRED TO B08+`  
 **Security Boundary**: Hosted separately (`admin.<official-domain>` or protected route) behind **Cloudflare Zero Trust Access** (`CF-Access-Jwt-Assertion` + explicit RBAC + `ADMIN_ALLOWED_ORIGINS` + cross-site CSRF checks). Zero admin UI routes exist inside the public `dist/` bundle today.
 
 ---
@@ -11,12 +11,12 @@
 |---|---|---|
 | **Enquiry & Lead Triage Inbox** | **Phase 1 (`B04 API Implemented`)** | Filterable table (`new`, `reviewing`, `contacted`, `archived`, `spam`), reference code lookup, `sourceChannel` tag, internal notes, optimistic version locking, CSV export (audit-logged). |
 | **Service Pricing & Publication Manager** | **Phase 1 (`B05 API Implemented`)** | Edit all `14` services exclusively in `INR` (`₹`, `en-IN`), manage immutable `pricing_revisions`, two-stage `draft -> submit-review -> owner approve -> owner publish -> unpublish -> restore`, and `ENABLE_PRICING_PUBLICATION` gate. **Defaults all `14` rows to unpublished.** |
-| **Suvra AI Assistant & Cost Control Panel** | **Phase 1 (D1 Table Ready — `B07+`)** | Master kill-switch (`aiBackendEnabled = 0`), live daily usage meter (`ai_request_count / daily_ai_budget_requests`), FAQ-interception hit rate, `maxInputChars`, `maxOutputTokens`, copy editor. |
-| **Security & Audit Log Viewer** | **Phase 1 (`B05/B06 API Implemented`)** | Owner-only read-only chronological log (`GET /api/admin/audit-logs`) covering pricing, CMS, media, authorization, auth, and enquiry audit events with masked emails and redacted metadata. |
+| **Suvra AI Assistant & Cost Control Panel** | **Phase 1 (`B07 API Implemented Locally`)** | Master kill-switch (`POST /api/admin/assistant/kill-switch`, `aiBackendEnabled = 0`), live daily Neuron/request usage meter (`GET /api/admin/assistant/usage`), approved Workers AI model catalog, `maxInputChars`, `maxOutputTokens`, and copy editor (`PATCH /api/admin/assistant`). |
+| **Security & Audit Log Viewer** | **Phase 1 (`B05/B06/B07 API Implemented`)** | Owner-only read-only chronological log (`GET /api/admin/audit-logs`) covering pricing, CMS, media, assistant, authorization, auth, and enquiry audit events with masked emails and redacted metadata. |
 | **Case Studies & Portfolio CMS** | **Phase 2 (`B05/B06 API Implemented`)** | Versioned `cms_case_studies` & `cms_case_study_revisions` + `client_authorizations` + verified `media_asset_id`. **Mandatory Guard**: Non-concept client case studies cannot publish without active verified `client_authorizations`; revocation auto-unpublishes live studies. |
 | **Blog & Editorial Manager** | **Phase 2 (`B05/B06 API Implemented`)** | Versioned structured section editor (`Architecture`, `Cloud Strategy`, `AI & Automation`, `Product Engineering`), verified `media_asset_id`, revision restore, SEO metadata governance. |
 | **R2 Media Upload & Governance Manager** | **Phase 2 (`B06 API Implemented Locally`)** | Three-step quarantine upload (`POST uploads` -> `PUT content` -> `POST complete`) for verified `public_cms` images (`PNG`, `JPEG`, `WebP`, `<= 5 MiB`) and Owner-only `private_attachments` (`<= 10 MiB` PDF/image), approval/withdrawal, private signed downloads, and bounded quota reconciliation (`suvraApi.*AdminMedia*` client ready). |
-| **AI Grounded Knowledge Editor** | **Phase 2 (`B07+ Deferred`)** | CRUD for `ai_knowledge_entries` (English / Hindi / Hinglish). Validation rejects any numeric pricing unless read cleanly from approved `pricing_configs`. |
+| **AI Grounded Knowledge Editor** | **Phase 2 (`B07 API Implemented Locally`)** | Versioned CRUD (`/api/admin/ai-knowledge*`) for `ai_knowledge_entries` & `ai_knowledge_revisions` (English / Hindi / Hinglish). Owner-only approve/publish/unpublish/archive gates isolate unpublished drafts from `POST /api/chat`. |
 | **Refund & Cancellation Request Triage** | **Phase 2 (`Deferred`)** | Structured review queue (`submitted -> verifying_milestone -> approved_settlement | declined`) with dual confirmation before external settlement. |
 | **Legal Policy Publication Manager** | **Phase 2 (`Deferred`)** | Tracks review transitions (`draft -> pending_review -> approved -> published`) and `effectiveDate` for legal policy pages; enforces `noindex` until `owner` explicitly publishes reviewed text. |
 

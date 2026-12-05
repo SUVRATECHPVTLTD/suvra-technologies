@@ -5,6 +5,13 @@ export {
   type VerifiedSubjectLookup,
 } from './adminIdentitiesRepository';
 export {
+  createAiKnowledgeRepository,
+  CreateAiKnowledgePayloadSchema,
+  UpdateAiKnowledgeDraftPayloadSchema,
+  type AdminAiKnowledgeDetail,
+  type AdminAiKnowledgeListItem,
+} from './aiKnowledgeRepository';
+export {
   createAssistantConfigRepository,
   type UpdateAssistantConfigInput,
 } from './assistantConfigRepository';

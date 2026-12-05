@@ -3,6 +3,7 @@ import { unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  buildBaselineAiKnowledgeSeedRows,
   buildBaselineAssistantSeedRow,
   buildBaselineCmsSeedRows,
   buildBaselinePricingSeedRows,
@@ -24,6 +25,7 @@ async function buildLocalSeedSql(nowIso: string): Promise<string> {
   const pricingRows = buildBaselinePricingSeedRows(nowIso);
   const assistantRow = buildBaselineAssistantSeedRow(nowIso);
   const cmsRows = await buildBaselineCmsSeedRows(nowIso);
+  const aiKnowledgeRows = await buildBaselineAiKnowledgeSeedRows(nowIso);
 
   const pricingStatements = pricingRows.map((row) => {
     return `INSERT OR IGNORE INTO pricing_configs (
@@ -41,16 +43,20 @@ async function buildLocalSeedSql(nowIso: string): Promise<string> {
   });
 
   const assistantStatement = `INSERT OR IGNORE INTO assistant_config (
-  id, enabled, ai_backend_enabled, max_input_chars, max_output_tokens,
-  max_session_ai_requests, daily_ai_budget_requests, welcome_message, fallback_message,
+  id, enabled, ai_backend_enabled, active_model_id, max_input_chars, max_output_tokens,
+  max_context_turns, max_session_ai_requests, session_window_seconds, daily_ai_budget_requests,
+  daily_neuron_budget, request_timeout_ms, welcome_message, fallback_message, version,
   updated_by_identity_id, updated_by_actor, updated_at
 ) VALUES (
   ${sqlString(assistantRow.id ?? 'default')}, ${assistantRow.enabled ?? 1}, ${assistantRow.aiBackendEnabled ?? 0},
+  ${sqlString(assistantRow.activeModelId ?? '@cf/meta/llama-3.1-8b-instruct-fp8-fast')},
   ${assistantRow.maxInputChars ?? 500}, ${assistantRow.maxOutputTokens ?? 450},
-  ${assistantRow.maxSessionAiRequests ?? 10}, ${assistantRow.dailyAiBudgetRequests ?? 500},
+  ${assistantRow.maxContextTurns ?? 4}, ${assistantRow.maxSessionAiRequests ?? 10},
+  ${assistantRow.sessionWindowSeconds ?? 600}, ${assistantRow.dailyAiBudgetRequests ?? 500},
+  ${assistantRow.dailyNeuronBudget ?? 8000}, ${assistantRow.requestTimeoutMs ?? 12000},
   ${sqlString(assistantRow.welcomeMessage)}, ${sqlString(assistantRow.fallbackMessage)},
-  ${sqlNullableString(assistantRow.updatedByIdentityId)}, ${sqlString(assistantRow.updatedByActor ?? 'system_seed')},
-  ${sqlString(assistantRow.updatedAt)}
+  ${assistantRow.version ?? 1}, ${sqlNullableString(assistantRow.updatedByIdentityId)},
+  ${sqlString(assistantRow.updatedByActor ?? 'system_seed')}, ${sqlString(assistantRow.updatedAt)}
 );`;
 
   const articleStatements = cmsRows.articles.map((row) => {
@@ -132,6 +138,47 @@ async function buildLocalSeedSql(nowIso: string): Promise<string> {
 );`;
   });
 
+  const aiKnowledgeEntryStatements = aiKnowledgeRows.entries.map((row) => {
+    return `INSERT OR IGNORE INTO ai_knowledge_entries (
+  id, slug, category, service_slug, title, summary_en, summary_hi, summary_hinglish,
+  keywords_json, internal_route, status, version, current_revision_id, published_revision_id,
+  published_at, unpublished_at, archived_at, created_by_identity_id, created_by_actor,
+  updated_by_identity_id, updated_by_actor, created_at, updated_at
+) VALUES (
+  ${sqlString(row.id)}, ${sqlString(row.slug)}, ${sqlString(row.category)}, ${sqlNullableString(row.serviceSlug)},
+  ${sqlString(row.title)}, ${sqlString(row.summaryEn)}, ${sqlNullableString(row.summaryHi)},
+  ${sqlNullableString(row.summaryHinglish)}, ${sqlString(row.keywordsJson ?? '[]')}, ${sqlNullableString(row.internalRoute)},
+  ${sqlString(row.status ?? 'published')}, ${row.version ?? 1},
+  ${sqlNullableString(row.currentRevisionId)}, ${sqlNullableString(row.publishedRevisionId)},
+  ${sqlNullableString(row.publishedAt)}, ${sqlNullableString(row.unpublishedAt)}, ${sqlNullableString(row.archivedAt)},
+  ${sqlNullableString(row.createdByIdentityId)}, ${sqlString(row.createdByActor)},
+  ${sqlNullableString(row.updatedByIdentityId)}, ${sqlString(row.updatedByActor)},
+  ${sqlString(row.createdAt)}, ${sqlString(row.updatedAt)}
+);`;
+  });
+
+  const aiKnowledgeRevisionStatements = aiKnowledgeRows.revisions.map((row) => {
+    return `INSERT OR IGNORE INTO ai_knowledge_revisions (
+  id, entry_id, revision_number, parent_revision_id, title, category, service_slug,
+  summary_en, summary_hi, summary_hinglish, keywords_json, internal_route, review_status,
+  change_summary, content_hash, created_by_identity_id, created_by_actor,
+  submitted_by_identity_id, submitted_by_actor, submitted_at, approved_by_identity_id,
+  approved_by_actor, approved_at, rejected_by_identity_id, rejected_reason, rejected_at,
+  created_at, updated_at
+) VALUES (
+  ${sqlString(row.id)}, ${sqlString(row.entryId)}, ${row.revisionNumber}, ${sqlNullableString(row.parentRevisionId)},
+  ${sqlString(row.title)}, ${sqlString(row.category)}, ${sqlNullableString(row.serviceSlug)},
+  ${sqlString(row.summaryEn)}, ${sqlNullableString(row.summaryHi)}, ${sqlNullableString(row.summaryHinglish)},
+  ${sqlString(row.keywordsJson ?? '[]')}, ${sqlNullableString(row.internalRoute)},
+  ${sqlString(row.reviewStatus ?? 'approved')}, ${sqlString(row.changeSummary)}, ${sqlString(row.contentHash)},
+  ${sqlNullableString(row.createdByIdentityId)}, ${sqlString(row.createdByActor)},
+  ${sqlNullableString(row.submittedByIdentityId)}, ${sqlNullableString(row.submittedByActor)}, ${sqlNullableString(row.submittedAt)},
+  ${sqlNullableString(row.approvedByIdentityId)}, ${sqlNullableString(row.approvedByActor)}, ${sqlNullableString(row.approvedAt)},
+  ${sqlNullableString(row.rejectedByIdentityId)}, ${sqlNullableString(row.rejectedReason)}, ${sqlNullableString(row.rejectedAt)},
+  ${sqlString(row.createdAt)}, ${sqlString(row.updatedAt)}
+);`;
+  });
+
   return (
     [
       ...pricingStatements,
@@ -140,6 +187,8 @@ async function buildLocalSeedSql(nowIso: string): Promise<string> {
       ...articleRevisionStatements,
       ...csStatements,
       ...csRevisionStatements,
+      ...aiKnowledgeEntryStatements,
+      ...aiKnowledgeRevisionStatements,
     ].join('\n\n') + '\n'
   );
 }

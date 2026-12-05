@@ -14,7 +14,9 @@
 | `idempotency_keys` | `600` seconds (`10` minutes) | Operational deduplication TTL | Deleted when `expires_at <= cutoffIso` |
 | `enquiries` | `365` days (`enquiryDefaultRetentionDays`) | **`proposed_engineering_default_pending_signoff`** | Deleted **only** when `legal_hold = 0 AND retention_until <= cutoffIso` (rows with `retention_until IS NULL` or `legal_hold = 1` are never auto-deleted) |
 | `audit_logs` | `365` days (`auditLogRetentionDays`) | **`proposed_engineering_default_pending_signoff`** | Deleted when `created_at <= cutoffIso`; retention cleanup itself writes a `RETENTION_CLEANUP_EXECUTED` audit record |
-| `assistant_usage_logs` | Daily aggregate (`YYYY-MM-DD`) | Zero PII | Contains only integer counters; no personal data or prompts |
+| `assistant_usage_logs` | Daily aggregate (`YYYY-MM-DD`) | Zero PII | Contains only integer counters (`ai_request_count`, `neurons_reserved`, `neurons_estimated`, etc.); no prompts or transcripts |
+| `assistant_session_windows` | Sliding window expiry (`window_expires_at`) | Zero raw IDs / prompts | Stores salted `SHA-256` `session_key_hash` only; purged cleanly once `window_expires_at <= nowIso` |
+| `assistant_budget_reservations` | `14` days (`created_at`) | Zero prompts / PII | Operational settlement rows (`reserved`, `settled`, `timed_out`, `failed`, `released`) eligible for bounded purge after `14` days |
 
 > **Critical Governance Disclosure**: `PROPOSED_RETENTION_DEFAULTS` are provisional engineering defaults only. Final production retention windows require explicit **Founder & Legal Counsel sign-off** and synchronization with `/privacy-policy` prior to activating automated scheduled purge crons.
 
@@ -50,6 +52,6 @@
 - **Database-Level Publication Constraint**: SQLite `CHECK` constraint `chk_pricing_publication_consistency` makes it impossible for an `'unpublished'` or `'internal_draft'` row to be stored with `is_published = 1`.
 - **Atomic Concurrency Patterns**:
   - **Idempotency (`D1IdempotencyAdapter`)**: Uses `db.batch([INSERT ... ON CONFLICT DO UPDATE ... WHERE (expires_at <= now OR status = 'failed'), SELECT ...])` so concurrent identical keys compete atomically inside one D1 round-trip without race conditions or TOCTOU gaps.
-  - **AI Usage Counters (`assistantUsageRepository.incrementAtomicCounters`)**: Uses SQLite `ON CONFLICT(day_bucket) DO UPDATE SET col = col + delta`, eliminating lost increments under concurrent invocations.
+  - **AI Usage & Neuron Reservations (`D1AssistantBudgetService` + `assistantUsageRepository`)**: Uses conditional SQLite `UPDATE ... WHERE (ai_request_count + 1) <= cap AND (neurons_reserved + reserved) <= maxNeurons` inside `reserveBudgetAndSession()`, eliminating concurrent overshoots under parallel Workers AI traffic.
 - **Bounded Execution Safety**:
   - `runBoundedRetentionCleanup()` supports `dryRun: true` reporting and enforces `maxBatchPerTable <= 200` (repository deletes clamped to `<= 50` per statement) so cleanups never exceed D1 query/variable limits.

@@ -52,7 +52,7 @@
 
 ### 2.7 Cloudflare DNS, TLS & Workers AI
 - **DNS / TLS**: Full (Strict) SSL/TLS mode, HSTS enabled once custom domain DNS propagation succeeds, Universal SSL active, Always Use HTTPS enabled.
-- **Workers AI (`env.AI`)**: Configured in Phase B05+ via `workers/suvra-api/wrangler.jsonc` `"ai": { "binding": "AI" }`. Model ID resolved server-side from Worker environment (`WORKERS_AI_MODEL`) after confirming free-tier Neuron compatibility at deploy time.
+- **Workers AI (`env.AI`)**: **B07 Implemented Locally (Remote Binding Deferred)**: `CloudflareWorkersAiProvider` wraps `env.AI.run()` with approved models from `VERIFIED_WORKERS_AI_MODELS` (`ASSISTANT_AI_MODEL`, default `@cf/meta/llama-3.1-8b-instruct-fp8-fast`), while `workers/suvra-api/wrangler.jsonc` keeps `ENABLE_ASSISTANT_AI="false"` and `ASSISTANT_PROVIDER_MODE="disabled"` until cloud provisioning is authorized.
 
 ---
 

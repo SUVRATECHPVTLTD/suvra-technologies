@@ -16,6 +16,7 @@ export function AssistantPanel() {
     messages,
     hasUserInteracted,
     aiQuotaExhausted,
+    availability,
     closeAssistant,
     sendMessage,
     resetConversation,
@@ -81,6 +82,7 @@ export function AssistantPanel() {
             onClose={() => closeAssistant(true)}
             canReset={hasUserInteracted}
             aiQuotaExhausted={aiQuotaExhausted}
+            availability={availability}
           />
 
           <div

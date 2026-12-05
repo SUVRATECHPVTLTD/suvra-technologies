@@ -48,9 +48,17 @@
 
 ---
 
-## 5. Edge Security Headers, CORS & Audit Logging
+## 5. Grounded AI Assistant Security & Zero-Transcript Isolation (`Implemented Locally in B07`)
 
-- **Strict CORS, CORP & Cache Control**: Worker middleware responds with `Access-Control-Allow-Origin` matching only exact configured frontend origins (`ALLOWED_ORIGINS` for public endpoints; `ADMIN_ALLOWED_ORIGINS` for `/api/admin/*`) and enforces `Cache-Control: no-store` on `/api/admin/*`, `/api/pricing*`, `/api/articles*`, `/api/case-studies*`, `/api/media*`, and `/api/enquiries*`. Public verified image streams on `GET/HEAD /api/media/:assetId` emit `Cross-Origin-Resource-Policy: cross-origin`, while all JSON APIs, error responses, and private downloads emit `Cross-Origin-Resource-Policy: same-site`.
+- **Zero Transcript Persistence**: Visitor chat prompts, context turns, and assistant responses stay strictly in browser React memory and are never persisted in D1 tables or R2 objects (`audit_logs` stores metadata counts and reason codes only).
+- **Prompt Injection & Outbound Sanitization (`src/lib/assistant/safety.ts`)**: Blocks system-prompt overrides, `<system>` tag spoofing, multi-turn context poisoning (`CONTEXT_PROMPT_INJECTION_BLOCKED`), secret/D1 table probing, and currency bypass (`$`/`USD`) before inference; sanitizes outbound responses against XSS/HTML, leaked secrets, unapproved `$` currency, and unapproved external URLs.
+- **Provider Mode Isolation**: `ASSISTANT_PROVIDER_MODE="synthetic_local"` is rejected with `500 CONFIG_ERROR` outside `APP_ENV="local"`; Turnstile (`assistant_chat` action) + per-IP rate limiting + salted `SHA-256` session windows protect `POST /api/chat`.
+
+---
+
+## 6. Edge Security Headers, CORS & Audit Logging
+
+- **Strict CORS, CORP & Cache Control**: Worker middleware responds with `Access-Control-Allow-Origin` matching only exact configured frontend origins (`ALLOWED_ORIGINS` for public endpoints; `ADMIN_ALLOWED_ORIGINS` for `/api/admin/*`) and enforces `Cache-Control: no-store` on `/api/admin/*`, `/api/pricing*`, `/api/articles*`, `/api/case-studies*`, `/api/media*`, `/api/chat`, and `/api/enquiries*`. Public verified image streams on `GET/HEAD /api/media/:assetId` emit `Cross-Origin-Resource-Policy: cross-origin`, while all JSON APIs, error responses, and private downloads emit `Cross-Origin-Resource-Policy: same-site`.
 - **Production Security Headers (`public/_headers` + Worker)**:
   - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (enable after full custom domain HTTPS verification)
   - `X-Content-Type-Options: nosniff`
@@ -58,5 +66,5 @@
   - `Referrer-Policy: strict-origin-when-cross-origin`
   - `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()`
   - Production `Content-Security-Policy` restricting `script-src 'self' https://challenges.cloudflare.com`, `connect-src 'self' <api-origin> https://challenges.cloudflare.com`, `img-src 'self' data: <api-origin> <r2-public-origin>`, `style-src 'self' 'unsafe-inline'` (or nonce-based if SSR added).
-- **Immutable Audit Trail**: Every admin mutation, media quarantine/withdrawal/download, and governance action appends sanitized records to `audit_logs` (`actor_identity_id`, `actor_email_masked`, `actor_role`, `event_type`, `target_category`, `target_id`, `created_at`).
+- **Immutable Audit Trail**: Every admin mutation, media quarantine/withdrawal/download, assistant kill-switch toggle, knowledge approval, and governance action appends sanitized records to `audit_logs` (`actor_identity_id`, `actor_email_masked`, `actor_role`, `event_type`, `target_category`, `target_id`, `created_at`).
 - **Key Rotation Cadence**: Rotate `TURNSTILE_SECRET_KEY`, `MEDIA_SIGNING_SECRET`, `IP_HASH_SALT`, backup encryption keys, and webhook tokens every `180 days` or immediately upon team access change.

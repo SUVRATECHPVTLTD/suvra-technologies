@@ -11,7 +11,11 @@ import {
 import { useLocation } from 'react-router-dom';
 import { ASSISTANT_CONFIG } from '../../config/assistant';
 import { sendAssistantQuery } from '../../services/assistantClient';
-import type { ChatContextTurn, ChatMessageItem } from '../../types/assistant';
+import type {
+  AssistantAvailability,
+  ChatContextTurn,
+  ChatMessageItem,
+} from '../../types/assistant';
 
 interface AssistantContextValue {
   isOpen: boolean;
@@ -20,6 +24,7 @@ interface AssistantContextValue {
   hasUserInteracted: boolean;
   sessionAiCount: number;
   aiQuotaExhausted: boolean;
+  availability: AssistantAvailability;
   launcherRef: RefObject<HTMLButtonElement | null>;
   openAssistant: () => void;
   closeAssistant: (restoreFocus?: boolean) => void;
@@ -47,6 +52,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [messages, setMessages] = useState<ChatMessageItem[]>(() => [createWelcomeMessage()]);
   const [sessionAiCount, setSessionAiCount] = useState(0);
   const [aiQuotaExhausted, setAiQuotaExhausted] = useState(false);
+  const [availability, setAvailability] = useState<AssistantAvailability>(
+    ASSISTANT_CONFIG.aiBackendEnabled ? 'ai_available' : 'faq_only'
+  );
   const [conversationId, setConversationId] = useState(
     () => `conv-${Math.random().toString(36).slice(2, 9)}`
   );
@@ -128,6 +136,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         if (result.markQuotaExhausted) {
           setAiQuotaExhausted(true);
         }
+        if (result.response.availability) {
+          setAvailability(result.response.availability);
+        }
 
         const assistantMsg: ChatMessageItem = {
           id: `ast-${result.response.requestId}`,
@@ -160,6 +171,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       hasUserInteracted,
       sessionAiCount,
       aiQuotaExhausted,
+      availability,
       launcherRef,
       openAssistant,
       closeAssistant,
@@ -169,6 +181,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     }),
     [
       aiQuotaExhausted,
+      availability,
       closeAssistant,
       hasUserInteracted,
       isOpen,

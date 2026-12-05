@@ -13,7 +13,7 @@
 |---|---|---|---|
 | **Theme Preference (`ThemeContext.tsx`)** | Stores `'light' \| 'dark'` choice locally in browser | `localStorage` key `suvra-theme` only (non-cookie, zero PII) | None |
 | **Enquiry Forms (`ContactPage.tsx`, `MultiStepEnquiryForm.tsx`)** | Validates inputs in React memory and constructs user-triggered `mailto:` or `wa.me` drafts | **None** (`0` PII in `localStorage` or `sessionStorage`) | None until user explicitly clicks Send in their own email/WhatsApp app |
-| **Suvra AI Assistant (`SuvraAssistant.tsx`)** | Matches local English/Hindi/Hinglish intents against static FAQ catalog (`VITE_ENABLE_ASSISTANT_AI="false"`) | **None** (strictly in-memory session; cleared on reload/Reset) | None (`POST /api/chat` not yet provisioned) |
+| **Suvra AI Assistant (`SuvraAssistant.tsx`)** | Matches local EN/HI/Hinglish intents against static FAQ catalog (`VITE_ENABLE_ASSISTANT_AI="false"` default). B07 `POST /api/chat` implements zero-transcript privacy (salted session hashes + aggregate daily Neuron counts only) | **None** (strictly in-memory session; cleared on reload/Reset) | None in default configuration (`ENABLE_ASSISTANT_AI="false"`, `ai_backend_enabled = 0`) |
 | **Policy Action Cards (`LegalPolicyLayout.tsx`)** | Pre-fills structured `mailto:ofclsuvratech@gmail.com?subject=...` drafts for Privacy & Refund assistance | **None** | Direct email inbox (`ofclsuvratech@gmail.com`) only once user sends email |
 | **Analytics / Tracking Pixels / Online Checkout** | **Inactive** (zero tracking scripts, zero ad pixels, zero checkout SDKs loaded) | **None** | None |
 

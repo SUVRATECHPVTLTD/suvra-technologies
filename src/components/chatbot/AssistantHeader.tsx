@@ -2,11 +2,14 @@ import { RotateCcw, X } from 'lucide-react';
 import { ASSISTANT_CONFIG } from '../../config/assistant';
 import { BRAND_ASSETS } from '../../config/site';
 
+import type { AssistantAvailability } from '../../types/assistant';
+
 interface AssistantHeaderProps {
   onReset: () => void;
   onClose: () => void;
   canReset: boolean;
   aiQuotaExhausted: boolean;
+  availability?: AssistantAvailability;
 }
 
 export function AssistantHeader({
@@ -14,9 +17,10 @@ export function AssistantHeader({
   onClose,
   canReset,
   aiQuotaExhausted,
+  availability,
 }: AssistantHeaderProps) {
   const modeLabel =
-    aiQuotaExhausted || !ASSISTANT_CONFIG.aiBackendEnabled
+    aiQuotaExhausted || !ASSISTANT_CONFIG.aiBackendEnabled || availability === 'faq_only'
       ? 'Quick Answers'
       : 'Workers AI';
 

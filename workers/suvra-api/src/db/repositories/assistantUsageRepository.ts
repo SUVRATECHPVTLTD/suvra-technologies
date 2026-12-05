@@ -11,6 +11,12 @@ const IncrementAssistantUsageSchema = z
     faqInterceptDelta: z.number().int().min(0).max(1000).default(0),
     quotaRejectedDelta: z.number().int().min(0).max(1000).default(0),
     neuronsEstimatedDelta: z.number().int().min(0).max(100_000).default(0),
+    neuronsReservedDelta: z.number().int().min(0).max(100_000).default(0),
+    aiFailureDelta: z.number().int().min(0).max(1000).default(0),
+    aiTimeoutDelta: z.number().int().min(0).max(1000).default(0),
+    promptInjectionBlockedDelta: z.number().int().min(0).max(1000).default(0),
+    tokensInputEstimatedDelta: z.number().int().min(0).max(500_000).default(0),
+    tokensOutputEstimatedDelta: z.number().int().min(0).max(500_000).default(0),
   })
   .strict();
 
@@ -20,14 +26,7 @@ export function createAssistantUsageRepository(db: SuvraDatabase) {
   return {
     async getByDayBucket(dayBucket: string): Promise<AssistantUsageLogRow | null> {
       const [row] = await db
-        .select({
-          dayBucket: assistantUsageLogs.dayBucket,
-          aiRequestCount: assistantUsageLogs.aiRequestCount,
-          faqInterceptCount: assistantUsageLogs.faqInterceptCount,
-          quotaRejectedCount: assistantUsageLogs.quotaRejectedCount,
-          neuronsEstimated: assistantUsageLogs.neuronsEstimated,
-          updatedAt: assistantUsageLogs.updatedAt,
-        })
+        .select()
         .from(assistantUsageLogs)
         .where(eq(assistantUsageLogs.dayBucket, dayBucket))
         .limit(1);
@@ -36,8 +35,8 @@ export function createAssistantUsageRepository(db: SuvraDatabase) {
     },
 
     /**
-     * Atomically upserts daily usage counters using SQLite ON CONFLICT DO UPDATE arithmetic,
-     * eliminating lost updates under concurrent invocations while storing zero user prompts.
+     * Atomically upserts aggregate daily usage counters using SQLite ON CONFLICT DO UPDATE arithmetic,
+     * eliminating lost updates while storing zero user prompts or chat transcripts.
      */
     async incrementAtomicCounters(
       rawInput: IncrementAssistantUsageInput,
@@ -53,6 +52,12 @@ export function createAssistantUsageRepository(db: SuvraDatabase) {
           faqInterceptCount: input.faqInterceptDelta,
           quotaRejectedCount: input.quotaRejectedDelta,
           neuronsEstimated: input.neuronsEstimatedDelta,
+          neuronsReserved: input.neuronsReservedDelta,
+          aiFailureCount: input.aiFailureDelta,
+          aiTimeoutCount: input.aiTimeoutDelta,
+          promptInjectionBlockedCount: input.promptInjectionBlockedDelta,
+          tokensInputEstimated: input.tokensInputEstimatedDelta,
+          tokensOutputEstimated: input.tokensOutputEstimatedDelta,
           updatedAt: nowIso,
         })
         .onConflictDoUpdate({
@@ -62,6 +67,12 @@ export function createAssistantUsageRepository(db: SuvraDatabase) {
             faqInterceptCount: sql`${assistantUsageLogs.faqInterceptCount} + ${input.faqInterceptDelta}`,
             quotaRejectedCount: sql`${assistantUsageLogs.quotaRejectedCount} + ${input.quotaRejectedDelta}`,
             neuronsEstimated: sql`${assistantUsageLogs.neuronsEstimated} + ${input.neuronsEstimatedDelta}`,
+            neuronsReserved: sql`${assistantUsageLogs.neuronsReserved} + ${input.neuronsReservedDelta}`,
+            aiFailureCount: sql`${assistantUsageLogs.aiFailureCount} + ${input.aiFailureDelta}`,
+            aiTimeoutCount: sql`${assistantUsageLogs.aiTimeoutCount} + ${input.aiTimeoutDelta}`,
+            promptInjectionBlockedCount: sql`${assistantUsageLogs.promptInjectionBlockedCount} + ${input.promptInjectionBlockedDelta}`,
+            tokensInputEstimated: sql`${assistantUsageLogs.tokensInputEstimated} + ${input.tokensInputEstimatedDelta}`,
+            tokensOutputEstimated: sql`${assistantUsageLogs.tokensOutputEstimated} + ${input.tokensOutputEstimatedDelta}`,
             updatedAt: nowIso,
           },
         })
@@ -73,14 +84,7 @@ export function createAssistantUsageRepository(db: SuvraDatabase) {
     async listRecentBounded(limit = 30): Promise<AssistantUsageLogRow[]> {
       const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 90);
       return db
-        .select({
-          dayBucket: assistantUsageLogs.dayBucket,
-          aiRequestCount: assistantUsageLogs.aiRequestCount,
-          faqInterceptCount: assistantUsageLogs.faqInterceptCount,
-          quotaRejectedCount: assistantUsageLogs.quotaRejectedCount,
-          neuronsEstimated: assistantUsageLogs.neuronsEstimated,
-          updatedAt: assistantUsageLogs.updatedAt,
-        })
+        .select()
         .from(assistantUsageLogs)
         .orderBy(desc(assistantUsageLogs.dayBucket))
         .limit(safeLimit);

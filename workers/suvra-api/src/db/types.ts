@@ -1,7 +1,11 @@
 import type { InferInsertModel, InferSelectModel } from 'drizzle-orm';
 import type {
   adminIdentities,
+  aiKnowledgeEntries,
+  aiKnowledgeRevisions,
+  assistantBudgetReservations,
   assistantConfig,
+  assistantSessionWindows,
   assistantUsageLogs,
   auditLogs,
   clientAuthorizations,
@@ -252,6 +256,7 @@ export interface PublicSafeAssistantConfig {
   aiBackendEnabled: boolean;
   maxInputChars: number;
   maxOutputTokens: number;
+  maxContextTurns: number;
   maxSessionAiRequests: number;
   welcomeMessage: string;
   fallbackMessage: string;
@@ -259,6 +264,32 @@ export interface PublicSafeAssistantConfig {
 
 export type AssistantUsageLogRow = InferSelectModel<typeof assistantUsageLogs>;
 export type NewAssistantUsageLogRow = InferInsertModel<typeof assistantUsageLogs>;
+
+export type AiKnowledgeEntryRow = InferSelectModel<typeof aiKnowledgeEntries>;
+export type NewAiKnowledgeEntryRow = InferInsertModel<typeof aiKnowledgeEntries>;
+
+export type AiKnowledgeRevisionRow = InferSelectModel<typeof aiKnowledgeRevisions>;
+export type NewAiKnowledgeRevisionRow = InferInsertModel<typeof aiKnowledgeRevisions>;
+
+export type AssistantSessionWindowRow = InferSelectModel<typeof assistantSessionWindows>;
+export type NewAssistantSessionWindowRow = InferInsertModel<typeof assistantSessionWindows>;
+
+export type AssistantBudgetReservationRow = InferSelectModel<typeof assistantBudgetReservations>;
+export type NewAssistantBudgetReservationRow = InferInsertModel<typeof assistantBudgetReservations>;
+
+export interface PublishedAiKnowledgeItem {
+  id: string;
+  slug: string;
+  category: string;
+  serviceSlug: string | null;
+  title: string;
+  summaryEn: string;
+  summaryHi: string | null;
+  summaryHinglish: string | null;
+  keywords: string[];
+  internalRoute: string | null;
+  updatedAt: string;
+}
 
 export interface PaginatedResult<T> {
   items: T[];

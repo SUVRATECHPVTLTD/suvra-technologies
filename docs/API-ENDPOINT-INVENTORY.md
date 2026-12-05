@@ -1,8 +1,8 @@
 # API Endpoint Inventory & Contracts — Suvra Technologies
 
-**Status**: `B01–B06 IMPLEMENTED LOCALLY (PRODUCTION DEPLOYMENT & PUBLIC ACTIVATION FLAGS DISABLED BY DEFAULT)`  
+**Status**: `B01–B07 IMPLEMENTED LOCALLY (PRODUCTION DEPLOYMENT & PUBLIC ACTIVATION FLAGS DISABLED BY DEFAULT)`  
 **Target Framework**: Hono on Cloudflare Workers (`TypeScript` + `Zod` + `Drizzle ORM`)  
-**Base URL & Opt-In Envs**: `VITE_API_BASE_URL` (requires `VITE_ENABLE_ENQUIRY_API="true"`, `VITE_ENABLE_CMS_API="true"`, `VITE_ENABLE_PRICING_API="true"`, `VITE_ENABLE_MEDIA_API="true"` explicitly for remote reads/writes)
+**Base URL & Opt-In Envs**: `VITE_API_BASE_URL` (requires `VITE_ENABLE_ENQUIRY_API="true"`, `VITE_ENABLE_CMS_API="true"`, `VITE_ENABLE_PRICING_API="true"`, `VITE_ENABLE_MEDIA_API="true"`, `VITE_ENABLE_ASSISTANT_AI="true"` explicitly for remote reads/writes)
 
 ---
 
@@ -25,7 +25,7 @@ Before provisioning Worker routes, every candidate endpoint is evaluated against
 | `GET/PATCH /api/admin/enquiries*` | **Implemented Locally (B04 — Zero Trust)** | Protected Owner/Editor lead listing, detail inspection, and optimistic-locked status triage |
 | `GET/HEAD /api/media/:assetId` | **Implemented Locally (B06 — Disabled by Default)** | Serves approved, validated `public_cms` images linked to published CMS entries when `ENABLE_PUBLIC_MEDIA_DELIVERY="true"` (`503` when disabled; `404` for private/withdrawn/revoked assets) |
 | `POST/GET/PUT /api/admin/media*` | **Implemented Locally (B06 — Zero Trust)** | Quarantine-first R2 uploads (`POST uploads`, `PUT uploads/:id/content`, `POST uploads/:id/complete`), Owner approval/withdraw/delete, Owner-only private downloads & bounded `/reconcile` (see [`MEDIA-UPLOAD-AND-DOWNLOAD-API-CONTRACT.md`](./MEDIA-UPLOAD-AND-DOWNLOAD-API-CONTRACT.md)) |
-| `POST /api/chat` & `/api/admin/assistant` | **Deferred (`B07+` Workers AI)** | Serves Suvra AI Assistant when enabled, enforcing FAQ interception + daily Neuron caps (`ai_backend_enabled = 0` today) |
+| `POST /api/chat` | **Implemented Locally (B07 — Disabled by Default)** | Multilingual EN/HI/Hinglish Suvra AI Assistant: Turnstile, prompt-injection defense, `0`-Neuron FAQ interception, atomic D1 budget reservation, and `CloudflareWorkersAiProvider` / local `SyntheticLocalAssistantProvider` (`ai_backend_enabled = 0` & `ENABLE_ASSISTANT_AI="false"` by default) |
 | `GET /api/services`, `/industries`, `/locations`, `/faqs` | **Static (Build-Time)** | Stable corporate catalog & SEO routes kept static in TypeScript (`src/data/*`) to conserve D1 reads |
 
 ---
@@ -156,4 +156,4 @@ Every `/api/admin/*` route requires a valid `CF-Access-Jwt-Assertion` verified a
 | `/api/admin/case-studies*` | `GET`, `POST`, `PATCH` | `owner`, `editor` (`approve`/`publish`/`unpublish`/`archive`/auth: **`owner`**) | **Implemented Locally (B05)**: Versioned case studies workflow + client authorization verify/revoke endpoints (`internalEvidenceRef` redacted for `editor`) |
 | `/api/admin/audit-logs` | `GET` | **`owner` only** | **Implemented Locally (B05)**: Bounded (`limit <= 50`) audit viewer with masked emails |
 | `/api/admin/media*` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` | `owner`, `editor` (`approve`/`withdraw`/`delete`/`reconcile`/private scope: **`owner`**) | **Implemented Locally (B06)**: Quarantine R2 uploads, structural validation, screening, approval/withdrawal, private signed downloads, and bounded quota reconciliation (`MEDIA-UPLOAD-AND-DOWNLOAD-API-CONTRACT.md`) |
-| `/api/admin/assistant`, `/ai-knowledge` | `GET`, `POST`, `PATCH` | `owner` / `editor` | **Deferred (`B07+`)**: Workers AI controls and grounded knowledge management |
+| `/api/admin/assistant*`, `/api/admin/ai-knowledge*` | `GET`, `POST`, `PATCH` | `owner`, `editor` (`approve`/`publish`/`unpublish`/`archive`/config/kill-switch: **`owner`**) | **Implemented Locally (B07)**: Assistant config/kill-switch/usage dashboard APIs (`ASSISTANT_PROVIDER_MODE` & Neuron telemetry) plus versioned grounded AI knowledge workflow |

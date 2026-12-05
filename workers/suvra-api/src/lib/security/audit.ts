@@ -10,6 +10,7 @@ export type SecurityAuditEventCategory =
   | 'commercial'
   | 'cms'
   | 'media'
+  | 'assistant'
   | 'system';
 
 export type SecurityAuditTargetCategory =
@@ -28,6 +29,10 @@ export type SecurityAuditTargetCategory =
   | 'storage_quota'
   | 'admin_identity'
   | 'assistant_config'
+  | 'assistant_usage'
+  | 'assistant_session'
+  | 'ai_knowledge'
+  | 'ai_knowledge_revision'
   | 'idempotency'
   | 'database'
   | 'system';
@@ -86,7 +91,25 @@ export type SecurityAuditEventType =
   | 'MEDIA_DOWNLOADED'
   | 'MEDIA_PUBLIC_ACCESS_DENIED'
   | 'MEDIA_QUOTA_EXCEEDED'
-  | 'MEDIA_RECONCILIATION_EXECUTED';
+  | 'MEDIA_RECONCILIATION_EXECUTED'
+  | 'ASSISTANT_CHAT_FAQ_SERVED'
+  | 'ASSISTANT_CHAT_AI_SERVED'
+  | 'ASSISTANT_CHAT_FALLBACK'
+  | 'ASSISTANT_PROMPT_INJECTION_BLOCKED'
+  | 'ASSISTANT_QUOTA_EXHAUSTED'
+  | 'ASSISTANT_AI_TIMEOUT'
+  | 'ASSISTANT_AI_FAILURE'
+  | 'ASSISTANT_CONFIG_UPDATED'
+  | 'ASSISTANT_KILL_SWITCH_TOGGLED'
+  | 'AI_KNOWLEDGE_DRAFT_CREATED'
+  | 'AI_KNOWLEDGE_DRAFT_UPDATED'
+  | 'AI_KNOWLEDGE_REVIEW_SUBMITTED'
+  | 'AI_KNOWLEDGE_APPROVED'
+  | 'AI_KNOWLEDGE_REJECTED'
+  | 'AI_KNOWLEDGE_PUBLISHED'
+  | 'AI_KNOWLEDGE_UNPUBLISHED'
+  | 'AI_KNOWLEDGE_ARCHIVED'
+  | 'AI_KNOWLEDGE_REVISION_RESTORED';
 
 export interface SecurityAuditEvent {
   id: string;
@@ -178,6 +201,25 @@ export function inferEventCategory(eventType: SecurityAuditEventType): SecurityA
     case 'MEDIA_QUOTA_EXCEEDED':
     case 'MEDIA_RECONCILIATION_EXECUTED':
       return 'media';
+    case 'ASSISTANT_CHAT_FAQ_SERVED':
+    case 'ASSISTANT_CHAT_AI_SERVED':
+    case 'ASSISTANT_CHAT_FALLBACK':
+    case 'ASSISTANT_PROMPT_INJECTION_BLOCKED':
+    case 'ASSISTANT_QUOTA_EXHAUSTED':
+    case 'ASSISTANT_AI_TIMEOUT':
+    case 'ASSISTANT_AI_FAILURE':
+    case 'ASSISTANT_CONFIG_UPDATED':
+    case 'ASSISTANT_KILL_SWITCH_TOGGLED':
+    case 'AI_KNOWLEDGE_DRAFT_CREATED':
+    case 'AI_KNOWLEDGE_DRAFT_UPDATED':
+    case 'AI_KNOWLEDGE_REVIEW_SUBMITTED':
+    case 'AI_KNOWLEDGE_APPROVED':
+    case 'AI_KNOWLEDGE_REJECTED':
+    case 'AI_KNOWLEDGE_PUBLISHED':
+    case 'AI_KNOWLEDGE_UNPUBLISHED':
+    case 'AI_KNOWLEDGE_ARCHIVED':
+    case 'AI_KNOWLEDGE_REVISION_RESTORED':
+      return 'assistant';
     case 'DB_READINESS_FAILED':
     case 'RETENTION_CLEANUP_EXECUTED':
     case 'ENQUIRY_CREATED':

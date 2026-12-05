@@ -29,7 +29,7 @@ export const auditLogs = sqliteTable(
     check('chk_audit_logs_request_id_len', sql`length(${table.requestId}) BETWEEN 8 AND 64`),
     check(
       'chk_audit_logs_event_category',
-      sql`${table.eventCategory} IN ('security', 'auth', 'rbac', 'data_access', 'commercial', 'cms', 'media', 'system')`
+      sql`${table.eventCategory} IN ('security', 'auth', 'rbac', 'data_access', 'commercial', 'cms', 'media', 'assistant', 'system')`
     ),
     check(
       'chk_audit_logs_event_type',
@@ -87,7 +87,25 @@ export const auditLogs = sqliteTable(
         'MEDIA_DOWNLOADED',
         'MEDIA_PUBLIC_ACCESS_DENIED',
         'MEDIA_QUOTA_EXCEEDED',
-        'MEDIA_RECONCILIATION_EXECUTED'
+        'MEDIA_RECONCILIATION_EXECUTED',
+        'ASSISTANT_CHAT_FAQ_SERVED',
+        'ASSISTANT_CHAT_AI_SERVED',
+        'ASSISTANT_CHAT_FALLBACK',
+        'ASSISTANT_PROMPT_INJECTION_BLOCKED',
+        'ASSISTANT_QUOTA_EXHAUSTED',
+        'ASSISTANT_AI_TIMEOUT',
+        'ASSISTANT_AI_FAILURE',
+        'ASSISTANT_CONFIG_UPDATED',
+        'ASSISTANT_KILL_SWITCH_TOGGLED',
+        'AI_KNOWLEDGE_DRAFT_CREATED',
+        'AI_KNOWLEDGE_DRAFT_UPDATED',
+        'AI_KNOWLEDGE_REVIEW_SUBMITTED',
+        'AI_KNOWLEDGE_APPROVED',
+        'AI_KNOWLEDGE_REJECTED',
+        'AI_KNOWLEDGE_PUBLISHED',
+        'AI_KNOWLEDGE_UNPUBLISHED',
+        'AI_KNOWLEDGE_ARCHIVED',
+        'AI_KNOWLEDGE_REVISION_RESTORED'
       )`
     ),
     check(
@@ -116,6 +134,10 @@ export const auditLogs = sqliteTable(
         'storage_quota',
         'admin_identity',
         'assistant_config',
+        'assistant_usage',
+        'assistant_session',
+        'ai_knowledge',
+        'ai_knowledge_revision',
         'idempotency',
         'database',
         'system'

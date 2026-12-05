@@ -205,6 +205,28 @@ export const ALLOWED_PRIVATE_MIME_TYPES = [
 ] as const;
 export const ALLOWED_MEDIA_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'pdf'] as const;
 
+export const AI_KNOWLEDGE_CATEGORIES = [
+  'company_profile',
+  'service',
+  'industry',
+  'process',
+  'technology',
+  'pricing_policy',
+  'contact_handoff',
+  'faq_general',
+] as const;
+export type AiKnowledgeCategory = (typeof AI_KNOWLEDGE_CATEGORIES)[number];
+
+export const VERIFIED_WORKERS_AI_MODELS = [
+  '@cf/meta/llama-3.1-8b-instruct-fp8-fast',
+  '@cf/meta/llama-3.2-3b-instruct',
+  '@cf/meta/llama-3.2-1b-instruct',
+] as const;
+export type VerifiedWorkersAiModel = (typeof VERIFIED_WORKERS_AI_MODELS)[number];
+
+export const DEFAULT_WORKERS_AI_MODEL: VerifiedWorkersAiModel =
+  '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+
 export const AUDIT_CATEGORIES = [
   'security',
   'auth',
@@ -213,6 +235,7 @@ export const AUDIT_CATEGORIES = [
   'commercial',
   'cms',
   'media',
+  'assistant',
   'system',
 ] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
@@ -233,6 +256,10 @@ export const AUDIT_TARGET_CATEGORIES = [
   'storage_quota',
   'admin_identity',
   'assistant_config',
+  'assistant_usage',
+  'assistant_session',
+  'ai_knowledge',
+  'ai_knowledge_revision',
   'idempotency',
   'database',
   'system',
@@ -297,6 +324,24 @@ export const AUDIT_EVENT_TYPES = [
   'MEDIA_PUBLIC_ACCESS_DENIED',
   'MEDIA_QUOTA_EXCEEDED',
   'MEDIA_RECONCILIATION_EXECUTED',
+  'ASSISTANT_CHAT_FAQ_SERVED',
+  'ASSISTANT_CHAT_AI_SERVED',
+  'ASSISTANT_CHAT_FALLBACK',
+  'ASSISTANT_PROMPT_INJECTION_BLOCKED',
+  'ASSISTANT_QUOTA_EXHAUSTED',
+  'ASSISTANT_AI_TIMEOUT',
+  'ASSISTANT_AI_FAILURE',
+  'ASSISTANT_CONFIG_UPDATED',
+  'ASSISTANT_KILL_SWITCH_TOGGLED',
+  'AI_KNOWLEDGE_DRAFT_CREATED',
+  'AI_KNOWLEDGE_DRAFT_UPDATED',
+  'AI_KNOWLEDGE_REVIEW_SUBMITTED',
+  'AI_KNOWLEDGE_APPROVED',
+  'AI_KNOWLEDGE_REJECTED',
+  'AI_KNOWLEDGE_PUBLISHED',
+  'AI_KNOWLEDGE_UNPUBLISHED',
+  'AI_KNOWLEDGE_ARCHIVED',
+  'AI_KNOWLEDGE_REVISION_RESTORED',
 ] as const;
 
 export const PRIVACY_NOTICE_DEFAULT_VERSION = 'v0.2.0-draft';
@@ -306,6 +351,8 @@ export const PRICING_CURRENCY = 'INR' as const;
 export const PRICING_LOCALE = 'en-IN' as const;
 
 export const ASSISTANT_SINGLETON_ID = 'default' as const;
+export const ASSISTANT_DEFAULT_MAX_NEURONS_PER_DAY = 8000;
+export const ASSISTANT_CLOUDFLARE_FREE_NEURONS_PER_DAY = 10000;
 export const ASSISTANT_DEFAULT_WELCOME_MESSAGE = [
   'Hello! Welcome to Suvra Technologies.',
   '',

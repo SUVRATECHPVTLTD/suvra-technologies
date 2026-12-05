@@ -2,8 +2,8 @@
 
 **Engine**: Cloudflare D1 (Distributed SQLite)  
 **ORM / Schema Layer**: Drizzle ORM (`drizzle-orm/sqlite-core` `0.45.4`)  
-**Migration Baseline**: `0000_friendly_excalibur.sql` + `0001_true_kulan_gath.sql` + `0002_complex_silk_fever.sql` + `0003_funny_big_bertha.sql`  
-**Phase Status**: **Phase B06 Verified Locally** (`17` tables in Local D1 + Miniflare D1/R2 Test Suite; Remote Cloudflare D1 & R2 provisioning remain deferred until founder-authorized cloud cutover).
+**Migration Baseline**: `0000_friendly_excalibur.sql` + `0001_true_kulan_gath.sql` + `0002_complex_silk_fever.sql` + `0003_funny_big_bertha.sql` + `0004_broad_phil_sheldon.sql`  
+**Phase Status**: **Phase B07 Verified Locally** (`21` tables in Local D1 + Miniflare D1/R2 Test Suite; Remote Cloudflare D1, R2 & Workers AI provisioning remain deferred until founder-authorized cloud cutover).
 
 ---
 
@@ -475,12 +475,12 @@ Application-level append-only security and governance audit trail (`createAuditL
 - **Columns**:
   - `id` (`TEXT PRIMARY KEY`)
   - `request_id` (`TEXT NOT NULL`): Server-generated UUIDv4 (`length BETWEEN 8 AND 64`).
-  - `event_category` (`TEXT NOT NULL`): `'security' | 'auth' | 'rbac' | 'data_access' | 'commercial' | 'cms' | 'media' | 'system'`.
-  - `event_type` (`TEXT NOT NULL`): All canonical audit events across B01–B06 (including B05 commercial/CMS events and B06 media events: `MEDIA_UPLOAD_INITIATED`, `MEDIA_UPLOAD_COMPLETED`, `MEDIA_UPLOAD_FAILED`, `MEDIA_VALIDATION_FAILED`, `MEDIA_QUARANTINED`, `MEDIA_REVIEW_SUBMITTED`, `MEDIA_APPROVED`, `MEDIA_WITHDRAWN`, `MEDIA_DELETED`, `MEDIA_DOWNLOAD_TOKEN_ISSUED`, `MEDIA_DOWNLOADED`, `MEDIA_PUBLIC_ACCESS_DENIED`, `MEDIA_QUOTA_EXCEEDED`, `MEDIA_RECONCILIATION_EXECUTED`).
+  - `event_category` (`TEXT NOT NULL`): `'security' | 'auth' | 'rbac' | 'data_access' | 'commercial' | 'cms' | 'media' | 'assistant' | 'system'`.
+  - `event_type` (`TEXT NOT NULL`): All canonical audit events across B01–B07 (including B05 commercial/CMS events, B06 `MEDIA_*` events, and B07 `ASSISTANT_*` & `AI_KNOWLEDGE_*` events without storing chat prompts/transcripts).
   - `actor_identity_id` (`TEXT REFERENCES admin_identities(id) ON DELETE SET NULL`)
   - `actor_email_masked` (`TEXT`)
   - `actor_role` (`TEXT`): Nullable `'owner' | 'editor'`.
-  - `target_category` (`TEXT NOT NULL`): `'route' | 'enquiry' | 'enquiry_notification' | 'pricing' | 'pricing_revision' | 'article' | 'article_revision' | 'case_study' | 'case_study_revision' | 'client_authorization' | 'admin_identity' | 'assistant_config' | 'idempotency' | 'database' | 'media_asset' | 'media_upload' | 'storage_quota' | 'system'`.
+  - `target_category` (`TEXT NOT NULL`): `'route' | 'enquiry' | 'enquiry_notification' | 'pricing' | 'pricing_revision' | 'article' | 'article_revision' | 'case_study' | 'case_study_revision' | 'client_authorization' | 'admin_identity' | 'assistant_config' | 'assistant_usage' | 'assistant_session' | 'ai_knowledge' | 'ai_knowledge_revision' | 'idempotency' | 'database' | 'media_asset' | 'media_upload' | 'storage_quota' | 'system'`.
   - `target_id` (`TEXT NOT NULL`): Canonical route ID or entity ID (`length BETWEEN 1 AND 128`).
   - `outcome` (`TEXT NOT NULL`): `'allow' | 'deny' | 'error'`.
   - `reason_code` (`TEXT`)
@@ -496,17 +496,23 @@ Application-level append-only security and governance audit trail (`createAuditL
 
 ### 2.6 `assistant_config` (`src/db/schema/assistantConfig.ts`)
 
-Singleton configuration table (`id = 'default'`) enforcing strict token budgets and locking `ai_backend_enabled` to `0` (`false`) prior to Phase B05 Workers AI activation.
+Singleton configuration table (`id = 'default'`) enforcing strict token/Neuron budgets, approved Workers AI model catalog allowlist, and DB-backed kill switch `ai_backend_enabled` (seeded to `0` OFF by default).
 
 - **Columns**:
   - `id` (`TEXT PRIMARY KEY DEFAULT 'default'`): Enforced by `CHECK (id = 'default')`.
   - `enabled` (`INTEGER NOT NULL DEFAULT 1`)
-  - `ai_backend_enabled` (`INTEGER NOT NULL DEFAULT 0`): Kill-switch OFF (`assistantConfigRepository.updateConfig` validates `aiBackendEnabled: z.literal(false)` and writes `0`).
+  - `ai_backend_enabled` (`INTEGER NOT NULL DEFAULT 0`): DB kill switch (`0` = deterministic FAQ fallback only; `1` = allow backend AI alongside `ENABLE_ASSISTANT_AI="true"`).
+  - `active_model_id` (`TEXT NOT NULL DEFAULT '@cf/meta/llama-3.1-8b-instruct-fp8-fast'`): Restricted to `VERIFIED_WORKERS_AI_MODELS` (`llama-3.1-8b-instruct-fp8-fast`, `llama-3.2-3b-instruct`, `llama-3.2-1b-instruct`).
   - `max_input_chars` (`INTEGER NOT NULL DEFAULT 500`): `BETWEEN 100 AND 2000`.
   - `max_output_tokens` (`INTEGER NOT NULL DEFAULT 450`): `BETWEEN 64 AND 1000`.
+  - `max_context_turns` (`INTEGER NOT NULL DEFAULT 4`): `BETWEEN 0 AND 8`.
   - `max_session_ai_requests` (`INTEGER NOT NULL DEFAULT 10`): `BETWEEN 1 AND 50`.
+  - `session_window_seconds` (`INTEGER NOT NULL DEFAULT 600`): `BETWEEN 60 AND 3600`.
   - `daily_ai_budget_requests` (`INTEGER NOT NULL DEFAULT 500`): `BETWEEN 0 AND 10000`.
+  - `daily_neuron_budget` (`INTEGER NOT NULL DEFAULT 8000`): `BETWEEN 0 AND 10000`.
+  - `request_timeout_ms` (`INTEGER NOT NULL DEFAULT 12000`): `BETWEEN 1000 AND 15000`.
   - `welcome_message`, `fallback_message` (`TEXT NOT NULL`): `length BETWEEN 10 AND 1000`.
+  - `version` (`INTEGER NOT NULL DEFAULT 1`): Optimistic locking counter (`>= 1`).
   - `updated_by_identity_id` (`TEXT REFERENCES admin_identities(id) ON DELETE SET NULL`)
   - `updated_by_actor` (`TEXT NOT NULL DEFAULT 'system_seed'`)
   - `updated_at` (`TEXT NOT NULL`): ISO-8601 UTC.
@@ -519,10 +525,10 @@ Zero-PII daily aggregate usage counters keyed by `YYYY-MM-DD` UTC bucket. Stores
 
 - **Columns**:
   - `day_bucket` (`TEXT PRIMARY KEY`): `GLOB '????-??-??' AND length = 10`.
-  - `ai_request_count` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
-  - `faq_intercept_count` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
-  - `quota_rejected_count` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
-  - `neurons_estimated` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
+  - `ai_request_count`, `faq_intercept_count`, `quota_rejected_count` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
+  - `neurons_estimated`, `neurons_reserved` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
+  - `ai_failure_count`, `ai_timeout_count`, `prompt_injection_blocked_count` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
+  - `tokens_input_estimated`, `tokens_output_estimated` (`INTEGER NOT NULL DEFAULT 0`): `>= 0`.
   - `updated_at` (`TEXT NOT NULL`): ISO-8601 UTC.
 
 ---
@@ -590,6 +596,16 @@ Three normalized media tables + nullable indexed `media_asset_id` foreign-key li
 - **`media_assets`** (`src/db/schema/mediaAssets.ts`): Stores sanitized metadata, `bucket_scope` (`'public_cms' | 'private_attachments'`), `category`, `storage_tier = 'standard'`, unique `object_key`, `sniffed_mime_type`, `sha256`, bounded dimensions (`width`/`height` `1..4096`), `lifecycle_status` (`'quarantined' | 'validated' | 'in_review' | 'approved' | 'rejected' | 'withdrawn' | 'delete_pending' | 'deleted'`), `validation_status`, `screening_status`, `client_authorization_id`, `legal_hold`, optimistic `version`, and approval/withdrawal actor timestamps (`chk_media_assets_approved_integrity`).
 - **`media_upload_sessions`** (`src/db/schema/mediaUploadSessions.ts`): Quarantine reservation tracking (`'initiated' | 'uploaded_quarantine' | 'completed' | 'expired' | 'failed' | 'cancelled'`), `declared_max_bytes` (`>= 1024`), `reserved_quota_bytes`, `actual_byte_size`, `token_nonce`, and UTC `expires_at`.
 - **`storage_usage_counters`** (`src/db/schema/storageUsageCounters.ts`): Per-scope rows (`public_cms`, `private_attachments`) holding non-negative `active_bytes`, `reserved_bytes`, `active_object_count`, `pending_session_count`, and `last_reconciled_at`.
-- **`audit_logs` (B06 extension)**: Rebuilt with `'media'` event category, `MEDIA_*` audit events, and `'media_asset' | 'media_upload' | 'storage_quota'` target categories.
+- **`audit_logs` (B06/B07 extensions)**: Includes `'media'` & `'assistant'` event categories and expanded target categories for media, AI knowledge revisions, assistant sessions, and daily usage telemetry.
 
+---
+
+### 2.12 Phase B07 AI Knowledge, Reservation & Session Tables (`0004_broad_phil_sheldon.sql`)
+
+Four normalized tables complete the `21`-table B07 relational schema without storing any raw chat transcripts:
+
+- **`ai_knowledge_entries`** (`src/db/schema/aiKnowledgeEntries.ts`): Curated grounded knowledge headers (`id`, unique `slug`, `category` across corporate/founder/pricing/process/security/service, optional `service_slug`, `status`, `is_published`, optimistic `version`, `current_revision_id`, `published_revision_id`, `priority`). Seeded with `20` published verified entries (`6` corporate/policy + `14` services).
+- **`ai_knowledge_revisions`** (`src/db/schema/aiKnowledgeRevisions.ts`): Immutable revision ledger (`title`, `keywords_json`, `summary_en`, optional `summary_hi` & `summary_hinglish`, `internal_route`, `review_status`, `content_hash`, approval/rejection stamps).
+- **`assistant_budget_reservations`** (`src/db/schema/assistantBudgetReservations.ts`): Pre-invocation reservation ledger (`request_id`, `day_bucket`, `provider_mode`, `model_id`, `reserved_requests`, `reserved_neurons`, `status` `'reserved' | 'settled' | 'timed_out' | 'failed' | 'released'`, `actual_neurons`, `failure_code`, token estimates, settled timestamp).
+- **`assistant_session_windows`** (`src/db/schema/assistantSessionWindows.ts`): Hashed sliding-window rate tracker (`session_key_hash` PK, `ai_request_count`, `window_started_at`, `window_expires_at`, `updated_at`), periodically cleaned by bounded retention jobs.
 

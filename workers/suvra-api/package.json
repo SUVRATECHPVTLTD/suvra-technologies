@@ -1,9 +1,9 @@
 {
   "name": "@suvra/api",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "Cloudflare Workers + Hono + TypeScript + D1 + R2 + Drizzle ORM backend for Suvra Technologies (Phase B06).",
+  "description": "Cloudflare Workers + Hono + TypeScript + D1 + R2 + Drizzle ORM backend for Suvra Technologies (Phase B07).",
   "scripts": {
     "dev": "wrangler dev --port 8787 --local",
     "build": "wrangler deploy --dry-run --env=\"\" --outdir dist-check",

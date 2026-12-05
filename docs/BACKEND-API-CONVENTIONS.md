@@ -60,6 +60,7 @@ Optional field-level validation issues (added in Phase B02+ write endpoints):
 | `413` | `PAYLOAD_TOO_LARGE` | Request payload exceeds `MAX_BODY_BYTES` (enforced via header & byte stream) |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | Missing or non-JSON `Content-Type` on JSON-only endpoints |
 | `429` | `RATE_LIMITED` | Sliding-window IP-hash quota exceeded (includes `X-RateLimit-*` and `Retry-After`) |
+| `429` | `AI_QUOTA_EXHAUSTED` | Daily Workers AI request/Neuron ceiling or per-session AI cap reached; client falls back to local deterministic FAQ |
 | `500` | `CONFIG_ERROR` | Missing or unsafe runtime configuration or missing D1/rate-limiter bindings in staging/production (fail-closed) |
 | `500` | `INTERNAL_ERROR` | Unexpected runtime failure (sanitized; never leaks stack traces, SQL, or bindings) |
 | `503` | `SERVICE_UNAVAILABLE` | Downstream D1 database readiness check failure (`GET /api/ready`) or identity directory outage |

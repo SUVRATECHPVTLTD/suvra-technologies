@@ -21,6 +21,7 @@ export async function sendAssistantQuery(params: {
   recentTurns: ChatContextTurn[];
   sessionAiCount: number;
   aiQuotaExhausted: boolean;
+  turnstileToken?: string;
 }): Promise<{
   response: ChatApiResponse;
   usedRemoteAi: boolean;
@@ -63,14 +64,20 @@ export async function sendAssistantQuery(params: {
     message: sanitized,
     conversationId: params.conversationId,
     language: detectedLanguage,
-    currentPage: params.currentPage,
+    currentPage: params.currentPage || '/',
     limitedConversationContext: params.recentTurns.slice(-ASSISTANT_CONFIG.maxContextTurns),
+    ...(params.turnstileToken ? { turnstileToken: params.turnstileToken } : {}),
   };
 
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (params.turnstileToken) {
+      headers['CF-Turnstile-Response'] = params.turnstileToken;
+    }
+
     const res = await fetch(`${ASSISTANT_API_BASE_URL}/api/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
@@ -86,7 +93,7 @@ export async function sendAssistantQuery(params: {
           requestId: `faq-limit-${Date.now().toString(36)}`,
           suggestedActions: faqFallback.suggestedActions,
           availability: 'quota_exhausted',
-          errorCode: 'QUOTA_EXHAUSTED',
+          errorCode: 'AI_QUOTA_EXHAUSTED',
         },
       };
     }
@@ -95,7 +102,14 @@ export async function sendAssistantQuery(params: {
       throw new Error(`HTTP_${res.status}`);
     }
 
-    const remote = (await res.json()) as Partial<ChatApiResponse>;
+    const parsedJson = (await res.json()) as
+      | { success: true; data: Partial<ChatApiResponse> }
+      | Partial<ChatApiResponse>;
+    const remote =
+      'success' in parsedJson && parsedJson.success === true && parsedJson.data
+        ? parsedJson.data
+        : (parsedJson as Partial<ChatApiResponse>);
+
     if (typeof remote.message !== 'string' || !remote.message.trim()) {
       throw new Error('INVALID_RESPONSE');
     }

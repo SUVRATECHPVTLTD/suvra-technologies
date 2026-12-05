@@ -29,7 +29,7 @@ Complete these steps in order when transitioning from preview/staging to the ver
 - [ ] Submit `sitemap.xml` in Google Search Console.
 - [ ] Run external `lighthouse` (Performance, Accessibility, Best Practices, SEO) and `@axe-core/cli` scans against the live staging and production URLs.
 
-## 4. Future Backend & AI Activation (`PENDING — Deferred Phase`)
-- [ ] Provision Cloudflare Workers + Hono API (`GET /api/health`, `GET /api/pricing`, `POST /api/enquiries`, `POST /api/chat`) + Cloudflare D1 (Drizzle ORM) + Cloudflare R2 + Cloudflare Turnstile + Cloudflare Zero Trust Admin Console.
-- [ ] Set `VITE_API_BASE_URL` and `VITE_TURNSTILE_SITE_KEY` on Cloudflare Pages after backend CORS and Turnstile secret validation are tested end-to-end.
-- [ ] Enable `VITE_ENABLE_ASSISTANT_AI="true"` only after `POST /api/chat` free-tier Neuron allowances, daily rate limits, and `429` fallback to local `faqEngine.ts` are verified.
+## 4. Future Backend & AI Activation (`PENDING — Remote Cloud Cutover`)
+- [ ] Provision remote Cloudflare resources (`D1`, `R2`, `Workers AI` binding, `Rate Limiting` binding, `Turnstile` widget, `Zero Trust Access`) and deploy `workers/suvra-api/` (`B01–B07` already implemented & tested locally).
+- [ ] Set `VITE_API_BASE_URL` and `VITE_TURNSTILE_SITE_KEY` on Cloudflare Pages after backend CORS and Turnstile secret validation are verified against staging.
+- [ ] Enable `ENABLE_ASSISTANT_AI="true"`, `ASSISTANT_PROVIDER_MODE="workers_ai"`, `VITE_ENABLE_ASSISTANT_AI="true"`, and `assistant_config.ai_backend_enabled = 1` only after live `CloudflareWorkersAiProvider` Neuron accounting and `429` fallback to local `faqEngine.ts` are verified on staging.

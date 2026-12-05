@@ -11,7 +11,7 @@
 - **Local Development (`wrangler.jsonc` default environment)**:
   - Binds `DB` to `suvra-d1-local` using local sentinel UUID `00000000-0000-0000-0000-000000000000` (local Miniflare SQLite persisted under `.wrangler/state/`, excluded from Git).
   - Binds local Cloudflare R2 buckets `PUBLIC_MEDIA_BUCKET` (`suvra-public-media-local`) and `PRIVATE_ATTACHMENTS_BUCKET` (`suvra-private-attachments-local`) cleanly inside Wrangler local persistence.
-  - Sequential migrations `0000_friendly_excalibur.sql` -> `0001_true_kulan_gath.sql` -> `0002_complex_silk_fever.sql` -> `0003_funny_big_bertha.sql` establish `17` normalized D1 tables.
+  - Sequential migrations `0000_friendly_excalibur.sql` -> `0001_true_kulan_gath.sql` -> `0002_complex_silk_fever.sql` -> `0003_funny_big_bertha.sql` -> `0004_broad_phil_sheldon.sql` establish `21` normalized D1 tables.
 - **Staging & Production (`env.staging`, `env.production`)**:
   - Intentionally declare `"d1_databases": []` and `"r2_buckets": []` until founder authorization and remote provisioning (`wrangler d1 create suvra-d1-staging` / `suvra-d1-prod`).
   - `src/app.ts` and `src/routes/ready.ts` fail closed (`500 CONFIG_ERROR` / `503 SERVICE_UNAVAILABLE`) if `APP_ENV` is `'staging'` or `'production'` without a valid `DB` binding.
@@ -58,7 +58,8 @@ bun run --cwd workers/suvra-api db:seed:local
   - `locale = 'en-IN'`
   - `pricing_status = 'unpublished'`
   - `is_published = 0`
-- **`assistant_config`**: Singleton `'default'` row with `enabled = 1`, `ai_backend_enabled = 0` (kill-switch OFF), `max_input_chars = 500`, `max_output_tokens = 450`, `max_session_ai_requests = 10`, `daily_ai_budget_requests = 500`, and official welcome/fallback copy.
+- **`assistant_config`**: Singleton `'default'` row with `enabled = 1`, `ai_backend_enabled = 0` (kill-switch OFF), `active_model_id = '@cf/meta/llama-3.1-8b-instruct-fp8-fast'`, `max_input_chars = 500`, `max_output_tokens = 450`, `max_context_turns = 4`, `max_session_ai_requests = 10`, `session_window_seconds = 600`, `daily_ai_budget_requests = 500`, `daily_neuron_budget = 8000`, `request_timeout_ms = 12000`, `version = 1`, and official welcome/fallback copy.
+- **`ai_knowledge_entries` & `ai_knowledge_revisions`**: `20` published baseline grounded entries (`6` corporate/founder/`SUVRIXA`/contact/INR-pricing/process/security + `14` verified service summaries in English, Hindi Devanagari, and Hinglish).
 
 > **Important**: `seed-local.ts` and `seedBaselineDatabase()` strictly use `INSERT OR IGNORE` / `onConflictDoNothing()`, so running seeds repeatedly never overwrites existing records or published admin changes.
 

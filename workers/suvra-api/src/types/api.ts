@@ -22,6 +22,7 @@ export type CanonicalRouteId =
   | 'public.case_studies_list'
   | 'public.case_study_detail'
   | 'public.media_get'
+  | 'public.chat'
   | 'diagnostic.verify_request'
   | 'admin.me'
   | 'admin.security_context'
@@ -79,6 +80,20 @@ export type CanonicalRouteId =
   | 'admin.media_delete'
   | 'admin.media_download_token'
   | 'admin.media_download'
+  | 'admin.assistant_kill_switch'
+  | 'admin.assistant_usage'
+  | 'admin.assistant_config'
+  | 'admin.ai_knowledge_list'
+  | 'admin.ai_knowledge_restore'
+  | 'admin.ai_knowledge_revisions'
+  | 'admin.ai_knowledge_draft'
+  | 'admin.ai_knowledge_submit_review'
+  | 'admin.ai_knowledge_approve'
+  | 'admin.ai_knowledge_reject'
+  | 'admin.ai_knowledge_publish'
+  | 'admin.ai_knowledge_unpublish'
+  | 'admin.ai_knowledge_archive'
+  | 'admin.ai_knowledge_detail'
   | 'unknown_route';
 
 export type ApiErrorCode =
@@ -92,6 +107,7 @@ export type ApiErrorCode =
   | 'CONFLICT'
   | 'PAYLOAD_TOO_LARGE'
   | 'RATE_LIMITED'
+  | 'AI_QUOTA_EXHAUSTED'
   | 'CONFIG_ERROR'
   | 'SERVICE_UNAVAILABLE'
   | 'INTERNAL_ERROR';
@@ -126,7 +142,13 @@ export type AdminPermission =
   | 'pricing:publish'
   | 'pricing:unpublish'
   | 'pricing:history'
+  | 'assistant:read'
   | 'assistant:manage'
+  | 'assistant:knowledge_draft'
+  | 'assistant:knowledge_approve'
+  | 'assistant:knowledge_publish'
+  | 'assistant:knowledge_unpublish'
+  | 'assistant:knowledge_archive'
   | 'cms:read'
   | 'cms:write'
   | 'cms:draft_write'
@@ -180,6 +202,30 @@ export interface CloudflareRateLimiterBinding {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
+export type AssistantProviderMode = 'disabled' | 'synthetic_local' | 'workers_ai';
+
+export type AssistantMode = 'ai' | 'faq' | 'fallback' | 'unavailable';
+
+export type AssistantLanguage = 'en' | 'hi' | 'hinglish';
+
+export type AssistantAvailability = 'faq_only' | 'ai_available' | 'quota_exhausted';
+
+export interface AssistantAction {
+  label: string;
+  type: 'route' | 'whatsapp' | 'start_project' | 'reset';
+  to?: string;
+  prefillMessage?: string;
+}
+
+export interface ChatContextTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface CloudflareAiBinding {
+  run(model: string, inputs: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
+}
+
 export interface WorkerBindings {
   APP_ENV?: string;
   APP_NAME?: string;
@@ -187,6 +233,16 @@ export interface WorkerBindings {
   ALLOWED_ORIGINS?: string;
   ADMIN_ALLOWED_ORIGINS?: string;
   ENABLE_ASSISTANT_AI?: string;
+  ASSISTANT_PROVIDER_MODE?: string;
+  ASSISTANT_AI_MODEL?: string;
+  ASSISTANT_MAX_DAILY_REQUESTS?: string;
+  ASSISTANT_MAX_DAILY_NEURONS?: string;
+  ASSISTANT_MAX_SESSION_REQUESTS?: string;
+  ASSISTANT_SESSION_WINDOW_SECONDS?: string;
+  ASSISTANT_REQUEST_TIMEOUT_MS?: string;
+  ASSISTANT_MAX_INPUT_CHARS?: string;
+  ASSISTANT_MAX_OUTPUT_TOKENS?: string;
+  ASSISTANT_MAX_CONTEXT_TURNS?: string;
   ENABLE_ENQUIRY_INTAKE?: string;
   ENABLE_PUBLIC_CMS_API?: string;
   ENABLE_PRICING_PUBLICATION?: string;
@@ -223,6 +279,7 @@ export interface WorkerBindings {
   PUBLIC_MEDIA_BUCKET?: R2Bucket;
   PRIVATE_ATTACHMENTS_BUCKET?: R2Bucket;
   RATE_LIMITER?: CloudflareRateLimiterBinding;
+  AI?: CloudflareAiBinding;
 }
 
 export interface RuntimeConfig {
@@ -232,6 +289,16 @@ export interface RuntimeConfig {
   allowedOrigins: readonly string[];
   adminAllowedOrigins: readonly string[];
   enableAssistantAi: boolean;
+  assistantProviderMode: AssistantProviderMode;
+  assistantAiModel: string;
+  assistantMaxDailyRequests: number;
+  assistantMaxDailyNeurons: number;
+  assistantMaxSessionRequests: number;
+  assistantSessionWindowSeconds: number;
+  assistantRequestTimeoutMs: number;
+  assistantMaxInputChars: number;
+  assistantMaxOutputTokens: number;
+  assistantMaxContextTurns: number;
   enableEnquiryIntake: boolean;
   enablePublicCmsApi: boolean;
   enablePricingPublication: boolean;

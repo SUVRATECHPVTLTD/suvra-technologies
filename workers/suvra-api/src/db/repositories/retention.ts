@@ -1,6 +1,13 @@
 import { and, count, eq, inArray, lte, or, sql } from 'drizzle-orm';
 import type { SuvraDatabase } from '../client';
-import { auditLogs, enquiries, enquiryNotifications, idempotencyKeys } from '../schema';
+import {
+  assistantBudgetReservations,
+  assistantSessionWindows,
+  auditLogs,
+  enquiries,
+  enquiryNotifications,
+  idempotencyKeys,
+} from '../schema';
 import { createAuditLogsRepository } from './auditLogsRepository';
 import { createEnquiriesRepository } from './enquiriesRepository';
 import { createIdempotencyRepository } from './idempotencyRepository';
@@ -13,6 +20,7 @@ export const PROPOSED_RETENTION_DEFAULTS = {
   enquiryDefaultRetentionDays: 365,
   auditLogRetentionDays: 365,
   idempotencyKeyTtlSeconds: 600,
+  assistantBudgetReservationRetentionDays: 14,
   approvalStatus: 'proposed_engineering_default_pending_signoff',
 } as const;
 
@@ -37,12 +45,74 @@ export interface RetentionCleanupReport {
     enquiries: number;
     enquiryNotifications: number;
     auditLogs: number;
+    assistantSessionWindows: number;
+    assistantBudgetReservations: number;
   };
 }
 
 function subtractDaysIso(nowIso: string, days: number): string {
   const ms = Date.parse(nowIso) - days * 86_400_000;
   return new Date(ms).toISOString();
+}
+
+async function purgeExpiredAssistantSessionWindows(
+  db: SuvraDatabase,
+  cutoffIso: string,
+  limit: number
+): Promise<{ purgedCount: number }> {
+  const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 100);
+  const candidates = await db
+    .select({ sessionKeyHash: assistantSessionWindows.sessionKeyHash })
+    .from(assistantSessionWindows)
+    .where(lte(assistantSessionWindows.windowExpiresAt, cutoffIso))
+    .limit(safeLimit);
+
+  if (candidates.length === 0) {
+    return { purgedCount: 0 };
+  }
+
+  const keys = candidates.map((c) => c.sessionKeyHash);
+  const deleted = await db
+    .delete(assistantSessionWindows)
+    .where(inArray(assistantSessionWindows.sessionKeyHash, keys))
+    .returning({ sessionKeyHash: assistantSessionWindows.sessionKeyHash });
+
+  return { purgedCount: deleted.length };
+}
+
+async function purgeExpiredAssistantBudgetReservations(
+  db: SuvraDatabase,
+  cutoffIso: string,
+  limit: number
+): Promise<{ purgedCount: number }> {
+  const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 100);
+  const candidates = await db
+    .select({ requestId: assistantBudgetReservations.requestId })
+    .from(assistantBudgetReservations)
+    .where(
+      and(
+        inArray(assistantBudgetReservations.status, [
+          'settled',
+          'timed_out',
+          'failed',
+          'released',
+        ]),
+        lte(assistantBudgetReservations.createdAt, cutoffIso)
+      )
+    )
+    .limit(safeLimit);
+
+  if (candidates.length === 0) {
+    return { purgedCount: 0 };
+  }
+
+  const ids = candidates.map((c) => c.requestId);
+  const deleted = await db
+    .delete(assistantBudgetReservations)
+    .where(inArray(assistantBudgetReservations.requestId, ids))
+    .returning({ requestId: assistantBudgetReservations.requestId });
+
+  return { purgedCount: deleted.length };
 }
 
 async function purgeObsoleteNotifications(
@@ -96,9 +166,20 @@ export async function runBoundedRetentionCleanup(
   const auditCutoffIso =
     options.auditCutoffIso ??
     subtractDaysIso(nowIso, PROPOSED_RETENTION_DEFAULTS.auditLogRetentionDays);
+  const assistantReservationCutoffIso = subtractDaysIso(
+    nowIso,
+    PROPOSED_RETENTION_DEFAULTS.assistantBudgetReservationRetentionDays
+  );
 
   if (dryRun) {
-    const [idemCountRow, enquiryCountRow, notificationCountRow, auditCountRow] = await db.batch([
+    const [
+      idemCountRow,
+      enquiryCountRow,
+      notificationCountRow,
+      auditCountRow,
+      sessionWinCountRow,
+      reservationCountRow,
+    ] = await db.batch([
       db
         .select({ total: count() })
         .from(idempotencyKeys)
@@ -128,6 +209,24 @@ export async function runBoundedRetentionCleanup(
         .select({ total: count() })
         .from(auditLogs)
         .where(lte(auditLogs.createdAt, auditCutoffIso)),
+      db
+        .select({ total: count() })
+        .from(assistantSessionWindows)
+        .where(lte(assistantSessionWindows.windowExpiresAt, nowIso)),
+      db
+        .select({ total: count() })
+        .from(assistantBudgetReservations)
+        .where(
+          and(
+            inArray(assistantBudgetReservations.status, [
+              'settled',
+              'timed_out',
+              'failed',
+              'released',
+            ]),
+            lte(assistantBudgetReservations.createdAt, assistantReservationCutoffIso)
+          )
+        ),
     ]);
 
     return {
@@ -138,6 +237,8 @@ export async function runBoundedRetentionCleanup(
         enquiries: enquiryCountRow[0]?.total ?? 0,
         enquiryNotifications: notificationCountRow[0]?.total ?? 0,
         auditLogs: auditCountRow[0]?.total ?? 0,
+        assistantSessionWindows: sessionWinCountRow[0]?.total ?? 0,
+        assistantBudgetReservations: reservationCountRow[0]?.total ?? 0,
       },
     };
   }
@@ -148,11 +249,14 @@ export async function runBoundedRetentionCleanup(
 
   // Purge obsolete notifications before deleting parent enquiries so accurate pre-cascade counts are recorded
   const notificationResult = await purgeObsoleteNotifications(db, enquiryCutoffIso, maxBatch);
-  const [idemResult, enquiryResult, auditResult] = await Promise.all([
-    idempotencyRepo.purgeExpired(idempotencyCutoffIso, maxBatch),
-    enquiriesRepo.purgeExpiredEligible(enquiryCutoffIso, maxBatch),
-    auditLogsRepo.purgeOlderThan(auditCutoffIso, maxBatch),
-  ]);
+  const [idemResult, enquiryResult, auditResult, sessionWinResult, reservationResult] =
+    await Promise.all([
+      idempotencyRepo.purgeExpired(idempotencyCutoffIso, maxBatch),
+      enquiriesRepo.purgeExpiredEligible(enquiryCutoffIso, maxBatch),
+      auditLogsRepo.purgeOlderThan(auditCutoffIso, maxBatch),
+      purgeExpiredAssistantSessionWindows(db, nowIso, maxBatch),
+      purgeExpiredAssistantBudgetReservations(db, assistantReservationCutoffIso, maxBatch),
+    ]);
 
   const requestId = options.requestId ?? crypto.randomUUID();
   const auditMetadata = {
@@ -160,6 +264,8 @@ export async function runBoundedRetentionCleanup(
     purgedEnquiries: enquiryResult.purgedCount,
     purgedEnquiryNotifications: notificationResult.purgedCount,
     purgedAuditLogs: auditResult.purgedCount,
+    purgedAssistantSessionWindows: sessionWinResult.purgedCount,
+    purgedAssistantBudgetReservations: reservationResult.purgedCount,
     batchCap: maxBatch,
   };
 
@@ -205,6 +311,8 @@ export async function runBoundedRetentionCleanup(
       enquiries: enquiryResult.purgedCount,
       enquiryNotifications: notificationResult.purgedCount,
       auditLogs: auditResult.purgedCount,
+      assistantSessionWindows: sessionWinResult.purgedCount,
+      assistantBudgetReservations: reservationResult.purgedCount,
     },
   };
 }

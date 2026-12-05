@@ -78,6 +78,9 @@ curl -i -X POST http://127.0.0.1:8787/api/enquiries \
 
 # End-to-end Playwright integration check (frontend VITE_ENABLE_ENQUIRY_API=true + local Worker + D1)
 node scripts/verify-b04-e2e.mjs
+node scripts/verify-b05-e2e.mjs
+node scripts/verify-b06-e2e.mjs
+node scripts/verify-b07-e2e.mjs
 ```
 
 ---
@@ -86,5 +89,5 @@ node scripts/verify-b04-e2e.mjs
 
 - **Missing `ALLOWED_ORIGINS` or `DB` / `RATE_LIMITER` in Staging/Prod Tests**: `src/config/env.ts` and `src/app.ts` intentionally fail closed (`500 CONFIG_ERROR`) if `APP_ENV` is `'staging'` or `'production'` with blank/wildcard `ALLOWED_ORIGINS`, missing Turnstile/Zero Trust/Owner RBAC settings, or unbound `DB` / `RATE_LIMITER`. Local dev (`APP_ENV="local"`) uses local D1 (`suvra-d1-local`) and local rate-limiter fallback.
 - **Root `tsc --noEmit` vs. Worker `typecheck`**: Root `tsconfig.json` compiles `src/` (React/DOM), while `workers/suvra-api/tsconfig.json` compiles Worker code against `worker-configuration.d.ts`. Keep both checks passing independently.
-- **No Cloud Provisioning in B01–B04**: All D1 migrations (`wrangler d1 migrations apply DB --local`), baseline seeds, and synthetic enquiry E2E tests execute strictly against Miniflare/Wrangler local SQLite (`ENABLE_ENQUIRY_INTAKE="false"` and `VITE_ENABLE_ENQUIRY_API="false"` by default). Do not run `wrangler deploy`, remote `wrangler d1 create`, or `wrangler r2 bucket create` without authorization.
+- **No Cloud Provisioning in B01–B07**: All D1 migrations (`0000`–`0004` via `wrangler d1 migrations apply DB --local`), baseline seeds, local R2 uploads, synthetic assistant E2E tests (`ASSISTANT_PROVIDER_MODE="synthetic_local"`), and synthetic enquiry E2E tests execute strictly against Miniflare/Wrangler local storage (`ENABLE_ENQUIRY_INTAKE="false"`, `ENABLE_ASSISTANT_AI="false"`, and `VITE_ENABLE_ASSISTANT_AI="false"` by default). Do not run `wrangler deploy`, remote `wrangler d1 create`, or `wrangler r2 bucket create` without authorization.
 

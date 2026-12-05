@@ -22,6 +22,7 @@ import {
   type RateLimiterAdapter,
 } from './lib/security/rateLimit';
 import { createTurnstileVerifier, type TurnstileVerifier } from './lib/security/turnstile';
+import type { AssistantProvider } from './lib/assistant/providerAdapter';
 import type { EnquiryNotificationAdapter } from './lib/notifications/enquiryNotifier';
 import { bodyLimitMiddleware } from './middleware/bodyLimit';
 import { createCorsMiddleware } from './middleware/cors';
@@ -29,13 +30,16 @@ import { createLoggerMiddleware } from './middleware/logger';
 import { createRateLimitMiddleware } from './middleware/rateLimit';
 import { requestIdMiddleware } from './middleware/requestId';
 import { securityHeadersMiddleware } from './middleware/securityHeaders';
+import { createAdminAiKnowledgeRoutes } from './routes/adminAiKnowledge';
 import { createAdminArticleRoutes } from './routes/adminArticles';
+import { createAdminAssistantRoutes } from './routes/adminAssistant';
 import { createAdminAuditRoutes } from './routes/adminAudit';
 import { createAdminCaseStudyRoutes } from './routes/adminCaseStudies';
 import { createAdminEnquiryRoutes } from './routes/adminEnquiries';
 import { createAdminMediaRoutes } from './routes/adminMedia';
 import { createAdminPricingRoutes } from './routes/adminPricing';
 import { createAdminSecurityRoutes } from './routes/adminSecurity';
+import { createChatRoutes } from './routes/chat';
 import { createEnquiryRoutes } from './routes/enquiries';
 import { healthRoutes } from './routes/health';
 import { createPublicArticleRoutes } from './routes/publicArticles';
@@ -55,6 +59,7 @@ export interface CreateAppOptions {
   turnstileVerifier?: TurnstileVerifier;
   jwtVerifier?: ZeroTrustJwtVerifier;
   notificationAdapter?: EnquiryNotificationAdapter;
+  assistantProvider?: AssistantProvider;
   allowDiagnosticRoutesInIsolatedTest?: boolean;
   allowTestAdaptersForTesting?: boolean;
 }
@@ -275,6 +280,31 @@ export function createApp(options?: CreateAppOptions): Hono<AppContextEnv> {
   app.route(
     '/api',
     createAdminAuditRoutes({
+      jwtVerifier,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createChatRoutes({
+      resolveRateLimiter,
+      turnstileVerifier,
+      auditSink: baseAuditSink,
+      ...(options?.assistantProvider ? { assistantProvider: options.assistantProvider } : {}),
+    })
+  );
+  app.route(
+    '/api',
+    createAdminAssistantRoutes({
+      jwtVerifier,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createAdminAiKnowledgeRoutes({
       jwtVerifier,
       resolveRateLimiter,
       auditSink: baseAuditSink,
