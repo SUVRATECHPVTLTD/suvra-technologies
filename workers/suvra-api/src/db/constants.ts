@@ -258,6 +258,7 @@ export const AUDIT_TARGET_CATEGORIES = [
   'assistant_config',
   'assistant_usage',
   'assistant_session',
+  'assistant_circuit_breaker',
   'ai_knowledge',
   'ai_knowledge_revision',
   'idempotency',
@@ -328,9 +329,16 @@ export const AUDIT_EVENT_TYPES = [
   'ASSISTANT_CHAT_AI_SERVED',
   'ASSISTANT_CHAT_FALLBACK',
   'ASSISTANT_PROMPT_INJECTION_BLOCKED',
+  'ASSISTANT_SENSITIVE_DATA_BLOCKED',
   'ASSISTANT_QUOTA_EXHAUSTED',
+  'ASSISTANT_CONCURRENCY_LIMITED',
   'ASSISTANT_AI_TIMEOUT',
   'ASSISTANT_AI_FAILURE',
+  'ASSISTANT_CIRCUIT_OPENED',
+  'ASSISTANT_CIRCUIT_CLOSED',
+  'ASSISTANT_ACCOUNTING_DISCREPANCY',
+  'ASSISTANT_STALE_RESERVATION_CANCELLED',
+  'ASSISTANT_UNKNOWN_MODEL_BLOCKED',
   'ASSISTANT_CONFIG_UPDATED',
   'ASSISTANT_KILL_SWITCH_TOGGLED',
   'AI_KNOWLEDGE_DRAFT_CREATED',
@@ -344,6 +352,14 @@ export const AUDIT_EVENT_TYPES = [
   'AI_KNOWLEDGE_REVISION_RESTORED',
 ] as const;
 
+export const AI_KNOWLEDGE_SOURCE_TYPES = [
+  'curated',
+  'cms_article',
+  'cms_case_study',
+  'client_authorization',
+] as const;
+export type AiKnowledgeSourceType = (typeof AI_KNOWLEDGE_SOURCE_TYPES)[number];
+
 export const PRIVACY_NOTICE_DEFAULT_VERSION = 'v0.2.0-draft';
 export const LOCAL_TEST_PRIVACY_NOTICE_VERSION = 'b04-local-test-v1';
 
@@ -353,6 +369,7 @@ export const PRICING_LOCALE = 'en-IN' as const;
 export const ASSISTANT_SINGLETON_ID = 'default' as const;
 export const ASSISTANT_DEFAULT_MAX_NEURONS_PER_DAY = 8000;
 export const ASSISTANT_CLOUDFLARE_FREE_NEURONS_PER_DAY = 10000;
+export const ASSISTANT_DEFAULT_MAX_CONCURRENT_AI = 5;
 export const ASSISTANT_DEFAULT_WELCOME_MESSAGE = [
   'Hello! Welcome to Suvra Technologies.',
   '',

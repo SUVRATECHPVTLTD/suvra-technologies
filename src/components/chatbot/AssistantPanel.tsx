@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Link } from 'react-router-dom';
+import {
+  ASSISTANT_CONFIG,
+  ASSISTANT_TURNSTILE_SITE_KEY,
+} from '../../config/assistant';
 import { MOTION_EASING } from '../../config/motion';
 import { BRAND_ASSETS } from '../../config/site';
 import { AssistantHeader } from './AssistantHeader';
@@ -17,14 +21,82 @@ export function AssistantPanel() {
     hasUserInteracted,
     aiQuotaExhausted,
     availability,
+    executionProvenance,
     closeAssistant,
     sendMessage,
     resetConversation,
+    setTurnstileToken,
+    onTurnstileUsedCallbackRef,
   } = useAssistant();
 
   const prefersReducedMotion = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !ASSISTANT_CONFIG.aiBackendEnabled || !ASSISTANT_TURNSTILE_SITE_KEY) {
+      return;
+    }
+
+    let cancelled = false;
+    const mountWidget = () => {
+      if (cancelled || !turnstileContainerRef.current || !window.turnstile) {
+        return;
+      }
+      if (turnstileWidgetIdRef.current) {
+        try {
+          window.turnstile.remove(turnstileWidgetIdRef.current);
+        } catch {
+          // Ignore stale widget removal
+        }
+        turnstileWidgetIdRef.current = null;
+      }
+      turnstileWidgetIdRef.current = window.turnstile.render(turnstileContainerRef.current, {
+        sitekey: ASSISTANT_TURNSTILE_SITE_KEY,
+        action: 'assistant_chat',
+        theme: 'auto',
+        callback: (token) => setTurnstileToken(token),
+        'expired-callback': () => setTurnstileToken(null),
+        'error-callback': () => setTurnstileToken(null),
+      });
+    };
+
+    onTurnstileUsedCallbackRef.current = () => {
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        try {
+          window.turnstile.reset(turnstileWidgetIdRef.current);
+        } catch {
+          // Ignore reset failure
+        }
+      }
+    };
+
+    if (window.turnstile) {
+      mountWidget();
+    } else {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.defer = true;
+      script.onload = mountWidget;
+      document.head.appendChild(script);
+    }
+
+    return () => {
+      cancelled = true;
+      onTurnstileUsedCallbackRef.current = null;
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        try {
+          window.turnstile.remove(turnstileWidgetIdRef.current);
+        } catch {
+          // Ignore cleanup errors
+        }
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, [isOpen, onTurnstileUsedCallbackRef, setTurnstileToken]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -83,6 +155,7 @@ export function AssistantPanel() {
             canReset={hasUserInteracted}
             aiQuotaExhausted={aiQuotaExhausted}
             availability={availability}
+            executionProvenance={executionProvenance}
           />
 
           <div
@@ -131,6 +204,12 @@ export function AssistantPanel() {
               </div>
             )}
           </div>
+
+          {ASSISTANT_CONFIG.aiBackendEnabled && ASSISTANT_TURNSTILE_SITE_KEY && (
+            <div className="px-4 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+              <div ref={turnstileContainerRef} className="min-h-[32px]" />
+            </div>
+          )}
 
           <ChatInput onSend={sendMessage} disabled={isSending} />
 

@@ -339,8 +339,12 @@ async function run() {
     await page.goto(B07_FRONTEND_URL, { waitUntil: 'networkidle' });
     await openAssistant(page);
     assert(
-      await page.locator('#suvra-assistant-dialog').getByText('Workers AI').isVisible(),
-      'Expected Workers AI badge when opt-in backend enabled'
+      await page.locator('#suvra-assistant-dialog').getByText('AI + FAQ Ready').isVisible(),
+      'Expected AI + FAQ Ready badge before first server-confirmed execution'
+    );
+    assert(
+      !(await page.locator('#suvra-assistant-dialog').getByText('Workers AI').isVisible().catch(() => false)),
+      'Header must NOT display Workers AI during local simulation'
     );
 
     // 3a. Multilingual + pricing check (must show INR Custom Pricing, zero USD/$)
@@ -348,6 +352,14 @@ async function run() {
     const aiText = await askAssistant(
       page,
       `Recommend an architecture roadmap combining e-commerce and CRM ${uniquePhrase}`
+    );
+    assert(
+      await page.locator('#suvra-assistant-dialog').getByText('Local AI Simulation').isVisible(),
+      'Expected Local AI Simulation badge after synthetic_local AI response'
+    );
+    assert(
+      !(await page.locator('#suvra-assistant-dialog').getByText('Workers AI').isVisible().catch(() => false)),
+      'Header must NOT claim Workers AI after synthetic_local response'
     );
     assert(aiText.includes('WhatsApp Team') || aiText.includes('Start a Project'), 'Missing CTA actions on AI response');
     assert(!aiText.includes('$'), 'Currency rule violation: unexpected $ in assistant UI');
@@ -438,6 +450,15 @@ async function run() {
     assert(
       await page.locator('#suvra-assistant-dialog').getByText('Quick Answers').isVisible(),
       'Header badge must reflect Quick Answers after 429 quota exhaustion'
+    );
+
+    // Resetting conversation must preserve session quota exhaustion without unlocking remote AI calls
+    const callsBeforeReset = chatApiResponses.length;
+    await page.getByRole('button', { name: 'Reset conversation' }).click();
+    await askAssistant(page, 'What services do you provide?');
+    assert(
+      chatApiResponses.length === callsBeforeReset,
+      `Conversation reset unlocked additional /api/chat calls (${chatApiResponses.length} vs ${callsBeforeReset})`
     );
     results.quotaExhaustionSilentFallback = 'PASS';
 

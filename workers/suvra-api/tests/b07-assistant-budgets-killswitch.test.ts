@@ -195,6 +195,7 @@ describe('Suvra API Worker — B07 Atomic Budgets, Session Caps, Timeouts & Kill
         headers: {
           'Content-Type': 'application/json',
           Origin: 'http://localhost:3000',
+          'CF-Connecting-IP': '198.51.100.11',
           'X-Suvra-Test-Assistant-Mode': 'timeout',
         },
         body: JSON.stringify({
@@ -220,6 +221,7 @@ describe('Suvra API Worker — B07 Atomic Budgets, Session Caps, Timeouts & Kill
         headers: {
           'Content-Type': 'application/json',
           Origin: 'http://localhost:3000',
+          'CF-Connecting-IP': '198.51.100.12',
           'X-Suvra-Test-Assistant-Mode': 'error',
         },
         body: JSON.stringify({

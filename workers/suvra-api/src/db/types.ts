@@ -4,6 +4,7 @@ import type {
   aiKnowledgeEntries,
   aiKnowledgeRevisions,
   assistantBudgetReservations,
+  assistantCircuitBreaker,
   assistantConfig,
   assistantSessionWindows,
   assistantUsageLogs,
@@ -277,6 +278,9 @@ export type NewAssistantSessionWindowRow = InferInsertModel<typeof assistantSess
 export type AssistantBudgetReservationRow = InferSelectModel<typeof assistantBudgetReservations>;
 export type NewAssistantBudgetReservationRow = InferInsertModel<typeof assistantBudgetReservations>;
 
+export type AssistantCircuitBreakerRow = InferSelectModel<typeof assistantCircuitBreaker>;
+export type NewAssistantCircuitBreakerRow = InferInsertModel<typeof assistantCircuitBreaker>;
+
 export interface PublishedAiKnowledgeItem {
   id: string;
   slug: string;
@@ -288,6 +292,8 @@ export interface PublishedAiKnowledgeItem {
   summaryHinglish: string | null;
   keywords: string[];
   internalRoute: string | null;
+  sourceType: string;
+  sourceId: string | null;
   updatedAt: string;
 }
 

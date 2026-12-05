@@ -15,12 +15,16 @@ export const ASSISTANT_REMOTE_AI_ENABLED =
 
 export const ASSISTANT_API_BASE_URL = API_BASE_URL;
 
+export const ASSISTANT_TURNSTILE_SITE_KEY = (
+  (ENV.VITE_TURNSTILE_SITE_KEY as string | undefined) || ''
+).trim();
+
 export const ASSISTANT_CONFIG: AssistantAdminConfig = {
   enabled: true,
   aiBackendEnabled: ASSISTANT_REMOTE_AI_ENABLED,
   assistantName: 'Suvra AI Assistant',
   supportingLabel: 'Your Technology Guide',
-  modeDisplayLabel: ASSISTANT_REMOTE_AI_ENABLED ? 'Cloudflare AI + FAQ' : 'Automated FAQ Assistant',
+  modeDisplayLabel: ASSISTANT_REMOTE_AI_ENABLED ? 'AI + FAQ Guide' : 'Automated FAQ Assistant',
   modelId: '', // Configured server-side in Cloudflare Workers after verifying current free-tier eligible models
   maxInputChars: 500,
   maxOutputTokens: 450,

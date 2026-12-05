@@ -210,6 +210,13 @@ export type AssistantLanguage = 'en' | 'hi' | 'hinglish';
 
 export type AssistantAvailability = 'faq_only' | 'ai_available' | 'quota_exhausted';
 
+export type AssistantExecutionProvenance =
+  | 'local_faq'
+  | 'server_faq'
+  | 'synthetic_local'
+  | 'workers_ai'
+  | 'fallback';
+
 export interface AssistantAction {
   label: string;
   type: 'route' | 'whatsapp' | 'start_project' | 'reset';
@@ -237,6 +244,7 @@ export interface WorkerBindings {
   ASSISTANT_AI_MODEL?: string;
   ASSISTANT_MAX_DAILY_REQUESTS?: string;
   ASSISTANT_MAX_DAILY_NEURONS?: string;
+  ASSISTANT_MAX_CONCURRENT_AI?: string;
   ASSISTANT_MAX_SESSION_REQUESTS?: string;
   ASSISTANT_SESSION_WINDOW_SECONDS?: string;
   ASSISTANT_REQUEST_TIMEOUT_MS?: string;
@@ -293,6 +301,7 @@ export interface RuntimeConfig {
   assistantAiModel: string;
   assistantMaxDailyRequests: number;
   assistantMaxDailyNeurons: number;
+  assistantMaxConcurrentAi: number;
   assistantMaxSessionRequests: number;
   assistantSessionWindowSeconds: number;
   assistantRequestTimeoutMs: number;

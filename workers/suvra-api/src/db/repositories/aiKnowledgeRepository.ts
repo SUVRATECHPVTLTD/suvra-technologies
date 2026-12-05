@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { computeContentHash, SafeTextField } from '../../lib/cms/contentValidation';
 import {
@@ -9,11 +9,19 @@ import {
 import type { SuvraDatabase } from '../client';
 import {
   AI_KNOWLEDGE_CATEGORIES,
+  AI_KNOWLEDGE_SOURCE_TYPES,
   VERIFIED_SERVICE_SLUGS,
   type AiKnowledgeCategory,
   type CmsResourceStatus,
 } from '../constants';
-import { aiKnowledgeEntries, aiKnowledgeRevisions } from '../schema';
+import {
+  aiKnowledgeEntries,
+  aiKnowledgeRevisions,
+  clientAuthorizations,
+  cmsArticles,
+  cmsCaseStudies,
+  cmsCaseStudyRevisions,
+} from '../schema';
 import type {
   AiKnowledgeEntryRow,
   AiKnowledgeRevisionRow,
@@ -45,6 +53,10 @@ export const CreateAiKnowledgePayloadSchema = z
       .regex(/^\/[a-zA-Z0-9/_-]*$/, 'Internal route must start with /.')
       .nullable()
       .optional(),
+    sourceType: z.enum(AI_KNOWLEDGE_SOURCE_TYPES).default('curated'),
+    sourceId: z.string().trim().min(1).max(64).nullable().optional(),
+    sourceRevisionId: z.string().trim().min(1).max(64).nullable().optional(),
+    clientAuthorizationId: z.string().trim().min(1).max(64).nullable().optional(),
     changeSummary: SafeTextField('Change summary', 3, 240).default('Initial knowledge draft'),
   })
   .strict();
@@ -66,6 +78,10 @@ export const UpdateAiKnowledgeDraftPayloadSchema = z
       .regex(/^\/[a-zA-Z0-9/_-]*$/, 'Internal route must start with /.')
       .nullable()
       .optional(),
+    sourceType: z.enum(AI_KNOWLEDGE_SOURCE_TYPES).optional(),
+    sourceId: z.string().trim().min(1).max(64).nullable().optional(),
+    sourceRevisionId: z.string().trim().min(1).max(64).nullable().optional(),
+    clientAuthorizationId: z.string().trim().min(1).max(64).nullable().optional(),
     changeSummary: SafeTextField('Change summary', 3, 240).default('Updated knowledge draft'),
   })
   .strict();
@@ -93,8 +109,13 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
     async listPublishedForGrounding(params?: {
       category?: AiKnowledgeCategory;
       limit?: number;
+      enablePublicCmsApi?: boolean;
+      nowIso?: string;
     }): Promise<PublishedAiKnowledgeItem[]> {
       const safeLimit = Math.min(Math.max(1, Math.trunc(params?.limit ?? 60)), 100);
+      const enablePublicCmsApi = params?.enablePublicCmsApi ?? false;
+      const nowIso = params?.nowIso ?? new Date().toISOString();
+
       const rows = await db
         .select({
           id: aiKnowledgeEntries.id,
@@ -108,11 +129,26 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
           summaryHinglish: aiKnowledgeRevisions.summaryHinglish,
           keywordsJson: aiKnowledgeRevisions.keywordsJson,
           internalRoute: aiKnowledgeRevisions.internalRoute,
+          sourceType: aiKnowledgeRevisions.sourceType,
+          sourceId: aiKnowledgeRevisions.sourceId,
+          sourceRevisionId: aiKnowledgeRevisions.sourceRevisionId,
+          entryClientAuthId: aiKnowledgeRevisions.clientAuthorizationId,
+          articleStatus: cmsArticles.status,
+          articlePublishedRevisionId: cmsArticles.publishedRevisionId,
+          caseStudyStatus: cmsCaseStudies.status,
+          caseStudyPublishedRevisionId: cmsCaseStudies.publishedRevisionId,
+          caseStudyRevClientAuthId: cmsCaseStudyRevisions.clientAuthorizationId,
         })
         .from(aiKnowledgeEntries)
         .innerJoin(
           aiKnowledgeRevisions,
           eq(aiKnowledgeRevisions.id, aiKnowledgeEntries.publishedRevisionId)
+        )
+        .leftJoin(cmsArticles, eq(cmsArticles.id, aiKnowledgeRevisions.sourceId))
+        .leftJoin(cmsCaseStudies, eq(cmsCaseStudies.id, aiKnowledgeRevisions.sourceId))
+        .leftJoin(
+          cmsCaseStudyRevisions,
+          eq(cmsCaseStudyRevisions.id, cmsCaseStudies.publishedRevisionId)
         )
         .where(
           and(
@@ -122,21 +158,94 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
           )
         )
         .orderBy(desc(aiKnowledgeEntries.updatedAt))
-        .limit(safeLimit);
+        .limit(safeLimit * 2);
 
-      return rows.map((row) => ({
-        id: row.id,
-        slug: row.slug,
-        category: row.category,
-        serviceSlug: row.serviceSlug,
-        title: row.title,
-        summaryEn: row.summaryEn,
-        summaryHi: row.summaryHi,
-        summaryHinglish: row.summaryHinglish,
-        keywords: JSON.parse(row.keywordsJson) as string[],
-        internalRoute: row.internalRoute,
-        updatedAt: row.updatedAt,
-      }));
+      const candidateAuthIds = Array.from(
+        new Set(
+          rows
+            .flatMap((r) => [r.entryClientAuthId, r.caseStudyRevClientAuthId])
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        )
+      );
+
+      const validAuthIds = new Set<string>();
+      if (candidateAuthIds.length > 0) {
+        const authRows = await db
+          .select({
+            id: clientAuthorizations.id,
+            verificationStatus: clientAuthorizations.verificationStatus,
+            revokedAt: clientAuthorizations.revokedAt,
+            expiresAt: clientAuthorizations.expiresAt,
+          })
+          .from(clientAuthorizations)
+          .where(inArray(clientAuthorizations.id, candidateAuthIds));
+
+        for (const auth of authRows) {
+          const notRevoked = auth.revokedAt === null;
+          const notExpired = auth.expiresAt === null || auth.expiresAt > nowIso;
+          if (auth.verificationStatus === 'verified' && notRevoked && notExpired) {
+            validAuthIds.add(auth.id);
+          }
+        }
+      }
+
+      const eligible: PublishedAiKnowledgeItem[] = [];
+      for (const row of rows) {
+        if (row.sourceType === 'cms_article') {
+          if (
+            !enablePublicCmsApi ||
+            !row.sourceId ||
+            row.articleStatus !== 'published' ||
+            !row.articlePublishedRevisionId ||
+            (row.sourceRevisionId && row.sourceRevisionId !== row.articlePublishedRevisionId)
+          ) {
+            continue;
+          }
+        } else if (row.sourceType === 'cms_case_study') {
+          if (
+            !enablePublicCmsApi ||
+            !row.sourceId ||
+            row.caseStudyStatus !== 'published' ||
+            !row.caseStudyPublishedRevisionId ||
+            (row.sourceRevisionId && row.sourceRevisionId !== row.caseStudyPublishedRevisionId)
+          ) {
+            continue;
+          }
+          if (row.caseStudyRevClientAuthId && !validAuthIds.has(row.caseStudyRevClientAuthId)) {
+            continue;
+          }
+        } else if (row.sourceType === 'client_authorization') {
+          if (!row.entryClientAuthId || !validAuthIds.has(row.entryClientAuthId)) {
+            continue;
+          }
+        }
+
+        if (row.entryClientAuthId && !validAuthIds.has(row.entryClientAuthId)) {
+          continue;
+        }
+
+        eligible.push({
+          id: row.id,
+          slug: row.slug,
+          category: row.category,
+          serviceSlug: row.serviceSlug,
+          title: row.title,
+          summaryEn: row.summaryEn,
+          summaryHi: row.summaryHi,
+          summaryHinglish: row.summaryHinglish,
+          keywords: JSON.parse(row.keywordsJson) as string[],
+          internalRoute: row.internalRoute,
+          sourceType: row.sourceType,
+          sourceId: row.sourceId,
+          updatedAt: row.updatedAt,
+        });
+
+        if (eligible.length >= safeLimit) {
+          break;
+        }
+      }
+
+      return eligible;
     },
 
     async listForAdmin(params?: {
@@ -286,11 +395,12 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
           `INSERT INTO ai_knowledge_entries (
             id, slug, category, service_slug, title,
             summary_en, summary_hi, summary_hinglish, keywords_json, internal_route,
+            source_type, source_id, source_revision_id, client_authorization_id,
             status, version, current_revision_id,
             created_by_identity_id, created_by_actor,
             updated_by_identity_id, updated_by_actor,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 1, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 1, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           entryId,
@@ -303,6 +413,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
           input.summaryHinglish ?? null,
           keywordsJson,
           input.internalRoute ?? null,
+          input.sourceType,
+          input.sourceId ?? null,
+          input.sourceRevisionId ?? null,
+          input.clientAuthorizationId ?? null,
           revisionId,
           params.actor.identityId ?? null,
           params.actor.email,
@@ -317,9 +431,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
           `INSERT INTO ai_knowledge_revisions (
             id, entry_id, revision_number, parent_revision_id,
             title, category, service_slug, summary_en, summary_hi, summary_hinglish,
-            keywords_json, internal_route, review_status, change_summary, content_hash,
+            keywords_json, internal_route, source_type, source_id, source_revision_id,
+            client_authorization_id, review_status, change_summary, content_hash,
             created_by_identity_id, created_by_actor, created_at, updated_at
-          ) VALUES (?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, 1, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           revisionId,
@@ -332,6 +447,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
           input.summaryHinglish ?? null,
           keywordsJson,
           input.internalRoute ?? null,
+          input.sourceType,
+          input.sourceId ?? null,
+          input.sourceRevisionId ?? null,
+          input.clientAuthorizationId ?? null,
           input.changeSummary,
           contentHash,
           params.actor.identityId ?? null,
@@ -437,6 +556,20 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
 
       const isCurrentlyPublished = detail.entry.status === 'published';
       const nextStatus = isCurrentlyPublished ? 'published' : 'draft';
+      const resolvedSourceType =
+        input.sourceType ?? currentRev?.sourceType ?? detail.entry.sourceType ?? 'curated';
+      const resolvedSourceId =
+        input.sourceId !== undefined
+          ? input.sourceId
+          : (currentRev?.sourceId ?? detail.entry.sourceId ?? null);
+      const resolvedSourceRevisionId =
+        input.sourceRevisionId !== undefined
+          ? input.sourceRevisionId
+          : (currentRev?.sourceRevisionId ?? detail.entry.sourceRevisionId ?? null);
+      const resolvedClientAuthId =
+        input.clientAuthorizationId !== undefined
+          ? input.clientAuthorizationId
+          : (currentRev?.clientAuthorizationId ?? detail.entry.clientAuthorizationId ?? null);
 
       const updateEntryStmt = isCurrentlyPublished
         ? d1
@@ -471,6 +604,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
                    summary_hinglish = ?,
                    keywords_json = ?,
                    internal_route = ?,
+                   source_type = ?,
+                   source_id = ?,
+                   source_revision_id = ?,
+                   client_authorization_id = ?,
                    version = version + 1,
                    current_revision_id = ?,
                    updated_by_identity_id = ?,
@@ -488,6 +625,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
               input.summaryHinglish ?? null,
               keywordsJson,
               input.internalRoute ?? null,
+              resolvedSourceType,
+              resolvedSourceId,
+              resolvedSourceRevisionId,
+              resolvedClientAuthId,
               targetRevId,
               params.actor.identityId ?? null,
               params.actor.email,
@@ -501,7 +642,9 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
             .prepare(
               `UPDATE ai_knowledge_revisions
                SET title = ?, category = ?, service_slug = ?, summary_en = ?, summary_hi = ?, summary_hinglish = ?,
-                   keywords_json = ?, internal_route = ?, change_summary = ?, content_hash = ?, updated_at = ?
+                   keywords_json = ?, internal_route = ?, source_type = ?, source_id = ?,
+                   source_revision_id = ?, client_authorization_id = ?, change_summary = ?,
+                   content_hash = ?, updated_at = ?
                WHERE id = ? AND entry_id = ? AND review_status = 'draft' AND (SELECT changes()) = 1`
             )
             .bind(
@@ -513,6 +656,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
               input.summaryHinglish ?? null,
               keywordsJson,
               input.internalRoute ?? null,
+              resolvedSourceType,
+              resolvedSourceId,
+              resolvedSourceRevisionId,
+              resolvedClientAuthId,
               input.changeSummary,
               contentHash,
               nowIso,
@@ -524,10 +671,11 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
               `INSERT INTO ai_knowledge_revisions (
                 id, entry_id, revision_number, parent_revision_id,
                 title, category, service_slug, summary_en, summary_hi, summary_hinglish,
-                keywords_json, internal_route, review_status, change_summary, content_hash,
+                keywords_json, internal_route, source_type, source_id, source_revision_id,
+                client_authorization_id, review_status, change_summary, content_hash,
                 created_by_identity_id, created_by_actor, created_at, updated_at
               )
-              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
+              SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
               WHERE (SELECT changes()) = 1`
             )
             .bind(
@@ -543,6 +691,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
               input.summaryHinglish ?? null,
               keywordsJson,
               input.internalRoute ?? null,
+              resolvedSourceType,
+              resolvedSourceId,
+              resolvedSourceRevisionId,
+              resolvedClientAuthId,
               input.changeSummary,
               contentHash,
               params.actor.identityId ?? null,
@@ -982,6 +1134,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
                summary_hinglish = ?,
                keywords_json = ?,
                internal_route = ?,
+               source_type = ?,
+               source_id = ?,
+               source_revision_id = ?,
+               client_authorization_id = ?,
                version = version + 1,
                current_revision_id = ?,
                published_revision_id = ?,
@@ -1002,6 +1158,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
           rev.summaryHinglish,
           rev.keywordsJson,
           rev.internalRoute,
+          rev.sourceType,
+          rev.sourceId,
+          rev.sourceRevisionId,
+          rev.clientAuthorizationId,
           rev.id,
           rev.id,
           nowIso,
@@ -1262,10 +1422,11 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
           `INSERT INTO ai_knowledge_revisions (
             id, entry_id, revision_number, parent_revision_id,
             title, category, service_slug, summary_en, summary_hi, summary_hinglish,
-            keywords_json, internal_route, review_status, change_summary, content_hash,
+            keywords_json, internal_route, source_type, source_id, source_revision_id,
+            client_authorization_id, review_status, change_summary, content_hash,
             created_by_identity_id, created_by_actor, created_at, updated_at
           )
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?
           WHERE (SELECT changes()) = 1`
         )
         .bind(
@@ -1281,6 +1442,10 @@ export function createAiKnowledgeRepository(db: SuvraDatabase, d1: D1Database) {
           sourceRev.summaryHinglish,
           sourceRev.keywordsJson,
           sourceRev.internalRoute,
+          sourceRev.sourceType,
+          sourceRev.sourceId,
+          sourceRev.sourceRevisionId,
+          sourceRev.clientAuthorizationId,
           `Restored draft from AI knowledge revision v${sourceRev.revisionNumber} (requires approval)`,
           sourceRev.contentHash,
           params.actor.identityId ?? null,

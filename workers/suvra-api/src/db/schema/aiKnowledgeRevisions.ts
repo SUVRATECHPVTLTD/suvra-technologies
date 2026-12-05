@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { adminIdentities } from './adminIdentities';
 import { aiKnowledgeEntries } from './aiKnowledgeEntries';
+import { clientAuthorizations } from './clientAuthorizations';
 
 export const aiKnowledgeRevisions = sqliteTable(
   'ai_knowledge_revisions',
@@ -20,6 +21,12 @@ export const aiKnowledgeRevisions = sqliteTable(
     summaryHinglish: text('summary_hinglish'),
     keywordsJson: text('keywords_json').notNull().default('[]'),
     internalRoute: text('internal_route'),
+    sourceType: text('source_type').notNull().default('curated'),
+    sourceId: text('source_id'),
+    sourceRevisionId: text('source_revision_id'),
+    clientAuthorizationId: text('client_authorization_id').references(() => clientAuthorizations.id, {
+      onDelete: 'set null',
+    }),
     reviewStatus: text('review_status').notNull().default('draft'),
     changeSummary: text('change_summary').notNull(),
     contentHash: text('content_hash').notNull(),
@@ -49,6 +56,10 @@ export const aiKnowledgeRevisions = sqliteTable(
     uniqueIndex('uq_ai_kb_rev_num').on(table.entryId, table.revisionNumber),
     index('idx_ai_kb_rev_status').on(table.entryId, table.reviewStatus),
     check('chk_ai_kb_rev_num_pos', sql`${table.revisionNumber} >= 1`),
+    check(
+      'chk_ai_kb_rev_source_type',
+      sql`${table.sourceType} IN ('curated', 'cms_article', 'cms_case_study', 'client_authorization')`
+    ),
     check('chk_ai_kb_rev_title_len', sql`length(${table.title}) BETWEEN 3 AND 160`),
     check(
       'chk_ai_kb_rev_category',

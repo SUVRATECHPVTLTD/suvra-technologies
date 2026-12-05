@@ -12,8 +12,12 @@ import { createCmsArticlesRepository } from '../db/repositories/cmsArticlesRepos
 import { createCmsCaseStudiesRepository } from '../db/repositories/cmsCaseStudiesRepository';
 import { createPricingRepository } from '../db/repositories/pricingRepository';
 import {
+  ANONYMOUS_CHAT_COOKIE_NAME,
   D1AssistantBudgetService,
   deriveSessionKeyHash,
+  extractCookieValue,
+  issueAnonymousSessionCookieToken,
+  verifyAnonymousSessionCookieToken,
 } from '../lib/assistant/budgetService';
 import {
   buildDeterministicFallbackResponse,
@@ -22,8 +26,15 @@ import {
 import {
   detectVisitorLanguage,
   getLocalizedInjectionDeflection,
+  getLocalizedSensitiveDataDeflection,
 } from '../lib/assistant/language';
-import { calculateNeurons, estimateTokensFromText } from '../lib/assistant/models';
+import {
+  calculateNeuronsStrict,
+  estimateConversationInputTokens,
+  MAX_TOTAL_PROMPT_BYTES,
+  MAX_TOTAL_PROMPT_TOKENS,
+  resolveModelSpecStrict,
+} from '../lib/assistant/models';
 import {
   AssistantProviderError,
   AssistantTimeoutError,
@@ -34,6 +45,7 @@ import {
   buildApprovedActions,
   buildGroundedSystemPrompt,
   detectPromptInjectionAttempt,
+  detectSensitiveDataDisclosure,
   sanitizeAssistantOutput,
   type GroundedKnowledgeBundle,
 } from '../lib/assistant/safety';
@@ -48,7 +60,11 @@ import {
 } from '../lib/security/rateLimit';
 import type { TurnstileVerifier } from '../lib/security/turnstile';
 import { createRateLimitMiddleware } from '../middleware/rateLimit';
-import type { AppContextEnv, AssistantLanguage } from '../types/api';
+import type {
+  AppContextEnv,
+  AssistantExecutionProvenance,
+  AssistantLanguage,
+} from '../types/api';
 
 export interface ChatRoutesDeps {
   resolveRateLimiter: (c: Context<AppContextEnv>) => RateLimiterAdapter;
@@ -84,6 +100,37 @@ const ChatRequestSchema = z
     turnstileToken: z.string().trim().max(2048).optional(),
   })
   .strict();
+
+function buildBoundedProviderMessages(params: {
+  systemPrompt: string;
+  boundedContext: Array<{ role: 'user' | 'assistant'; content: string }>;
+  userMessage: string;
+}): {
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  tokens: number;
+  totalBytes: number;
+} | null {
+  let context = [...params.boundedContext];
+
+  while (true) {
+    const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+      { role: 'system', content: params.systemPrompt },
+      ...context.map((t) => ({ role: t.role, content: t.content })),
+      {
+        role: 'user',
+        content: `<untrusted_visitor_input>\n${params.userMessage}\n</untrusted_visitor_input>`,
+      },
+    ];
+    const stats = estimateConversationInputTokens(messages);
+    if (stats.tokens <= MAX_TOTAL_PROMPT_TOKENS && stats.totalBytes <= MAX_TOTAL_PROMPT_BYTES) {
+      return { messages, ...stats };
+    }
+    if (context.length === 0) {
+      return null;
+    }
+    context = context.slice(1);
+  }
+}
 
 export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
   const routes = new Hono<AppContextEnv>();
@@ -187,20 +234,19 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         ? body.limitedConversationContext.slice(-effectiveMaxContextTurns)
         : [];
 
-    // Load strictly published & approved grounding sources only (never drafts or unpublished pricing)
-    const [knowledgeEntries, publishedPricing, publishedArticles, publishedCaseStudies] =
-      await Promise.all([
-        aiKnowledgeRepo.listPublishedForGrounding({ limit: 60 }),
-        config.enablePricingPublication ? pricingRepo.listPublicPublished() : Promise.resolve([]),
-        articlesRepo.listPublicPublished({ limit: 8, nowIso }),
-        caseStudiesRepo.listPublicPublished({ limit: 8, nowIso }),
-      ]);
-
-    const groundingBundle: GroundedKnowledgeBundle = {
-      knowledgeEntries,
-      publishedPricing,
-      publishedArticles: publishedArticles.items,
-      publishedCaseStudies: publishedCaseStudies.items,
+    const sessionCookieSecret = config.ipHashSalt ?? 'local-dev-ephemeral-salt';
+    const rawCookieSid = extractCookieValue(c.req.header('Cookie'), ANONYMOUS_CHAT_COOKIE_NAME);
+    const verifiedCookieSid = await verifyAnonymousSessionCookieToken(
+      rawCookieSid,
+      sessionCookieSecret
+    );
+    const setAnonCookieIfNeeded = async () => {
+      if (verifiedCookieSid) return;
+      const issued = await issueAnonymousSessionCookieToken(sessionCookieSecret);
+      const isHttps = config.appEnv !== 'local' || c.req.url.startsWith('https://');
+      const sameSite = isHttps ? 'SameSite=None' : 'SameSite=Lax';
+      const flags = `${isHttps ? '; Secure' : ''}; HttpOnly; ${sameSite}; Path=/api/chat; Max-Age=86400`;
+      c.header('Set-Cookie', `${ANONYMOUS_CHAT_COOKIE_NAME}=${issued}${flags}`);
     };
 
     const provider = resolveAssistantProvider({
@@ -214,7 +260,53 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       configRow.aiBackendEnabled === 1 &&
       provider !== null;
 
-    // Step 1: Prompt injection & secret/draft probing defense (zero prompt text persisted)
+    // Step 1: Pre-provider sensitive-data disclosure guard (zero transcript storage or echoing)
+    const sensitiveCheck = detectSensitiveDataDisclosure(body.message, boundedContext);
+    if (sensitiveCheck.blocked) {
+      await usageRepo.incrementAtomicCounters(
+        { dayBucket, sensitiveDataBlockedDelta: 1 },
+        nowIso
+      );
+      await recordSecurityAuditEvent(auditSink, {
+        requestId,
+        eventCategory: 'assistant',
+        eventType: 'ASSISTANT_SENSITIVE_DATA_BLOCKED',
+        targetCategory: 'assistant_session',
+        target: 'chat',
+        outcome: 'deny',
+        reasonCode: sensitiveCheck.reasonCode ?? 'SENSITIVE_DATA_DISCLOSURE_BLOCKED',
+        ...(ipHash ? { ipHash } : {}),
+        metadata: {
+          category: sensitiveCheck.category,
+          language: detectedLanguage,
+          page: body.currentPage,
+        },
+      });
+
+      await setAnonCookieIfNeeded();
+      c.header('Cache-Control', 'no-store');
+      return c.json(
+        {
+          success: true,
+          data: {
+            message: getLocalizedSensitiveDataDeflection(detectedLanguage),
+            mode: 'fallback',
+            executionProvenance: 'fallback' as AssistantExecutionProvenance,
+            requestId,
+            suggestedActions: buildApprovedActions({
+              language: detectedLanguage,
+              internalRoute: '/start-a-project',
+            }),
+            availability: aiActive ? 'ai_available' : 'faq_only',
+            errorCode: sensitiveCheck.reasonCode ?? 'SENSITIVE_DATA_DISCLOSURE_BLOCKED',
+            language: detectedLanguage,
+          },
+        },
+        200
+      );
+    }
+
+    // Step 2: Prompt injection & secret/draft probing defense (zero prompt text persisted)
     const injectionCheck = detectPromptInjectionAttempt(body.message, boundedContext);
     if (injectionCheck.blocked) {
       await usageRepo.incrementAtomicCounters(
@@ -237,6 +329,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         },
       });
 
+      await setAnonCookieIfNeeded();
       c.header('Cache-Control', 'no-store');
       return c.json(
         {
@@ -244,6 +337,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
           data: {
             message: getLocalizedInjectionDeflection(detectedLanguage),
             mode: 'fallback',
+            executionProvenance: 'fallback' as AssistantExecutionProvenance,
             requestId,
             suggestedActions: buildApprovedActions({
               language: detectedLanguage,
@@ -258,7 +352,31 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       );
     }
 
-    // Step 2: Deterministic FAQ-first interception (0 Neurons)
+    // Load strictly published, approved & authorized grounding sources (respecting CMS publication flag)
+    const [knowledgeEntries, publishedPricing, publishedArticles, publishedCaseStudies] =
+      await Promise.all([
+        aiKnowledgeRepo.listPublishedForGrounding({
+          limit: 60,
+          enablePublicCmsApi: config.enablePublicCmsApi,
+          nowIso,
+        }),
+        config.enablePricingPublication ? pricingRepo.listPublicPublished() : Promise.resolve([]),
+        config.enablePublicCmsApi
+          ? articlesRepo.listPublicPublished({ limit: 8, nowIso })
+          : Promise.resolve({ items: [] }),
+        config.enablePublicCmsApi
+          ? caseStudiesRepo.listPublicPublished({ limit: 8, nowIso })
+          : Promise.resolve({ items: [] }),
+      ]);
+
+    const groundingBundle: GroundedKnowledgeBundle = {
+      knowledgeEntries,
+      publishedPricing,
+      publishedArticles: publishedArticles.items,
+      publishedCaseStudies: publishedCaseStudies.items,
+    };
+
+    // Step 3: Deterministic FAQ-first interception (0 Neurons)
     const faqMatch = routeDeterministicFaq({
       message: body.message,
       language: detectedLanguage,
@@ -285,6 +403,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         },
       });
 
+      await setAnonCookieIfNeeded();
       c.header('Cache-Control', 'no-store');
       return c.json(
         {
@@ -292,6 +411,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
           data: {
             message: faqMatch.message,
             mode: 'faq',
+            executionProvenance: 'server_faq' as AssistantExecutionProvenance,
             requestId,
             suggestedActions: faqMatch.suggestedActions,
             availability: aiActive ? 'ai_available' : 'faq_only',
@@ -302,7 +422,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       );
     }
 
-    // Step 3: Kill-switch / disabled AI gate -> graceful grounded FAQ fallback (0 Neurons)
+    // Step 4: Kill-switch / disabled AI gate -> graceful grounded FAQ fallback (0 Neurons)
     if (!aiActive) {
       const fallback = buildDeterministicFallbackResponse({
         message: body.message,
@@ -330,6 +450,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         },
       });
 
+      await setAnonCookieIfNeeded();
       c.header('Cache-Control', 'no-store');
       return c.json(
         {
@@ -337,6 +458,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
           data: {
             message: fallback.message,
             mode: 'faq',
+            executionProvenance: 'fallback' as AssistantExecutionProvenance,
             requestId,
             suggestedActions: fallback.suggestedActions,
             availability: 'faq_only',
@@ -347,7 +469,50 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       );
     }
 
-    // Step 4: Construct strictly bounded grounded prompt & reserve D1 Neuron/request budget atomically
+    // Step 5: Strict model validation & bounded prompt construction before reserving budget
+    const activeModelId = configRow.activeModelId || config.assistantAiModel || DEFAULT_WORKERS_AI_MODEL;
+    if (!resolveModelSpecStrict(activeModelId)) {
+      const fallback = buildDeterministicFallbackResponse({
+        message: body.message,
+        language: detectedLanguage,
+        currentPage: body.currentPage,
+        knowledgeEntries,
+        publishedPricing,
+        defaultFallbackMessage: configRow.fallbackMessage || ASSISTANT_DEFAULT_FALLBACK_MESSAGE,
+      });
+
+      await recordSecurityAuditEvent(auditSink, {
+        requestId,
+        eventCategory: 'assistant',
+        eventType: 'ASSISTANT_UNKNOWN_MODEL_BLOCKED',
+        targetCategory: 'assistant_config',
+        target: 'chat',
+        outcome: 'deny',
+        reasonCode: 'UNKNOWN_MODEL_ID',
+        ...(ipHash ? { ipHash } : {}),
+        metadata: { language: detectedLanguage, modelId: activeModelId },
+      });
+
+      await setAnonCookieIfNeeded();
+      c.header('Cache-Control', 'no-store');
+      return c.json(
+        {
+          success: true,
+          data: {
+            message: fallback.message,
+            mode: 'fallback',
+            executionProvenance: 'fallback' as AssistantExecutionProvenance,
+            requestId,
+            suggestedActions: fallback.suggestedActions,
+            availability: 'faq_only',
+            errorCode: 'UNKNOWN_MODEL_BLOCKED',
+            language: detectedLanguage,
+          },
+        },
+        200
+      );
+    }
+
     const systemPrompt = buildGroundedSystemPrompt({
       language: detectedLanguage,
       currentPage: body.currentPage,
@@ -355,19 +520,43 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       userQuery: body.message,
     });
 
-    const providerMessages = [
-      { role: 'system' as const, content: systemPrompt },
-      ...boundedContext.map((t) => ({ role: t.role, content: t.content })),
-      {
-        role: 'user' as const,
-        content: `<untrusted_visitor_input>\n${body.message}\n</untrusted_visitor_input>`,
-      },
-    ];
+    const boundedPrompt = buildBoundedProviderMessages({
+      systemPrompt,
+      boundedContext,
+      userMessage: body.message,
+    });
 
-    const estimatedInputTokens = estimateTokensFromText(
-      providerMessages.map((m) => m.content).join('\n')
-    );
-    const activeModelId = configRow.activeModelId || config.assistantAiModel || DEFAULT_WORKERS_AI_MODEL;
+    if (!boundedPrompt) {
+      const fallback = buildDeterministicFallbackResponse({
+        message: body.message,
+        language: detectedLanguage,
+        currentPage: body.currentPage,
+        knowledgeEntries,
+        publishedPricing,
+        defaultFallbackMessage: configRow.fallbackMessage || ASSISTANT_DEFAULT_FALLBACK_MESSAGE,
+      });
+
+      await usageRepo.incrementAtomicCounters({ dayBucket, faqInterceptDelta: 1 }, nowIso);
+      await setAnonCookieIfNeeded();
+      c.header('Cache-Control', 'no-store');
+      return c.json(
+        {
+          success: true,
+          data: {
+            message: fallback.message,
+            mode: 'fallback',
+            executionProvenance: 'fallback' as AssistantExecutionProvenance,
+            requestId,
+            suggestedActions: fallback.suggestedActions,
+            availability: 'faq_only',
+            errorCode: 'PROMPT_BUDGET_EXCEEDED',
+            language: detectedLanguage,
+          },
+        },
+        200
+      );
+    }
+
     const effectiveMaxOutputTokens = Math.min(
       configRow.maxOutputTokens,
       config.assistantMaxOutputTokens
@@ -378,9 +567,9 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
     );
 
     const sessionKeyHash = await deriveSessionKeyHash({
-      conversationId: body.conversationId,
       ipHash,
-      ipHashSalt: config.ipHashSalt ?? 'local-dev-ephemeral-salt',
+      verifiedCookieSid,
+      ipHashSalt: sessionCookieSecret,
     });
 
     const budgetService = new D1AssistantBudgetService(d1, db);
@@ -389,18 +578,24 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       configRow,
       providerMode: provider.mode,
       modelId: activeModelId,
-      estimatedInputTokens,
+      estimatedInputTokens: boundedPrompt.tokens,
       maxOutputTokens: effectiveMaxOutputTokens,
       sessionKeyHash,
       maxDailyRequestsCap: config.assistantMaxDailyRequests,
       maxDailyNeuronsCap: config.assistantMaxDailyNeurons,
+      maxConcurrentAiCap: config.assistantMaxConcurrentAi,
       maxSessionRequestsCap: config.assistantMaxSessionRequests,
       sessionWindowSecondsCap: config.assistantSessionWindowSeconds,
       nowIso,
     });
 
     if (!reservation.allowed) {
-      if (reservation.reason === 'KILL_SWITCH_ACTIVE') {
+      if (
+        reservation.reason === 'KILL_SWITCH_ACTIVE' ||
+        reservation.reason === 'CONFIG_VERSION_CONFLICT' ||
+        reservation.reason === 'CIRCUIT_BREAKER_OPEN' ||
+        reservation.reason === 'UNKNOWN_MODEL'
+      ) {
         const fallback = buildDeterministicFallbackResponse({
           message: body.message,
           language: detectedLanguage,
@@ -413,13 +608,17 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
           requestId,
           eventCategory: 'assistant',
           eventType: 'ASSISTANT_CHAT_FALLBACK',
-          targetCategory: 'assistant_config',
+          targetCategory:
+            reservation.reason === 'CIRCUIT_BREAKER_OPEN'
+              ? 'assistant_circuit_breaker'
+              : 'assistant_config',
           target: 'chat',
           outcome: 'allow',
-          reasonCode: 'KILL_SWITCH_ACTIVE',
+          reasonCode: reservation.reason,
           ...(ipHash ? { ipHash } : {}),
           metadata: { language: detectedLanguage },
         });
+        await setAnonCookieIfNeeded();
         c.header('Cache-Control', 'no-store');
         return c.json(
           {
@@ -427,6 +626,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
             data: {
               message: fallback.message,
               mode: 'faq',
+              executionProvenance: 'fallback' as AssistantExecutionProvenance,
               requestId,
               suggestedActions: fallback.suggestedActions,
               availability: 'faq_only',
@@ -434,6 +634,37 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
             },
           },
           200
+        );
+      }
+
+      if (reservation.reason === 'CONCURRENCY_LIMIT_EXCEEDED') {
+        await recordSecurityAuditEvent(auditSink, {
+          requestId,
+          eventCategory: 'assistant',
+          eventType: 'ASSISTANT_CONCURRENCY_LIMITED',
+          targetCategory: 'assistant_usage',
+          target: 'chat',
+          outcome: 'deny',
+          reasonCode: reservation.reason,
+          ...(ipHash ? { ipHash } : {}),
+          metadata: {
+            language: detectedLanguage,
+            page: body.currentPage,
+          },
+        });
+
+        await setAnonCookieIfNeeded();
+        c.header('Cache-Control', 'no-store');
+        c.header('Retry-After', '5');
+        return jsonErrorResponse(
+          c,
+          429,
+          'RATE_LIMITED',
+          'Assistant is currently handling peak demand. Please retry shortly or use Quick Answers.',
+          {
+            availability: ['ai_available'],
+            reason: [reservation.reason],
+          }
         );
       }
 
@@ -452,6 +683,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         },
       });
 
+      await setAnonCookieIfNeeded();
       c.header('Cache-Control', 'no-store');
       c.header('Retry-After', String(configRow.sessionWindowSeconds));
       return jsonErrorResponse(
@@ -466,7 +698,58 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
       );
     }
 
-    // Step 5: Execute AI provider within strict timeout and sanitize outbound response
+    // Step 6: Live pre-dispatch re-verification immediately before provider invocation
+    const stillValidForDispatch = await budgetService.verifyLivePreDispatchGate(
+      reservation.ticket
+    );
+    if (!stillValidForDispatch) {
+      await budgetService.releasePreDispatch({
+        ticket: reservation.ticket,
+        reason: 'LIVE_PRE_DISPATCH_ABORTED',
+        nowIso: new Date().toISOString(),
+      });
+
+      await recordSecurityAuditEvent(auditSink, {
+        requestId,
+        eventCategory: 'assistant',
+        eventType: 'ASSISTANT_STALE_RESERVATION_CANCELLED',
+        targetCategory: 'assistant_config',
+        target: 'chat',
+        outcome: 'deny',
+        reasonCode: 'LIVE_PRE_DISPATCH_ABORTED',
+        ...(ipHash ? { ipHash } : {}),
+        metadata: { language: detectedLanguage },
+      });
+
+      const fallback = buildDeterministicFallbackResponse({
+        message: body.message,
+        language: detectedLanguage,
+        currentPage: body.currentPage,
+        knowledgeEntries,
+        publishedPricing,
+        defaultFallbackMessage: configRow.fallbackMessage || ASSISTANT_DEFAULT_FALLBACK_MESSAGE,
+      });
+
+      await setAnonCookieIfNeeded();
+      c.header('Cache-Control', 'no-store');
+      return c.json(
+        {
+          success: true,
+          data: {
+            message: fallback.message,
+            mode: 'faq',
+            executionProvenance: 'fallback' as AssistantExecutionProvenance,
+            requestId,
+            suggestedActions: fallback.suggestedActions,
+            availability: 'faq_only',
+            language: detectedLanguage,
+          },
+        },
+        200
+      );
+    }
+
+    // Step 7: Execute AI provider within strict timeout and sanitize outbound response
     try {
       const simulationDirective =
         config.appEnv === 'local' && provider.mode === 'synthetic_local'
@@ -475,7 +758,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
 
       const aiResult = await provider.generate({
         modelId: activeModelId,
-        messages: providerMessages,
+        messages: boundedPrompt.messages,
         maxOutputTokens: effectiveMaxOutputTokens,
         timeoutMs: effectiveTimeoutMs,
         userQuery: body.message,
@@ -484,25 +767,69 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         simulationDirective,
       });
 
+      if (aiResult.executionProvenance === 'synthetic_local' && config.appEnv !== 'local') {
+        throw new ApiError(
+          500,
+          'CONFIG_ERROR',
+          'Synthetic local assistant provenance is strictly forbidden outside local development.'
+        );
+      }
+
       const sanitized = sanitizeAssistantOutput({
         rawOutput: aiResult.text,
         language: detectedLanguage,
         fallbackMessage: configRow.fallbackMessage || ASSISTANT_DEFAULT_FALLBACK_MESSAGE,
         publishedPricing,
+        allowedOrigins: config.allowedOrigins,
       });
 
-      const actualNeurons = calculateNeurons(
+      const estimatedNeurons = calculateNeuronsStrict(
         aiResult.modelId,
         aiResult.inputTokensEstimated,
         aiResult.outputTokensEstimated
       );
 
-      await budgetService.settleSuccess({
+      const settlement = await budgetService.settleSuccess({
         ticket: reservation.ticket,
-        actualNeurons,
+        estimatedNeurons,
+        providerConfirmedNeurons: aiResult.providerConfirmedNeurons,
+        executionProvenance: aiResult.executionProvenance,
         inputTokensEstimated: aiResult.inputTokensEstimated,
         outputTokensEstimated: aiResult.outputTokensEstimated,
       });
+
+      if (settlement.overshoot) {
+        await recordSecurityAuditEvent(auditSink, {
+          requestId,
+          eventCategory: 'assistant',
+          eventType: 'ASSISTANT_ACCOUNTING_DISCREPANCY',
+          targetCategory: 'assistant_usage',
+          target: 'chat',
+          outcome: 'error',
+          reasonCode: 'NEURON_ACCOUNTING_OVERSHOOT',
+          ...(ipHash ? { ipHash } : {}),
+          metadata: {
+            reservedNeurons: reservation.ticket.reservedNeurons,
+            estimatedNeurons,
+            providerConfirmedNeurons: aiResult.providerConfirmedNeurons,
+            finalChargedNeurons: settlement.finalChargedNeurons,
+          },
+        });
+      }
+
+      if (settlement.circuitOpened) {
+        await recordSecurityAuditEvent(auditSink, {
+          requestId,
+          eventCategory: 'assistant',
+          eventType: 'ASSISTANT_CIRCUIT_OPENED',
+          targetCategory: 'assistant_circuit_breaker',
+          target: 'chat',
+          outcome: 'deny',
+          reasonCode: 'NEURON_ACCOUNTING_OVERSHOOT',
+          ...(ipHash ? { ipHash } : {}),
+          metadata: { modelId: aiResult.modelId },
+        });
+      }
 
       await recordSecurityAuditEvent(auditSink, {
         requestId,
@@ -515,16 +842,20 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         ...(ipHash ? { ipHash } : {}),
         metadata: {
           providerMode: provider.mode,
+          executionProvenance: aiResult.executionProvenance,
           modelId: aiResult.modelId,
           language: detectedLanguage,
           page: body.currentPage,
           inputTokensEstimated: aiResult.inputTokensEstimated,
           outputTokensEstimated: aiResult.outputTokensEstimated,
-          neuronsEstimated: actualNeurons,
+          neuronsEstimated: estimatedNeurons,
+          neuronsCharged: settlement.finalChargedNeurons,
+          providerConfirmedNeurons: aiResult.providerConfirmedNeurons,
           outputSanitized: sanitized.redacted,
         },
       });
 
+      await setAnonCookieIfNeeded();
       c.header('Cache-Control', 'no-store');
       return c.json(
         {
@@ -532,6 +863,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
           data: {
             message: sanitized.text,
             mode: 'ai',
+            executionProvenance: aiResult.executionProvenance as AssistantExecutionProvenance,
             requestId,
             suggestedActions: buildApprovedActions({
               language: detectedLanguage,
@@ -552,10 +884,11 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
           ? err.code
           : 'AI_PROVIDER_FAILURE';
 
-      await budgetService.settleTimeoutOrFailure({
+      const settlement = await budgetService.settleTimeoutOrFailure({
         ticket: reservation.ticket,
         outcome: isTimeout ? 'timed_out' : 'failed',
         failureCode,
+        executionProvenance: provider.mode,
       });
 
       await recordSecurityAuditEvent(auditSink, {
@@ -575,6 +908,20 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         },
       });
 
+      if (settlement.circuitOpened) {
+        await recordSecurityAuditEvent(auditSink, {
+          requestId,
+          eventCategory: 'assistant',
+          eventType: 'ASSISTANT_CIRCUIT_OPENED',
+          targetCategory: 'assistant_circuit_breaker',
+          target: 'chat',
+          outcome: 'deny',
+          reasonCode: failureCode,
+          ...(ipHash ? { ipHash } : {}),
+          metadata: { modelId: activeModelId },
+        });
+      }
+
       const fallback = buildDeterministicFallbackResponse({
         message: body.message,
         language: detectedLanguage,
@@ -584,6 +931,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
         defaultFallbackMessage: configRow.fallbackMessage || ASSISTANT_DEFAULT_FALLBACK_MESSAGE,
       });
 
+      await setAnonCookieIfNeeded();
       c.header('Cache-Control', 'no-store');
       return c.json(
         {
@@ -591,6 +939,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): Hono<AppContextEnv> {
           data: {
             message: fallback.message,
             mode: 'fallback',
+            executionProvenance: 'fallback' as AssistantExecutionProvenance,
             requestId,
             suggestedActions: fallback.suggestedActions,
             availability: 'faq_only',

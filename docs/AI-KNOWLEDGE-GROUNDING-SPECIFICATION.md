@@ -1,25 +1,32 @@
 # AI Knowledge Grounding Specification — Suvra Technologies
 
-This specification defines how grounded facts, published pricing, and published CMS content flow into **Suvra AI Assistant** while strictly isolating confidential drafts, private attachments, and unverified claims.
+This specification defines how grounded facts, published pricing, and published CMS content flow into **Suvra AI Assistant** while strictly isolating confidential drafts, disabled public surfaces, revoked client authorizations, private attachments, and unverified claims.
 
 ---
 
-## 1. Authorized Grounding Sources Only
+## 1. Authorized Grounding Sources Only (Fail-Closed Gates)
 
-`POST /api/chat` (`workers/suvra-api/src/routes/chat.ts`) constructs the system grounding bundle exclusively from **verified public-safe queries**:
+`POST /api/chat` (`workers/suvra-api/src/routes/chat.ts`) and `aiKnowledgeRepository.listPublishedForGrounding()` construct the system grounding bundle exclusively from **verified public-safe queries**:
 
-| Source Table / Repository | Strict Filter Criteria | Confidential Data Excluded |
+| Source Table / Repository | Strict Filter & Gate Criteria | Confidential / Gated Data Excluded |
 |---|---|---|
-| `ai_knowledge_entries` | `status = 'published' AND is_published = 1` ordered by `priority ASC, updated_at DESC` | Draft/in-review/rejected/archived entries & revision history |
-| `pricing_configs` | Only when `ENABLE_PRICING_PUBLICATION = "true"` AND `pricing_status = 'approved' AND is_published = 1 AND currency = 'INR'` | `unpublished` rows, internal draft rates, unpublished revisions |
-| `cms_articles` | `status = 'published'` public-safe projection | Drafts, withdrawn posts, author/reviewer emails |
-| `cms_case_studies` | `status = 'published'` + verified concept OR active non-revoked `client_authorizations` | `internalEvidenceRef`, revoked clients, unverified private case studies |
+| `ai_knowledge_entries` | `status = 'published' AND is_published = 1` + source provenance verification: `cms_article` sources require `ENABLE_PUBLIC_CMS_API = "true"` AND live `cms_articles.status = 'published'` + `published_revision_id` match; `cms_case_study` sources require `ENABLE_PUBLIC_CMS_API = "true"`, live `cms_case_studies.status = 'published'`, and (for non-concepts) verified non-revoked non-expired `client_authorizations`; `pricing_config` sources require `ENABLE_PRICING_PUBLICATION = "true"` and approved published pricing | Draft/in-review/rejected/archived entries, stale revision bindings, revoked/expired client authorizations, gated CMS/pricing sources |
+| `pricing_configs` | Only queried when `ENABLE_PRICING_PUBLICATION = "true"` AND `pricing_status = 'approved' AND is_published = 1 AND currency = 'INR'` | `unpublished` rows, internal draft rates, unpublished revisions |
+| `cms_articles` | Only queried when `ENABLE_PUBLIC_CMS_API = "true"` (`status = 'published'`, public-safe projection) | Disabled CMS surface (`ENABLE_PUBLIC_CMS_API = "false"`), drafts, withdrawn posts, author/reviewer emails |
+| `cms_case_studies` | Only queried when `ENABLE_PUBLIC_CMS_API = "true"` (`status = 'published'` + verified concept OR active non-revoked non-expired `client_authorizations`) | Disabled CMS surface, `internalEvidenceRef`, revoked/expired authorizations, unverified private case studies |
 
-**Strictly Never Queried for Chat Grounding**: `enquiries`, `enquiry_notifications`, `admin_identities`, `audit_logs`, `media_assets` (private scope), `idempotency_keys`, environment secrets.
+**Strictly Never Queried for Chat Grounding**: `enquiries`, `enquiry_notifications`, `admin_identities`, `audit_logs`, `media_assets` (private scope), `assistant_budget_reservations`, `assistant_circuit_breaker`, `idempotency_keys`, environment secrets.
 
 ---
 
-## 2. Seeded Baseline Knowledge (`20` Verified Entries)
+## 2. Prompt Delimiter Isolation & Byte/Token Budgeting
+
+- Every retrieved corporate/service/CMS/pricing entry is normalized via `escapePromptXmlDelimiters()` (neutralizing `<` / `>` tag injection from CMS titles or knowledge summaries) and enclosed inside `<verified_reference_data>...</verified_reference_data>`.
+- Grounding context is truncated to `MAX_GROUNDING_PROMPT_CHARS = 7200`, and overall prompt assembly (`system + grounding + contextTurns + currentTurn`) is enforced within `MAX_TOTAL_PROMPT_TOKENS = 3600` and `MAX_TOTAL_PROMPT_BYTES = 14000` (`422 PROMPT_BUDGET_EXCEEDED` / safe deterministic FAQ fallback if overflowed).
+
+---
+
+## 3. Seeded Baseline Knowledge (`20` Verified Entries)
 
 Seeded cleanly and deterministically by `workers/suvra-api/src/db/seed/seedData.ts`:
 - **Corporate & Policy Entries (`6`)**:
@@ -33,8 +40,8 @@ Seeded cleanly and deterministically by `workers/suvra-api/src/db/seed/seedData.
 
 ---
 
-## 3. Versioned Knowledge Governance (`/api/admin/ai-knowledge*`)
+## 4. Versioned Knowledge Governance (`/api/admin/ai-knowledge*`)
 
-- Follows the B05 immutable revision model (`ai_knowledge_entries` + `ai_knowledge_revisions` + `'assistant'` entries in `audit_logs`).
+- Follows the B05 immutable revision model (`ai_knowledge_entries` with optional `sourceType`/`sourceId`/`sourceRevisionId`/`clientAuthorizationId` provenance + `ai_knowledge_revisions` + `'assistant'` entries in `audit_logs`).
 - **Editors** may list entries/revisions, create drafts (`POST`), edit drafts (`PATCH /:id/draft`), submit for review (`POST /:id/submit-review`), and restore approved historical revisions into a new draft (`POST /:id/revisions/:rev/restore`).
 - **Owners only** may approve (`POST /:id/approve`), reject (`POST /:id/reject`), publish live into public grounding (`POST /:id/publish`), unpublish (`POST /:id/unpublish`), or archive (`POST /:id/archive`), with optimistic `expectedVersion` concurrency protection and `409 VERSION_CONFLICT`.

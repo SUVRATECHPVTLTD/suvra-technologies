@@ -113,3 +113,15 @@ export function getLocalizedInjectionDeflection(language: AssistantLanguage): st
       return 'I can only help with verified information about Suvra Technologies, our engineering services, published pricing, and official contact channels. If you would like to discuss a project, please use Start a Project or reach out on WhatsApp (+91 7281921311).';
   }
 }
+
+export function getLocalizedSensitiveDataDeflection(language: AssistantLanguage): string {
+  switch (language) {
+    case 'hi':
+      return 'कृपया इस चैट में पासवर्ड, OTP, API कुंजी, बैंक/कार्ड/UPI पिन, आधार या पैन जैसी संवेदनशील व्यक्तिगत या वित्तीय जानकारी साझा न करें। मैं इन्हें प्रोसेस या सेव नहीं कर सकता। सुरक्षित प्रोजेक्ट चर्चा के लिए कृपया /start-a-project या ofclsuvratech@gmail.com का उपयोग करें।';
+    case 'hinglish':
+      return 'Kripya is chat mein password, OTP, API key, card/bank/UPI PIN, Aadhaar ya PAN jaisi sensitive personal ya financial details share na karein. Surakshit project discussion ke liye kripya /start-a-project ya ofclsuvratech@gmail.com use karein.';
+    case 'en':
+    default:
+      return 'For your privacy and security, please never share passwords, OTPs, API keys, payment card numbers, UPI/bank credentials, or identity numbers in this chat. We do not collect or process sensitive credentials here — please share project requirements through /start-a-project or ofclsuvratech@gmail.com.';
+  }
+}

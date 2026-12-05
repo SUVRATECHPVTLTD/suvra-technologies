@@ -36,6 +36,7 @@ const UpdateAssistantConfigBodySchema = z
     sessionWindowSeconds: z.number().int().min(60).max(3600),
     dailyAiBudgetRequests: z.number().int().min(0).max(10_000),
     dailyNeuronBudget: z.number().int().min(0).max(10_000),
+    maxConcurrentAi: z.number().int().min(1).max(20).optional(),
     requestTimeoutMs: z.number().int().min(1_000).max(15_000),
     welcomeMessage: SafeTextField('Welcome message', 10, 1000),
     fallbackMessage: SafeTextField('Fallback message', 10, 1000),
@@ -77,9 +78,10 @@ export function createAdminAssistantRoutes(deps: AdminAssistantRoutesDeps): Hono
       const usageRepo = createAssistantUsageRepository(db);
       const dayBucket = new Date().toISOString().slice(0, 10);
 
-      const [configRow, todayUsage] = await Promise.all([
+      const [configRow, todayUsage, circuitBreaker] = await Promise.all([
         configRepo.getForAdmin(),
         usageRepo.getByDayBucket(dayBucket),
+        usageRepo.getCircuitBreaker(),
       ]);
 
       if (!configRow) {
@@ -102,11 +104,26 @@ export function createAdminAssistantRoutes(deps: AdminAssistantRoutesDeps): Hono
               quotaRejectedCount: 0,
               neuronsEstimated: 0,
               neuronsReserved: 0,
+              neuronsProviderConfirmed: 0,
               aiFailureCount: 0,
               aiTimeoutCount: 0,
               promptInjectionBlockedCount: 0,
+              sensitiveDataBlockedCount: 0,
+              accountingOvershootCount: 0,
               tokensInputEstimated: 0,
               tokensOutputEstimated: 0,
+              updatedAt: new Date().toISOString(),
+            },
+            circuitBreaker: circuitBreaker ?? {
+              id: 'default',
+              state: 'closed',
+              consecutiveFailures: 0,
+              lastFailureCode: null,
+              lastFailureAt: null,
+              openedAt: null,
+              openedUntil: null,
+              halfOpenProbeRequestId: null,
+              overshootTrippedCount: 0,
               updatedAt: new Date().toISOString(),
             },
             runtimeGate: {
@@ -116,6 +133,7 @@ export function createAdminAssistantRoutes(deps: AdminAssistantRoutesDeps): Hono
               hardCaps: {
                 maxDailyRequests: runtimeConfig.assistantMaxDailyRequests,
                 maxDailyNeurons: runtimeConfig.assistantMaxDailyNeurons,
+                maxConcurrentAi: runtimeConfig.assistantMaxConcurrentAi,
                 maxSessionRequests: runtimeConfig.assistantMaxSessionRequests,
                 sessionWindowSeconds: runtimeConfig.assistantSessionWindowSeconds,
                 requestTimeoutMs: runtimeConfig.assistantRequestTimeoutMs,
@@ -165,6 +183,22 @@ export function createAdminAssistantRoutes(deps: AdminAssistantRoutesDeps): Hono
           {
             dailyAiBudgetRequests: [
               `Must be <= ${runtimeConfig.assistantMaxDailyRequests} requests/day.`,
+            ],
+          }
+        );
+      }
+
+      if (
+        body.maxConcurrentAi !== undefined &&
+        body.maxConcurrentAi > runtimeConfig.assistantMaxConcurrentAi
+      ) {
+        throw new ApiError(
+          400,
+          'VALIDATION_ERROR',
+          `maxConcurrentAi cannot exceed configured environment ceiling (${runtimeConfig.assistantMaxConcurrentAi}).`,
+          {
+            maxConcurrentAi: [
+              `Must be <= ${runtimeConfig.assistantMaxConcurrentAi} concurrent AI requests.`,
             ],
           }
         );

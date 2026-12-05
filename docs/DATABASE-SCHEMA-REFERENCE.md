@@ -2,8 +2,8 @@
 
 **Engine**: Cloudflare D1 (Distributed SQLite)  
 **ORM / Schema Layer**: Drizzle ORM (`drizzle-orm/sqlite-core` `0.45.4`)  
-**Migration Baseline**: `0000_friendly_excalibur.sql` + `0001_true_kulan_gath.sql` + `0002_complex_silk_fever.sql` + `0003_funny_big_bertha.sql` + `0004_broad_phil_sheldon.sql`  
-**Phase Status**: **Phase B07 Verified Locally** (`21` tables in Local D1 + Miniflare D1/R2 Test Suite; Remote Cloudflare D1, R2 & Workers AI provisioning remain deferred until founder-authorized cloud cutover).
+**Migration Baseline**: `0000_friendly_excalibur.sql` + `0001_true_kulan_gath.sql` + `0002_complex_silk_fever.sql` + `0003_funny_big_bertha.sql` + `0004_broad_phil_sheldon.sql` + `0005_fearless_tomas.sql`  
+**Phase Status**: **Phase B07 Hardened Locally (`H01`–`H07`)** (`22` tables in Local D1 + Miniflare D1/R2 Test Suite; Remote Cloudflare D1, R2 & Workers AI provisioning remain deferred until founder-authorized cloud cutover).
 
 ---
 
@@ -600,12 +600,15 @@ Three normalized media tables + nullable indexed `media_asset_id` foreign-key li
 
 ---
 
-### 2.12 Phase B07 AI Knowledge, Reservation & Session Tables (`0004_broad_phil_sheldon.sql`)
+### 2.12 Phase B07 AI Knowledge, Reservation, Session & Hardening Tables (`0004` + `0005`)
 
-Four normalized tables complete the `21`-table B07 relational schema without storing any raw chat transcripts:
+Five normalized B07 tables complete the `22`-table hardened relational schema without storing any raw chat transcripts:
 
-- **`ai_knowledge_entries`** (`src/db/schema/aiKnowledgeEntries.ts`): Curated grounded knowledge headers (`id`, unique `slug`, `category` across corporate/founder/pricing/process/security/service, optional `service_slug`, `status`, `is_published`, optimistic `version`, `current_revision_id`, `published_revision_id`, `priority`). Seeded with `20` published verified entries (`6` corporate/policy + `14` services).
-- **`ai_knowledge_revisions`** (`src/db/schema/aiKnowledgeRevisions.ts`): Immutable revision ledger (`title`, `keywords_json`, `summary_en`, optional `summary_hi` & `summary_hinglish`, `internal_route`, `review_status`, `content_hash`, approval/rejection stamps).
-- **`assistant_budget_reservations`** (`src/db/schema/assistantBudgetReservations.ts`): Pre-invocation reservation ledger (`request_id`, `day_bucket`, `provider_mode`, `model_id`, `reserved_requests`, `reserved_neurons`, `status` `'reserved' | 'settled' | 'timed_out' | 'failed' | 'released'`, `actual_neurons`, `failure_code`, token estimates, settled timestamp).
-- **`assistant_session_windows`** (`src/db/schema/assistantSessionWindows.ts`): Hashed sliding-window rate tracker (`session_key_hash` PK, `ai_request_count`, `window_started_at`, `window_expires_at`, `updated_at`), periodically cleaned by bounded retention jobs.
+- **`ai_knowledge_entries`** (`src/db/schema/aiKnowledgeEntries.ts`): Curated grounded knowledge headers (`id`, unique `slug`, `category` across corporate/founder/pricing/process/security/service, optional `service_slug`, source provenance `source_type`/`source_id`/`source_revision_id`/`client_authorization_id`, `status`, `is_published`, optimistic `version`, `current_revision_id`, `published_revision_id`, `priority`). Seeded with `20` published verified entries (`6` corporate/policy + `14` services).
+- **`ai_knowledge_revisions`** (`src/db/schema/aiKnowledgeRevisions.ts`): Immutable revision ledger (`title`, `keywords_json`, `summary_en`, optional `summary_hi` & `summary_hinglish`, `internal_route`, source provenance columns, `review_status`, `content_hash`, approval/rejection stamps).
+- **`assistant_config`** (`0005` extension): Adds `max_concurrent_ai` (`1..10`, default `3`), `failure_breaker_threshold` (`1..50`, default `5`), and `failure_breaker_cooldown_seconds` (`30..3600`, default `300`).
+- **`assistant_budget_reservations`** (`src/db/schema/assistantBudgetReservations.ts`): Pre-invocation reservation & active concurrency lease ledger (`request_id`, `day_bucket`, `provider_mode`, `model_id`, `reserved_requests`, `reserved_neurons`, `status` `'reserved' | 'settled' | 'timed_out' | 'failed' | 'released'`, `lease_expires_at`, `settled_status`, `provider_confirmed_tokens`, `overshoot_neurons`, `actual_neurons`, `failure_code`, token estimates, settled timestamp).
+- **`assistant_session_windows`** (`src/db/schema/assistantSessionWindows.ts`): Server-bound hashed sliding-window rate tracker (`session_key_hash` PK, `ai_request_count`, `window_started_at`, `window_expires_at`, `updated_at`), periodically cleaned by bounded retention jobs.
+- **`assistant_circuit_breaker`** (`src/db/schema/assistantCircuitBreaker.ts`, added in `0005_fearless_tomas.sql`): Singleton (`id = 'default'`) persistent D1 circuit breaker tracking `state` (`'closed' | 'open'`), `consecutive_failures`, `consecutive_overshoots`, `total_overshoot_neurons`, `opened_at`, `open_until`, `last_reason_code`, and `updated_at`.
+
 

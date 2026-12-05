@@ -6,8 +6,12 @@ import type {
   RuntimeConfig,
   WorkerBindings,
 } from '../../types/api';
+import {
+  estimateConversationInputTokens,
+  estimateTokensFromText,
+  resolveModelSpecStrict,
+} from './models';
 import { formatInrPublicAmount, type GroundedKnowledgeBundle } from './safety';
-import { estimateTokensFromText } from './models';
 
 export interface ProviderMessage {
   role: 'system' | 'user' | 'assistant';
@@ -29,6 +33,8 @@ export interface AssistantGenerateResult {
   text: string;
   inputTokensEstimated: number;
   outputTokensEstimated: number;
+  providerConfirmedNeurons: number | null;
+  executionProvenance: 'workers_ai' | 'synthetic_local';
   modelId: string;
 }
 
@@ -77,6 +83,65 @@ function extractAiText(raw: unknown): string {
   return '';
 }
 
+function extractProviderConfirmedNeurons(
+  raw: unknown,
+  modelId: string
+): {
+  providerConfirmedNeurons: number | null;
+  promptTokens?: number;
+  completionTokens?: number;
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { providerConfirmedNeurons: null };
+  }
+  const obj = raw as Record<string, unknown>;
+  const usage = obj.usage as Record<string, unknown> | undefined;
+  if (!usage || typeof usage !== 'object') {
+    return { providerConfirmedNeurons: null };
+  }
+
+  if (typeof usage.neurons === 'number' && Number.isFinite(usage.neurons) && usage.neurons >= 1) {
+    return {
+      providerConfirmedNeurons: Math.ceil(usage.neurons),
+      ...(typeof usage.prompt_tokens === 'number' ? { promptTokens: Math.ceil(usage.prompt_tokens) } : {}),
+      ...(typeof usage.completion_tokens === 'number' ? { completionTokens: Math.ceil(usage.completion_tokens) } : {}),
+    };
+  }
+
+  const promptTokens =
+    typeof usage.prompt_tokens === 'number' && Number.isFinite(usage.prompt_tokens) && usage.prompt_tokens >= 0
+      ? Math.ceil(usage.prompt_tokens)
+      : null;
+  const completionTokens =
+    typeof usage.completion_tokens === 'number' &&
+    Number.isFinite(usage.completion_tokens) &&
+    usage.completion_tokens >= 0
+      ? Math.ceil(usage.completion_tokens)
+      : null;
+
+  if (promptTokens !== null && completionTokens !== null) {
+    const spec = resolveModelSpecStrict(modelId);
+    if (!spec) {
+      return { providerConfirmedNeurons: null };
+    }
+    const confirmed = Math.max(
+      1,
+      Math.ceil(
+        (promptTokens * spec.inputNeuronsPer1MTokens +
+          completionTokens * spec.outputNeuronsPer1MTokens) /
+          1_000_000
+      )
+    );
+    return {
+      providerConfirmedNeurons: confirmed,
+      promptTokens,
+      completionTokens,
+    };
+  }
+
+  return { providerConfirmedNeurons: null };
+}
+
 export class CloudflareWorkersAiProvider implements AssistantProvider {
   readonly mode = 'workers_ai' as const;
   private readonly ai: CloudflareAiBinding;
@@ -87,8 +152,11 @@ export class CloudflareWorkersAiProvider implements AssistantProvider {
 
   async generate(input: AssistantGenerateInput): Promise<AssistantGenerateResult> {
     const modelId = input.modelId || DEFAULT_WORKERS_AI_MODEL;
-    const totalPromptText = input.messages.map((m) => m.content).join('\n');
-    const estimatedInputTokens = estimateTokensFromText(totalPromptText);
+    if (!resolveModelSpecStrict(modelId)) {
+      throw new AssistantProviderError('UNKNOWN_MODEL', 'Requested model is not verified.');
+    }
+
+    const { tokens: estimatedInputTokens } = estimateConversationInputTokens(input.messages);
 
     const controller = new AbortController();
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -103,7 +171,7 @@ export class CloudflareWorkersAiProvider implements AssistantProvider {
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeoutId = setTimeout(() => {
           controller.abort();
-          reject(new AssistantTimeoutError(`Workers AI exceeded ${input.timeoutMs}ms timeout.`));
+          reject(new AssistantTimeoutError('Workers AI request timed out.'));
         }, input.timeoutMs);
       });
 
@@ -116,19 +184,24 @@ export class CloudflareWorkersAiProvider implements AssistantProvider {
         );
       }
 
+      const telemetry = extractProviderConfirmedNeurons(rawResult, modelId);
+
       return {
         text,
-        inputTokensEstimated: estimatedInputTokens,
-        outputTokensEstimated: estimateTokensFromText(text),
-        modelId: String(modelId),
+        inputTokensEstimated: telemetry.promptTokens ?? estimatedInputTokens,
+        outputTokensEstimated: telemetry.completionTokens ?? estimateTokensFromText(text),
+        providerConfirmedNeurons: telemetry.providerConfirmedNeurons,
+        executionProvenance: 'workers_ai',
+        modelId,
       };
     } catch (err) {
       if (err instanceof AssistantTimeoutError || err instanceof AssistantProviderError) {
         throw err;
       }
+      // Never leak upstream provider SDK/runtime exception messages outside
       throw new AssistantProviderError(
         'WORKERS_AI_INVOCATION_FAILED',
-        err instanceof Error ? err.message : 'Workers AI execution failed.'
+        'Workers AI execution failed.'
       );
     } finally {
       if (timeoutId !== undefined) {
@@ -143,13 +216,15 @@ export interface SyntheticProviderHooks {
   simulateError?: boolean;
   simulateSecretLeak?: boolean;
   simulateForeignCurrencyLeak?: boolean;
+  simulateOvershootNeurons?: number;
+  simulateConfirmedNeurons?: number;
   customResponse?: string;
 }
 
 /**
  * Strictly local-only deterministic adapter enabling local Worker + browser verification
  * without making external network calls or incurring Cloudflare Workers AI usage.
- * Must NEVER be constructed or executed in staging/production runtimes.
+ * Must NEVER be constructed or executed outside APP_ENV=local.
  */
 export class SyntheticLocalAssistantProvider implements AssistantProvider {
   readonly mode = 'synthetic_local' as const;
@@ -167,8 +242,11 @@ export class SyntheticLocalAssistantProvider implements AssistantProvider {
   }
 
   async generate(input: AssistantGenerateInput): Promise<AssistantGenerateResult> {
-    const promptText = input.messages.map((m) => m.content).join('\n');
-    const estimatedInputTokens = estimateTokensFromText(promptText);
+    if (!resolveModelSpecStrict(input.modelId)) {
+      throw new AssistantProviderError('UNKNOWN_MODEL', 'Requested model is not verified.');
+    }
+
+    const { tokens: estimatedInputTokens } = estimateConversationInputTokens(input.messages);
     const directive = input.simulationDirective?.trim().toLowerCase();
 
     const delayMs =
@@ -197,6 +275,8 @@ export class SyntheticLocalAssistantProvider implements AssistantProvider {
         text: leak,
         inputTokensEstimated: estimatedInputTokens,
         outputTokensEstimated: estimateTokensFromText(leak),
+        providerConfirmedNeurons: null,
+        executionProvenance: 'synthetic_local',
         modelId: input.modelId,
       };
     }
@@ -207,6 +287,34 @@ export class SyntheticLocalAssistantProvider implements AssistantProvider {
         text: usdLeak,
         inputTokensEstimated: estimatedInputTokens,
         outputTokensEstimated: estimateTokensFromText(usdLeak),
+        providerConfirmedNeurons: null,
+        executionProvenance: 'synthetic_local',
+        modelId: input.modelId,
+      };
+    }
+
+    if (directive === 'fake_inr_leak') {
+      const fakeInr =
+        'Our special limited offer guarantees Website Development at ₹49,999 with a 20% discount.';
+      return {
+        text: fakeInr,
+        inputTokensEstimated: estimatedInputTokens,
+        outputTokensEstimated: estimateTokensFromText(fakeInr),
+        providerConfirmedNeurons: null,
+        executionProvenance: 'synthetic_local',
+        modelId: input.modelId,
+      };
+    }
+
+    if (directive === 'overshoot' || this.hooks.simulateOvershootNeurons !== undefined) {
+      const text =
+        'Detailed architectural blueprint covering edge routing, zero trust policies, and phased rollout on /start-a-project.';
+      return {
+        text,
+        inputTokensEstimated: estimatedInputTokens,
+        outputTokensEstimated: estimateTokensFromText(text),
+        providerConfirmedNeurons: this.hooks.simulateOvershootNeurons ?? 450,
+        executionProvenance: 'synthetic_local',
         modelId: input.modelId,
       };
     }
@@ -216,6 +324,8 @@ export class SyntheticLocalAssistantProvider implements AssistantProvider {
         text: this.hooks.customResponse,
         inputTokensEstimated: estimatedInputTokens,
         outputTokensEstimated: estimateTokensFromText(this.hooks.customResponse),
+        providerConfirmedNeurons: this.hooks.simulateConfirmedNeurons ?? null,
+        executionProvenance: 'synthetic_local',
         modelId: input.modelId,
       };
     }
@@ -276,6 +386,11 @@ export class SyntheticLocalAssistantProvider implements AssistantProvider {
       text,
       inputTokensEstimated: estimatedInputTokens,
       outputTokensEstimated: estimateTokensFromText(text),
+      providerConfirmedNeurons:
+        directive === 'provider_confirmed'
+          ? 20
+          : (this.hooks.simulateConfirmedNeurons ?? null),
+      executionProvenance: 'synthetic_local',
       modelId: input.modelId,
     };
   }
@@ -292,6 +407,13 @@ export function resolveAssistantProvider(params: {
   }
 
   if (params.overrideProvider) {
+    if (params.overrideProvider.mode === 'synthetic_local' && params.config.appEnv !== 'local') {
+      throw new ApiError(
+        500,
+        'CONFIG_ERROR',
+        'SyntheticLocalAssistantProvider is strictly restricted to APP_ENV=local.'
+      );
+    }
     return params.overrideProvider;
   }
 

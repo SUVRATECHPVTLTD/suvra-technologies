@@ -29,6 +29,9 @@ jobs:
       - name: Frontend TypeScript typecheck
         run: bun run lint
 
+      - name: Frontend Assistant & security unit tests
+        run: bun test src/__tests__
+
       - name: Production Vite build
         run: bun run build
 
@@ -46,7 +49,7 @@ jobs:
             echo "ERROR: Backend-only configuration identifier leaked into frontend JS bundle!"
             exit 1
           fi
-          if grep -rnE "VITE_ENABLE_CMS_API=\"true\"|VITE_ENABLE_PRICING_API=\"true\"|VITE_ENABLE_ENQUIRY_API=\"true\"|VITE_ENABLE_MEDIA_API=\"true\"" .env.example; then
+          if grep -rnE "VITE_ENABLE_CMS_API=\"true\"|VITE_ENABLE_PRICING_API=\"true\"|VITE_ENABLE_ENQUIRY_API=\"true\"|VITE_ENABLE_MEDIA_API=\"true\"|VITE_ENABLE_ASSISTANT_AI=\"true\"" .env.example; then
             echo "ERROR: Activation flag must default to false in .env.example!"
             exit 1
           fi
@@ -89,6 +92,13 @@ jobs:
             exit 1
           fi
 
+      - name: Verify default disabled AI flags in wrangler.jsonc
+        run: |
+          if grep -rnE '"ENABLE_ASSISTANT_AI"\s*:\s*"true"|"ASSISTANT_PROVIDER_MODE"\s*:\s*"(workers_ai|synthetic_local)"' workers/suvra-api/wrangler.jsonc; then
+            echo "ERROR: Assistant AI must remain disabled by default in wrangler.jsonc!"
+            exit 1
+          fi
+
       - name: Install Worker dependencies
         run: bun install --cwd workers/suvra-api --frozen-lockfile
 
@@ -98,21 +108,28 @@ jobs:
       - name: Worker TypeScript typecheck
         run: bun run --cwd workers/suvra-api typecheck
 
-      - name: Verify local D1 migrations (0000-0003) apply cleanly and idempotently
+      - name: Verify local D1 migrations (0000-0005) apply cleanly and idempotently
         run: |
           bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
           bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
 
-      - name: Verify local D1 baseline seed script is repeatable
+      - name: Verify local D1 baseline seed script is repeatable and AI kill-switch defaults OFF
         run: |
           bun run --cwd workers/suvra-api db:seed:local
           bun run --cwd workers/suvra-api db:seed:local
+          KILL_FLAG=$(bun x --cwd workers/suvra-api wrangler d1 execute DB --local --json --command "SELECT ai_backend_enabled FROM assistant_config WHERE id='default';" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.[0]?.results?.[0]?.ai_backend_enabled ?? 'MISSING');")
+          if [ "$KILL_FLAG" != "0" ]; then
+            echo "ERROR: Expected assistant_config.ai_backend_enabled = 0, got $KILL_FLAG"
+            exit 1
+          fi
 
-      - name: Run Worker B01-B06 security, D1, enquiry, CMS, pricing & R2 media tests
+      - name: Run Worker B01-B07 security, D1, enquiry, CMS, pricing, R2 media & AI tests
         run: bun run --cwd workers/suvra-api test
 
-      - name: Run dedicated B05 and B06 confidentiality, R2 quarantine, and workflow checks
-        run: bun run --cwd workers/suvra-api test tests/b05-pricing.test.ts tests/b05-cms.test.ts tests/b05-security-transactions.test.ts tests/b06-storage.test.ts tests/b06-validation-quarantine.test.ts tests/b06-auth-download.test.ts tests/b06-cms-lifecycle.test.ts
+      - name: Run dedicated B05, B06 & B07 confidentiality, R2 quarantine, budget & hardening checks
+        run: |
+          bun run --cwd workers/suvra-api test tests/b05-pricing.test.ts tests/b05-cms.test.ts tests/b05-security-transactions.test.ts tests/b06-storage.test.ts tests/b06-validation-quarantine.test.ts tests/b06-auth-download.test.ts tests/b06-cms-lifecycle.test.ts
+          bun run --cwd workers/suvra-api test tests/b07-assistant-chat.test.ts tests/b07-assistant-budgets-killswitch.test.ts tests/b07-assistant-admin-knowledge.test.ts tests/b07-assistant-hardening.test.ts
 
       - name: Audit Worker production runtime dependencies (strict) and report dev advisories
         run: |

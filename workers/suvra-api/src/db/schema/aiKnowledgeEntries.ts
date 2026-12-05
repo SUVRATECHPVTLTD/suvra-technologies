@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { adminIdentities } from './adminIdentities';
+import { clientAuthorizations } from './clientAuthorizations';
 
 export const aiKnowledgeEntries = sqliteTable(
   'ai_knowledge_entries',
@@ -15,6 +16,12 @@ export const aiKnowledgeEntries = sqliteTable(
     summaryHinglish: text('summary_hinglish'),
     keywordsJson: text('keywords_json').notNull().default('[]'),
     internalRoute: text('internal_route'),
+    sourceType: text('source_type').notNull().default('curated'),
+    sourceId: text('source_id'),
+    sourceRevisionId: text('source_revision_id'),
+    clientAuthorizationId: text('client_authorization_id').references(() => clientAuthorizations.id, {
+      onDelete: 'set null',
+    }),
     status: text('status').notNull().default('draft'),
     version: integer('version').notNull().default(1),
     currentRevisionId: text('current_revision_id'),
@@ -37,7 +44,12 @@ export const aiKnowledgeEntries = sqliteTable(
     uniqueIndex('uq_ai_knowledge_slug').on(table.slug),
     index('idx_ai_knowledge_status_cat').on(table.status, table.category),
     index('idx_ai_knowledge_service').on(table.serviceSlug),
+    index('idx_ai_knowledge_source').on(table.sourceType, table.sourceId),
     check('chk_ai_kb_slug_len', sql`length(${table.slug}) BETWEEN 3 AND 120`),
+    check(
+      'chk_ai_kb_source_type',
+      sql`${table.sourceType} IN ('curated', 'cms_article', 'cms_case_study', 'client_authorization')`
+    ),
     check(
       'chk_ai_kb_category',
       sql`${table.category} IN (

@@ -1,8 +1,9 @@
 import { desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { SuvraDatabase } from '../client';
-import { assistantUsageLogs } from '../schema';
-import type { AssistantUsageLogRow } from '../types';
+import { ASSISTANT_SINGLETON_ID } from '../constants';
+import { assistantCircuitBreaker, assistantUsageLogs } from '../schema';
+import type { AssistantCircuitBreakerRow, AssistantUsageLogRow } from '../types';
 
 const IncrementAssistantUsageSchema = z
   .object({
@@ -12,9 +13,12 @@ const IncrementAssistantUsageSchema = z
     quotaRejectedDelta: z.number().int().min(0).max(1000).default(0),
     neuronsEstimatedDelta: z.number().int().min(0).max(100_000).default(0),
     neuronsReservedDelta: z.number().int().min(0).max(100_000).default(0),
+    neuronsProviderConfirmedDelta: z.number().int().min(0).max(100_000).default(0),
     aiFailureDelta: z.number().int().min(0).max(1000).default(0),
     aiTimeoutDelta: z.number().int().min(0).max(1000).default(0),
     promptInjectionBlockedDelta: z.number().int().min(0).max(1000).default(0),
+    sensitiveDataBlockedDelta: z.number().int().min(0).max(1000).default(0),
+    accountingOvershootDelta: z.number().int().min(0).max(1000).default(0),
     tokensInputEstimatedDelta: z.number().int().min(0).max(500_000).default(0),
     tokensOutputEstimatedDelta: z.number().int().min(0).max(500_000).default(0),
   })
@@ -29,6 +33,16 @@ export function createAssistantUsageRepository(db: SuvraDatabase) {
         .select()
         .from(assistantUsageLogs)
         .where(eq(assistantUsageLogs.dayBucket, dayBucket))
+        .limit(1);
+
+      return row ?? null;
+    },
+
+    async getCircuitBreaker(): Promise<AssistantCircuitBreakerRow | null> {
+      const [row] = await db
+        .select()
+        .from(assistantCircuitBreaker)
+        .where(eq(assistantCircuitBreaker.id, ASSISTANT_SINGLETON_ID))
         .limit(1);
 
       return row ?? null;
@@ -53,9 +67,12 @@ export function createAssistantUsageRepository(db: SuvraDatabase) {
           quotaRejectedCount: input.quotaRejectedDelta,
           neuronsEstimated: input.neuronsEstimatedDelta,
           neuronsReserved: input.neuronsReservedDelta,
+          neuronsProviderConfirmed: input.neuronsProviderConfirmedDelta,
           aiFailureCount: input.aiFailureDelta,
           aiTimeoutCount: input.aiTimeoutDelta,
           promptInjectionBlockedCount: input.promptInjectionBlockedDelta,
+          sensitiveDataBlockedCount: input.sensitiveDataBlockedDelta,
+          accountingOvershootCount: input.accountingOvershootDelta,
           tokensInputEstimated: input.tokensInputEstimatedDelta,
           tokensOutputEstimated: input.tokensOutputEstimatedDelta,
           updatedAt: nowIso,
@@ -68,9 +85,12 @@ export function createAssistantUsageRepository(db: SuvraDatabase) {
             quotaRejectedCount: sql`${assistantUsageLogs.quotaRejectedCount} + ${input.quotaRejectedDelta}`,
             neuronsEstimated: sql`${assistantUsageLogs.neuronsEstimated} + ${input.neuronsEstimatedDelta}`,
             neuronsReserved: sql`${assistantUsageLogs.neuronsReserved} + ${input.neuronsReservedDelta}`,
+            neuronsProviderConfirmed: sql`${assistantUsageLogs.neuronsProviderConfirmed} + ${input.neuronsProviderConfirmedDelta}`,
             aiFailureCount: sql`${assistantUsageLogs.aiFailureCount} + ${input.aiFailureDelta}`,
             aiTimeoutCount: sql`${assistantUsageLogs.aiTimeoutCount} + ${input.aiTimeoutDelta}`,
             promptInjectionBlockedCount: sql`${assistantUsageLogs.promptInjectionBlockedCount} + ${input.promptInjectionBlockedDelta}`,
+            sensitiveDataBlockedCount: sql`${assistantUsageLogs.sensitiveDataBlockedCount} + ${input.sensitiveDataBlockedDelta}`,
+            accountingOvershootCount: sql`${assistantUsageLogs.accountingOvershootCount} + ${input.accountingOvershootDelta}`,
             tokensInputEstimated: sql`${assistantUsageLogs.tokensInputEstimated} + ${input.tokensInputEstimatedDelta}`,
             tokensOutputEstimated: sql`${assistantUsageLogs.tokensOutputEstimated} + ${input.tokensOutputEstimatedDelta}`,
             updatedAt: nowIso,

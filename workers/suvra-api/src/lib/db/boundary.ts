@@ -26,6 +26,11 @@ const REQUIRED_CORE_TABLES = [
   'audit_logs',
   'assistant_config',
   'assistant_usage_logs',
+  'assistant_budget_reservations',
+  'assistant_session_windows',
+  'assistant_circuit_breaker',
+  'ai_knowledge_entries',
+  'ai_knowledge_revisions',
 ] as const;
 
 export function isValidD1DatabaseBinding(candidate: unknown): candidate is D1Database {

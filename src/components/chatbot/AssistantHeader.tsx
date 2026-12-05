@@ -2,7 +2,10 @@ import { RotateCcw, X } from 'lucide-react';
 import { ASSISTANT_CONFIG } from '../../config/assistant';
 import { BRAND_ASSETS } from '../../config/site';
 
-import type { AssistantAvailability } from '../../types/assistant';
+import type {
+  AssistantAvailability,
+  AssistantExecutionProvenance,
+} from '../../types/assistant';
 
 interface AssistantHeaderProps {
   onReset: () => void;
@@ -10,6 +13,33 @@ interface AssistantHeaderProps {
   canReset: boolean;
   aiQuotaExhausted: boolean;
   availability?: AssistantAvailability;
+  executionProvenance?: AssistantExecutionProvenance;
+}
+
+export function resolveAssistantHeaderModeLabel(params: {
+  aiBackendEnabled: boolean;
+  aiQuotaExhausted: boolean;
+  availability?: AssistantAvailability;
+  executionProvenance?: AssistantExecutionProvenance;
+}): string {
+  if (!params.aiBackendEnabled || params.aiQuotaExhausted || params.availability === 'quota_exhausted') {
+    return 'Quick Answers';
+  }
+  if (params.executionProvenance === 'workers_ai') {
+    return 'Workers AI';
+  }
+  if (params.executionProvenance === 'synthetic_local') {
+    return 'Local AI Simulation';
+  }
+  if (
+    params.executionProvenance === 'server_faq' ||
+    params.executionProvenance === 'fallback' ||
+    params.availability === 'faq_only'
+  ) {
+    return 'Quick Answers';
+  }
+  // Initial enabled state before first server-confirmed execution provenance
+  return 'AI + FAQ Ready';
 }
 
 export function AssistantHeader({
@@ -18,11 +48,14 @@ export function AssistantHeader({
   canReset,
   aiQuotaExhausted,
   availability,
+  executionProvenance,
 }: AssistantHeaderProps) {
-  const modeLabel =
-    aiQuotaExhausted || !ASSISTANT_CONFIG.aiBackendEnabled || availability === 'faq_only'
-      ? 'Quick Answers'
-      : 'Workers AI';
+  const modeLabel = resolveAssistantHeaderModeLabel({
+    aiBackendEnabled: ASSISTANT_CONFIG.aiBackendEnabled,
+    aiQuotaExhausted,
+    availability,
+    executionProvenance,
+  });
 
   return (
     <div className="px-4 py-3.5 bg-[#071426] text-white border-b border-slate-800 flex items-center justify-between gap-2.5 shrink-0">
@@ -42,7 +75,7 @@ export function AssistantHeader({
           </h2>
           <p className="text-[11px] text-[#06B6D4] leading-tight mt-0.5">
             {ASSISTANT_CONFIG.supportingLabel}{' '}
-            <span className="text-slate-300" aria-label={`Mode: ${ASSISTANT_CONFIG.modeDisplayLabel}`}>
+            <span className="text-slate-300" aria-label={`Mode: ${modeLabel}`}>
               · {modeLabel}
             </span>
           </p>

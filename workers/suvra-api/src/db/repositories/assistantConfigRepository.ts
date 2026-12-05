@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { buildConditionalAuditInsertStatement, type AuditActorContext } from '../../lib/cms/publicationService';
 import type { SuvraDatabase } from '../client';
 import {
+  ASSISTANT_DEFAULT_MAX_CONCURRENT_AI,
   ASSISTANT_DEFAULT_MAX_NEURONS_PER_DAY,
   ASSISTANT_SINGLETON_ID,
   DEFAULT_WORKERS_AI_MODEL,
@@ -25,6 +26,7 @@ const UpdateAssistantConfigSchema = z
     sessionWindowSeconds: z.number().int().min(60).max(3600),
     dailyAiBudgetRequests: z.number().int().min(0).max(10_000),
     dailyNeuronBudget: z.number().int().min(0).max(10_000),
+    maxConcurrentAi: z.number().int().min(1).max(20).optional(),
     requestTimeoutMs: z.number().int().min(1_000).max(15_000),
     welcomeMessage: z.string().trim().min(10).max(1000),
     fallbackMessage: z.string().trim().min(10).max(1000),
@@ -97,6 +99,9 @@ export function createAssistantConfigRepository(db: SuvraDatabase, d1?: D1Databa
         };
       }
 
+      const effectiveMaxConcurrent =
+        input.maxConcurrentAi ?? current.maxConcurrentAi ?? ASSISTANT_DEFAULT_MAX_CONCURRENT_AI;
+
       if (d1) {
         const updateStmt = d1
           .prepare(
@@ -111,6 +116,7 @@ export function createAssistantConfigRepository(db: SuvraDatabase, d1?: D1Databa
                  session_window_seconds = ?,
                  daily_ai_budget_requests = ?,
                  daily_neuron_budget = ?,
+                 max_concurrent_ai = ?,
                  request_timeout_ms = ?,
                  welcome_message = ?,
                  fallback_message = ?,
@@ -131,6 +137,7 @@ export function createAssistantConfigRepository(db: SuvraDatabase, d1?: D1Databa
             input.sessionWindowSeconds,
             input.dailyAiBudgetRequests,
             input.dailyNeuronBudget,
+            effectiveMaxConcurrent,
             input.requestTimeoutMs,
             input.welcomeMessage,
             input.fallbackMessage,
@@ -155,6 +162,7 @@ export function createAssistantConfigRepository(db: SuvraDatabase, d1?: D1Databa
               activeModelId: input.activeModelId,
               dailyAiBudgetRequests: input.dailyAiBudgetRequests,
               dailyNeuronBudget: input.dailyNeuronBudget,
+              maxConcurrentAi: effectiveMaxConcurrent,
               maxSessionAiRequests: input.maxSessionAiRequests,
               newVersion: input.expectedVersion + 1,
             },
@@ -188,6 +196,7 @@ export function createAssistantConfigRepository(db: SuvraDatabase, d1?: D1Databa
           sessionWindowSeconds: input.sessionWindowSeconds,
           dailyAiBudgetRequests: input.dailyAiBudgetRequests,
           dailyNeuronBudget: input.dailyNeuronBudget ?? ASSISTANT_DEFAULT_MAX_NEURONS_PER_DAY,
+          maxConcurrentAi: effectiveMaxConcurrent,
           requestTimeoutMs: input.requestTimeoutMs,
           welcomeMessage: input.welcomeMessage,
           fallbackMessage: input.fallbackMessage,

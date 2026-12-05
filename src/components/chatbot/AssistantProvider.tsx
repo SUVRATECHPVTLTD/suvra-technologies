@@ -13,6 +13,7 @@ import { ASSISTANT_CONFIG } from '../../config/assistant';
 import { sendAssistantQuery } from '../../services/assistantClient';
 import type {
   AssistantAvailability,
+  AssistantExecutionProvenance,
   ChatContextTurn,
   ChatMessageItem,
 } from '../../types/assistant';
@@ -25,12 +26,15 @@ interface AssistantContextValue {
   sessionAiCount: number;
   aiQuotaExhausted: boolean;
   availability: AssistantAvailability;
+  executionProvenance: AssistantExecutionProvenance | undefined;
   launcherRef: RefObject<HTMLButtonElement | null>;
   openAssistant: () => void;
   closeAssistant: (restoreFocus?: boolean) => void;
   toggleAssistant: () => void;
   sendMessage: (text: string) => Promise<void>;
   resetConversation: () => void;
+  setTurnstileToken: (token: string | null) => void;
+  onTurnstileUsedCallbackRef: RefObject<(() => void) | null>;
 }
 
 const AssistantContext = createContext<AssistantContextValue | null>(null);
@@ -55,12 +59,23 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [availability, setAvailability] = useState<AssistantAvailability>(
     ASSISTANT_CONFIG.aiBackendEnabled ? 'ai_available' : 'faq_only'
   );
+  const [executionProvenance, setExecutionProvenance] = useState<
+    AssistantExecutionProvenance | undefined
+  >(undefined);
   const [conversationId, setConversationId] = useState(
     () => `conv-${Math.random().toString(36).slice(2, 9)}`
   );
 
   const launcherRef = useRef<HTMLButtonElement | null>(null);
   const inFlightTextRef = useRef<string | null>(null);
+  const conversationEpochRef = useRef(0);
+  const cooldownUntilRef = useRef(0);
+  const turnstileTokenRef = useRef<string | null>(null);
+  const onTurnstileUsedCallbackRef = useRef<(() => void) | null>(null);
+
+  const setTurnstileToken = useCallback((token: string | null) => {
+    turnstileTokenRef.current = token;
+  }, []);
 
   const openAssistant = useCallback(() => {
     setIsOpen(true);
@@ -88,9 +103,12 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const resetConversation = useCallback(() => {
+    conversationEpochRef.current += 1;
     inFlightTextRef.current = null;
     setIsSending(false);
     setMessages([createWelcomeMessage()]);
+    // Intentionally preserve sessionAiCount, aiQuotaExhausted, and cooldownUntilRef across conversation resets
+    setExecutionProvenance(undefined);
     setConversationId(`conv-${Math.random().toString(36).slice(2, 9)}`);
   }, []);
 
@@ -100,6 +118,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       if (!trimmed || isSending) return;
       if (inFlightTextRef.current === trimmed) return;
 
+      const requestEpoch = conversationEpochRef.current;
       inFlightTextRef.current = trimmed;
       const userMsg: ChatMessageItem = {
         id: `usr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -115,8 +134,13 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       setMessages((prev) => [...prev, userMsg]);
       setIsSending(true);
 
+      const consumedTurnstileToken = turnstileTokenRef.current ?? undefined;
+      if (consumedTurnstileToken) {
+        turnstileTokenRef.current = null;
+        onTurnstileUsedCallbackRef.current?.();
+      }
+
       try {
-        // Brief natural delay in FAQ mode so UI transition feels responsive without blocking
         if (!ASSISTANT_CONFIG.aiBackendEnabled) {
           await new Promise((resolve) => setTimeout(resolve, 140));
         }
@@ -128,16 +152,30 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
           recentTurns,
           sessionAiCount,
           aiQuotaExhausted,
+          cooldownUntilMs: cooldownUntilRef.current,
+          ...(consumedTurnstileToken ? { turnstileToken: consumedTurnstileToken } : {}),
         });
 
+        // Always update budget/quota/cooldown state for consumed server AI turns
         if (result.usedRemoteAi) {
           setSessionAiCount((c) => c + 1);
         }
         if (result.markQuotaExhausted) {
           setAiQuotaExhausted(true);
         }
+        if (result.cooldownUntilMs) {
+          cooldownUntilRef.current = Math.max(cooldownUntilRef.current, result.cooldownUntilMs);
+        }
         if (result.response.availability) {
           setAvailability(result.response.availability);
+        }
+        if (result.response.executionProvenance) {
+          setExecutionProvenance(result.response.executionProvenance);
+        }
+
+        // Discard stale response message if conversation was reset while request was in flight
+        if (conversationEpochRef.current !== requestEpoch) {
+          return;
         }
 
         const assistantMsg: ChatMessageItem = {
@@ -151,8 +189,10 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
 
         setMessages((prev) => [...prev, assistantMsg]);
       } finally {
-        inFlightTextRef.current = null;
-        setIsSending(false);
+        if (conversationEpochRef.current === requestEpoch) {
+          inFlightTextRef.current = null;
+          setIsSending(false);
+        }
       }
     },
     [aiQuotaExhausted, conversationId, isSending, messages, pathname, sessionAiCount]
@@ -172,17 +212,21 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       sessionAiCount,
       aiQuotaExhausted,
       availability,
+      executionProvenance,
       launcherRef,
       openAssistant,
       closeAssistant,
       toggleAssistant,
       sendMessage,
       resetConversation,
+      setTurnstileToken,
+      onTurnstileUsedCallbackRef,
     }),
     [
       aiQuotaExhausted,
       availability,
       closeAssistant,
+      executionProvenance,
       hasUserInteracted,
       isOpen,
       isSending,
@@ -191,6 +235,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       resetConversation,
       sendMessage,
       sessionAiCount,
+      setTurnstileToken,
       toggleAssistant,
     ]
   );

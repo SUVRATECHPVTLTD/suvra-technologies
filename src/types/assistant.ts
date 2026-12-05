@@ -4,6 +4,12 @@ export type AssistantLanguage = 'en' | 'hi' | 'hinglish';
 
 export type AssistantAvailability = 'faq_only' | 'ai_available' | 'quota_exhausted';
 
+export type AssistantExecutionProvenance =
+  | 'server_faq'
+  | 'synthetic_local'
+  | 'workers_ai'
+  | 'fallback';
+
 export interface AssistantAction {
   label: string;
   type: 'route' | 'whatsapp' | 'start_project' | 'reset';
@@ -37,6 +43,7 @@ export interface ChatApiRequest {
 export interface ChatApiResponse {
   message: string;
   mode: AssistantMode;
+  executionProvenance?: AssistantExecutionProvenance;
   requestId: string;
   suggestedActions: AssistantAction[];
   availability: AssistantAvailability;

@@ -96,6 +96,7 @@ async function purgeExpiredAssistantBudgetReservations(
           'timed_out',
           'failed',
           'released',
+          'expired_reclaimed',
         ]),
         lte(assistantBudgetReservations.createdAt, cutoffIso)
       )
@@ -223,6 +224,7 @@ export async function runBoundedRetentionCleanup(
               'timed_out',
               'failed',
               'released',
+              'expired_reclaimed',
             ]),
             lte(assistantBudgetReservations.createdAt, assistantReservationCutoffIso)
           )

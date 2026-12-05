@@ -34,6 +34,7 @@ function getIsolateFallbackMediaSecret(): string {
 const DEFAULT_ASSISTANT_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
 const DEFAULT_ASSISTANT_MAX_DAILY_REQUESTS = 500;
 const DEFAULT_ASSISTANT_MAX_DAILY_NEURONS = 8_000;
+const DEFAULT_ASSISTANT_MAX_CONCURRENT_AI = 5;
 const DEFAULT_ASSISTANT_MAX_SESSION_REQUESTS = 10;
 const DEFAULT_ASSISTANT_SESSION_WINDOW_SECONDS = 600;
 const DEFAULT_ASSISTANT_REQUEST_TIMEOUT_MS = 12_000;
@@ -52,6 +53,7 @@ const RawEnvSchema = z.object({
   ASSISTANT_AI_MODEL: z.string().trim().min(1).max(160).optional(),
   ASSISTANT_MAX_DAILY_REQUESTS: z.string().optional(),
   ASSISTANT_MAX_DAILY_NEURONS: z.string().optional(),
+  ASSISTANT_MAX_CONCURRENT_AI: z.string().optional(),
   ASSISTANT_MAX_SESSION_REQUESTS: z.string().optional(),
   ASSISTANT_SESSION_WINDOW_SECONDS: z.string().optional(),
   ASSISTANT_REQUEST_TIMEOUT_MS: z.string().optional(),
@@ -300,6 +302,7 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     ASSISTANT_AI_MODEL: bindings.ASSISTANT_AI_MODEL,
     ASSISTANT_MAX_DAILY_REQUESTS: bindings.ASSISTANT_MAX_DAILY_REQUESTS,
     ASSISTANT_MAX_DAILY_NEURONS: bindings.ASSISTANT_MAX_DAILY_NEURONS,
+    ASSISTANT_MAX_CONCURRENT_AI: bindings.ASSISTANT_MAX_CONCURRENT_AI,
     ASSISTANT_MAX_SESSION_REQUESTS: bindings.ASSISTANT_MAX_SESSION_REQUESTS,
     ASSISTANT_SESSION_WINDOW_SECONDS: bindings.ASSISTANT_SESSION_WINDOW_SECONDS,
     ASSISTANT_REQUEST_TIMEOUT_MS: bindings.ASSISTANT_REQUEST_TIMEOUT_MS,
@@ -385,6 +388,13 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     100,
     9_500,
     'assistant max daily neurons'
+  );
+  const assistantMaxConcurrentAi = parseBoundedInt(
+    data.ASSISTANT_MAX_CONCURRENT_AI,
+    DEFAULT_ASSISTANT_MAX_CONCURRENT_AI,
+    1,
+    20,
+    'assistant max concurrent AI'
   );
   const assistantMaxSessionRequests = parseBoundedInt(
     data.ASSISTANT_MAX_SESSION_REQUESTS,
@@ -701,6 +711,7 @@ export function validateRuntimeConfig(bindings: WorkerBindings): RuntimeConfig {
     assistantAiModel,
     assistantMaxDailyRequests,
     assistantMaxDailyNeurons,
+    assistantMaxConcurrentAi,
     assistantMaxSessionRequests,
     assistantSessionWindowSeconds,
     assistantRequestTimeoutMs,

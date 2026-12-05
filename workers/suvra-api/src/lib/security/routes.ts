@@ -121,7 +121,7 @@ const CANONICAL_ROUTES: readonly CanonicalRouteSpec[] = [
     corsProfile: 'public',
     allowedMethods: ['POST', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'X-Request-Id', 'CF-Turnstile-Response'],
-    allowCredentials: false,
+    allowCredentials: true,
   },
   {
     id: 'public.enquiries',

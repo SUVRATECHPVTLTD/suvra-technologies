@@ -18,6 +18,7 @@ export const assistantConfig = sqliteTable(
     sessionWindowSeconds: integer('session_window_seconds').notNull().default(600),
     dailyAiBudgetRequests: integer('daily_ai_budget_requests').notNull().default(500),
     dailyNeuronBudget: integer('daily_neuron_budget').notNull().default(8000),
+    maxConcurrentAi: integer('max_concurrent_ai').notNull().default(5),
     requestTimeoutMs: integer('request_timeout_ms').notNull().default(12000),
     welcomeMessage: text('welcome_message').notNull(),
     fallbackMessage: text('fallback_message').notNull(),
@@ -59,6 +60,7 @@ export const assistantConfig = sqliteTable(
       'chk_assistant_config_neuron_budget',
       sql`${table.dailyNeuronBudget} BETWEEN 0 AND 10000`
     ),
+    check('chk_assistant_config_max_concurrent', sql`${table.maxConcurrentAi} BETWEEN 1 AND 20`),
     check('chk_assistant_config_timeout_ms', sql`${table.requestTimeoutMs} BETWEEN 1000 AND 15000`),
     check('chk_assistant_config_version_pos', sql`${table.version} >= 1`),
     check(

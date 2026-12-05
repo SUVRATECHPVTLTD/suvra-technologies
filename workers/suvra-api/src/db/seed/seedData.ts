@@ -1,6 +1,7 @@
 import type { SuvraDatabase } from '../client';
 import {
   ASSISTANT_DEFAULT_FALLBACK_MESSAGE,
+  ASSISTANT_DEFAULT_MAX_CONCURRENT_AI,
   ASSISTANT_DEFAULT_MAX_NEURONS_PER_DAY,
   ASSISTANT_DEFAULT_WELCOME_MESSAGE,
   ASSISTANT_SINGLETON_ID,
@@ -14,6 +15,7 @@ import {
 import {
   aiKnowledgeEntries,
   aiKnowledgeRevisions,
+  assistantCircuitBreaker,
   assistantConfig,
   cmsArticleRevisions,
   cmsArticles,
@@ -24,6 +26,7 @@ import {
 import type {
   NewAiKnowledgeEntryRow,
   NewAiKnowledgeRevisionRow,
+  NewAssistantCircuitBreakerRow,
   NewAssistantConfigRow,
   NewCmsArticleRevisionRow,
   NewCmsArticleRow,
@@ -602,12 +605,28 @@ export function buildBaselineAssistantSeedRow(nowIso: string): NewAssistantConfi
     sessionWindowSeconds: 600,
     dailyAiBudgetRequests: 500,
     dailyNeuronBudget: ASSISTANT_DEFAULT_MAX_NEURONS_PER_DAY,
+    maxConcurrentAi: ASSISTANT_DEFAULT_MAX_CONCURRENT_AI,
     requestTimeoutMs: 12000,
     welcomeMessage: ASSISTANT_DEFAULT_WELCOME_MESSAGE,
     fallbackMessage: ASSISTANT_DEFAULT_FALLBACK_MESSAGE,
     version: 1,
     updatedByIdentityId: null,
     updatedByActor: 'system_seed',
+    updatedAt: nowIso,
+  };
+}
+
+export function buildBaselineCircuitBreakerSeedRow(nowIso: string): NewAssistantCircuitBreakerRow {
+  return {
+    id: ASSISTANT_SINGLETON_ID,
+    state: 'closed',
+    consecutiveFailures: 0,
+    lastFailureCode: null,
+    lastFailureAt: null,
+    openedAt: null,
+    openedUntil: null,
+    halfOpenProbeRequestId: null,
+    overshootTrippedCount: 0,
     updatedAt: nowIso,
   };
 }
@@ -646,6 +665,10 @@ export async function buildBaselineAiKnowledgeSeedRows(nowIso: string): Promise<
       summaryHinglish: src.summaryHinglish,
       keywordsJson,
       internalRoute: src.internalRoute,
+      sourceType: 'curated',
+      sourceId: null,
+      sourceRevisionId: null,
+      clientAuthorizationId: null,
       status: 'published',
       version: 1,
       currentRevisionId: revisionId,
@@ -674,6 +697,10 @@ export async function buildBaselineAiKnowledgeSeedRows(nowIso: string): Promise<
       summaryHinglish: src.summaryHinglish,
       keywordsJson,
       internalRoute: src.internalRoute,
+      sourceType: 'curated',
+      sourceId: null,
+      sourceRevisionId: null,
+      clientAuthorizationId: null,
       reviewStatus: 'approved',
       changeSummary: 'Baseline verified grounding knowledge entry',
       contentHash,
@@ -885,6 +912,7 @@ export async function seedBaselineDatabase(
 ): Promise<SeedExecutionSummary> {
   const pricingRows = buildBaselinePricingSeedRows(nowIso);
   const assistantRow = buildBaselineAssistantSeedRow(nowIso);
+  const circuitBreakerRow = buildBaselineCircuitBreakerSeedRow(nowIso);
   const cmsRows = await buildBaselineCmsSeedRows(nowIso);
   const aiKnowledgeRows = await buildBaselineAiKnowledgeSeedRows(nowIso);
 
@@ -894,12 +922,15 @@ export async function seedBaselineDatabase(
     })
   );
 
-  // Batch 1: baseline unpublished INR pricing (14 rows), assistant kill-switch, parent CMS & AI knowledge entries
+  // Batch 1: baseline unpublished INR pricing (14 rows), assistant kill-switch, circuit breaker, parent CMS & AI knowledge entries
   await db.batch([
     firstPricing!,
     ...restPricing,
     db.insert(assistantConfig).values(assistantRow).onConflictDoNothing({
       target: assistantConfig.id,
+    }),
+    db.insert(assistantCircuitBreaker).values(circuitBreakerRow).onConflictDoNothing({
+      target: assistantCircuitBreaker.id,
     }),
     ...cmsRows.articles.map((row) =>
       db.insert(cmsArticles).values(row).onConflictDoNothing({

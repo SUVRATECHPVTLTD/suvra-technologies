@@ -2,6 +2,7 @@ export { adminIdentities } from './adminIdentities';
 export { aiKnowledgeEntries } from './aiKnowledgeEntries';
 export { aiKnowledgeRevisions } from './aiKnowledgeRevisions';
 export { assistantBudgetReservations } from './assistantBudgetReservations';
+export { assistantCircuitBreaker } from './assistantCircuitBreaker';
 export { assistantConfig } from './assistantConfig';
 export { assistantSessionWindows } from './assistantSessionWindows';
 export { assistantUsageLogs } from './assistantUsageLogs';
