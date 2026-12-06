@@ -54,7 +54,7 @@
    - Implemented `src/config/seoRoutes.ts` as the single source of truth for all 52 indexable routes (core routes, 14 services, 10 industries, 5 locations, 4 case blueprints, 4 blog articles) and Vite's `suvra-dynamic-seo` plugin to generate dynamic `robots.txt`, `sitemap.xml`, `robots` meta, `og:image`, and optional `google-site-verification` at dev/build time without inventing a production domain.
    - Enforced `Disallow: /` and `noindex, nofollow` across all development, preview, and staging hosts (`localhost`, `127.0.0.1`, `.run.app`, `.pages.dev`, `.workers.dev`, or missing `VITE_SITE_URL` / `VITE_ALLOW_INDEXING=true`).
    - Added `ogType="article"` support in `SeoHead.tsx`, `Organization` + `WebSite` + `Article` + `Service` + `FAQPage` JSON-LD, and dynamic canonical URLs using `resolveSiteOrigin()`.
-   - Added `public/_redirects` (`/* /index.html 200`) for Cloudflare Pages deep-link/refresh support.
+   - Configured SPA deep-link/refresh fallback (originally via legacy `_redirects`, later superseded by root `wrangler.jsonc` `assets.not_found_handling: "single-page-application"` for Cloudflare Workers Static Assets compatibility).
    - Updated `.env.example` with `SITE_URL`, `VITE_SITE_URL`, `ALLOW_INDEXING`, `VITE_ALLOW_INDEXING`, `GOOGLE_SITE_VERIFICATION`, `VITE_GSC_VERIFICATION`, and `VITE_API_BASE_URL`.
 
 ---

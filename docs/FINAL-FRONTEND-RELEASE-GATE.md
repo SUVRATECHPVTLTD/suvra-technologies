@@ -30,7 +30,7 @@
 | Phase 4.2 Legal Trust & Compliance Framework | `PASS` | Upgraded 4 customer-safe legal drafts (`SUVRA-POL-*` `v0.2.0-draft`: `23/6`, `32`, `16/4`, `9`), removed SEO/engineering UI jargon, added `/docs/` research, commercial matrix, 9 contract templates, privacy SOP & backend compliance gates |
 | Lighthouse CLI Audit | `NOT TESTED` | `lighthouse` binary is not installed in this container |
 | `axe-core` CLI Audit | `NOT TESTED` | `axe` / `@axe-core/cli` binary is not installed in this container |
-| Non-JS Crawler Route Meta Tags (SPA caveat) | `WARNING` | `dist/_redirects` serves root `index.html`; inner routes rely on JS hydration until Cloudflare Workers `HTMLRewriter` or SSG is added |
+| Non-JS Crawler Route Meta Tags (SPA caveat) | `WARNING` | Workers Static Assets (`not_found_handling: "single-page-application"`) serves root `index.html`; inner routes rely on JS hydration until Cloudflare Workers `HTMLRewriter` or SSG is added |
 | Container Git History / Auto-Push | `BLOCKER` | Workspace has no `.git` directory; manual GitHub sync from Google AI Studio is required |
 | Custom Domain, Legal Review & Backend | `PENDING` | Custom domain purchase, Search Console, lawyer review of 4 legal drafts, and Cloudflare backend provisioning remain deferred |
 

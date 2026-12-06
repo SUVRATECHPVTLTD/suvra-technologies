@@ -39,7 +39,7 @@ Executed via `scripts/verify-browser.mjs` against `vite preview` (local headless
 - Verified 100% parity between `src/config/seoRoutes.ts` (`52` sitemap URLs) and runtime route collections (`15` core + `14` services + `10` industries + `5` locations + `4` case studies + `4` blog articles) plus `3` legal draft routes (`noindex`) and custom 404.
 
 ### 2.3 Honest SPA Crawling & Preview Caveats (`WARNING`)
-1. **Non-JS Social Scrapers**: Because this is a client-rendered Vite SPA (`public/_redirects` serves `/index.html` for all routes), Open Graph scrapers that do not execute JavaScript read the root `index.html` meta tags on nested URLs until Cloudflare Workers HTMLRewriter or SSR/prerendering is added post-launch.
+1. **Non-JS Social Scrapers**: Because this is a client-rendered Vite SPA (Workers Static Assets `not_found_handling: "single-page-application"` serves `/index.html` for navigation routes), Open Graph scrapers that do not execute JavaScript read the root `index.html` meta tags on nested URLs until Cloudflare Workers HTMLRewriter or SSR/prerendering is added post-launch.
 2. **Staging `Disallow: /` vs `X-Robots-Tag`**: On temporary `*.pages.dev` previews, serving `X-Robots-Tag: noindex, nofollow` in Cloudflare headers ensures crawlers can verify the `noindex` directive cleanly if needed. Never remove preview protection before custom domain cutover.
 
 ## 3. Accessibility & Responsiveness Audit (`PASS` for Playwright Checks; `NOT TESTED` for `axe-core` CLI)

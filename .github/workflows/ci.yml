@@ -57,6 +57,14 @@ jobs:
             echo "ERROR: Internal AI Studio prompt files found in dist/assets/aistudio!"
             exit 1
           fi
+          if [ -e public/_redirects ] || [ -e dist/_redirects ]; then
+            echo "ERROR: Conflicting _redirects file found; Cloudflare Workers Static Assets uses native not_found_handling=single-page-application!"
+            exit 1
+          fi
+          if ! grep -q '"not_found_handling": "single-page-application"' wrangler.jsonc; then
+            echo "ERROR: Root wrangler.jsonc missing native single-page-application not_found_handling!"
+            exit 1
+          fi
           echo "Frontend bundle confidentiality and isolation checks passed."
 
       - name: Audit frontend production and dev dependencies

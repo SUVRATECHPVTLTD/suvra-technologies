@@ -56,7 +56,7 @@ The Suvra Technologies static frontend is **technically sound, visually verified
 
 ## 4. Technical Caveats, Deferred Items & Repository Blocker
 
-- **`WARNING` — SPA Meta Tags for Non-JS Scrapers**: Nested routes rely on client-side `SeoHead.tsx` updates on top of `dist/index.html` (`public/_redirects`). Edge HTMLRewriter or SSR prerendering can be layered later if route-specific non-JS Open Graph previews are needed.
+- **`WARNING` — SPA Meta Tags for Non-JS Scrapers**: Nested routes rely on client-side `SeoHead.tsx` updates on top of `dist/index.html` (Workers Static Assets `not_found_handling: "single-page-application"`). Edge HTMLRewriter or SSR prerendering can be layered later if route-specific non-JS Open Graph previews are needed.
 - **`PENDING` — Legal Review, Domain Purchase & Backend Provisioning**: See `docs/PRODUCTION-DEPLOYMENT-CHECKLIST.md`.
 - **`NOT TESTED` — External CLI Audits**: `lighthouse` and `@axe-core/cli` are not installed in this container (`CLS: 0.0004`, `FCP: 908ms`, `DOMContentLoaded: 386ms` were measured directly via Chromium `PerformanceObserver` / `PerformanceNavigationTiming` instead). Run `npx lighthouse` and `npx @axe-core/cli` externally on staging.
 - **`BLOCKER` — `.git` Absent in Workspace**: Running `git status` in `/app/applet` returned `fatal: not a git repository`. Automated commit/push to `https://github.com/SUVRATECHPVTLTD/suvra-technologies` could not execute from this container; sync the exported workspace files into a local clone and commit/push from there (`git status`, `git add .`, `git commit -m "Phase 3: frontend QA, security, SEO & production readiness"`, `git push origin main`).

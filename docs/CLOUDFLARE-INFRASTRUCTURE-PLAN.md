@@ -17,11 +17,11 @@
 
 ## 2. Cloudflare Services Blueprint
 
-### 2.1 Cloudflare Pages (`dist/`)
-- **Build Configuration**: `npm run build` outputting `dist/`, Node.js `22`.
-- **SPA Routing & Headers**: Driven by `public/_redirects` (`/* /index.html 200`) and `public/_headers` (immutable caching for `/assets/*` and `/brand/*`).
+### 2.1 Cloudflare Workers Static Assets (`dist/`)
+- **Build Configuration**: `bun run build` outputting `dist/`, Node.js `22`, configured via root `wrangler.jsonc`.
+- **SPA Routing & Headers**: Native Workers Static Assets SPA fallback (`"not_found_handling": "single-page-application"` in `wrangler.jsonc`) paired with `public/_headers` (immutable caching for `/assets/*` and `/brand/*`). Legacy `_redirects` catch-all rules are omitted so Cloudflare redirect validation (code `100324`) never triggers an infinite loop.
 - **Pre-Launch Header Adjustment**: Remove preview `X-Robots-Tag: noindex, nofollow` and enforce production `Content-Security-Policy` on the custom production domain only.
-- **Future SEO Edge Enhancement (`HTMLRewriter` / Prerendering)**: Because static `dist/_redirects` serves the root HTML shell to non-JS bots, Phase 2 can optionally attach a Pages Function or Worker using `HTMLRewriter` (or build-time SSG prerendering for the `52` indexable routes) so social unfurlers (`og:title`, `og:description`) receive route-specific meta tags without JS execution.
+- **Future SEO Edge Enhancement (`HTMLRewriter` / Prerendering)**: Because static `dist/index.html` is served as the SPA shell to non-JS bots, Phase 2 can optionally attach a Worker using `HTMLRewriter` (or build-time SSG prerendering for the `53` indexable routes) so social unfurlers (`og:title`, `og:description`) receive route-specific meta tags without JS execution.
 
 ### 2.2 Cloudflare Workers + Hono (`workers/suvra-api`)
 - **Structure (Isolated Backend Package)**:

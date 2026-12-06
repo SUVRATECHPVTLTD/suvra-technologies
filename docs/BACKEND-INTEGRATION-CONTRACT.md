@@ -6,7 +6,7 @@ This handoff specification connects the completed React frontend (`src/services/
 
 | Layer | Technology | Responsibility |
 |---|---|---|
-| Edge Static Hosting | Cloudflare Pages (or Workers Assets) | Serves `dist/` with `public/_redirects` SPA routing and immutable asset caching |
+| Edge Static Hosting | Cloudflare Workers Static Assets | Serves `dist/` with root `wrangler.jsonc` SPA fallback (`not_found_handling: "single-page-application"`) and `public/_headers` asset caching |
 | API Compute | Cloudflare Workers + Hono | Stateless REST endpoints, input validation (`zod`), Turnstile verification, rate limiting |
 | Primary Relational DB | Cloudflare D1 + Drizzle ORM | Leads/enquiries, CMS services/projects/articles, audit logs |
 | Media & Attachments | Cloudflare R2 | Zero-egress asset storage (verified case study media, approved product screenshots, enquiry attachments) via signed URLs |

@@ -13,8 +13,7 @@ It separates **configuration**, **typed CMS fixtures**, **transport abstraction*
 │   ├── brand/logos/            # Official Option 4 light & dark PNG lockups/symbols
 │   ├── brand/social/           # og-image-1200x630.png
 │   ├── icons/                  # icon-192.png, icon-512.png
-│   ├── _headers                # Cloudflare Pages security headers & static cache control
-│   ├── _redirects              # Cloudflare Pages SPA fallback (/* /index.html 200)
+│   ├── _headers                # Cloudflare edge security headers & static cache control
 │   ├── robots.txt              # Default staging protection (overwritten dynamically at dev/build)
 │   └── site.webmanifest        # Root-relative PWA manifest icons
 ├── Suvra-Technologies-Brand-Assets/  # Immutable master & cross-platform brand kit
@@ -77,5 +76,4 @@ It separates **configuration**, **typed CMS fixtures**, **transport abstraction*
 ### 3.3 Cloudflare Workers / Pages Compatibility
 - **Zero Node.js Runtime Dependencies in `src/`**: Verified zero imports of `fs`, `path`, `crypto`, `http`, `express`, `dotenv`, or `@google/genai` inside `src/`.
 - **Clean `package.json` Dependencies**: Unused starter backend/AI packages (`@google/genai`, `express`, `dotenv`, `@types/express`) are excluded from `package.json`, keeping the dependency graph focused on the static Cloudflare Pages/Workers frontend bundle (`tsx` supports TypeScript utility scripts and `scripts/verify-browser.mjs` drives headless Chromium regression tests).
-- **SPA Routing & Edge Headers on Cloudflare Pages**: `public/_redirects` routes `/* /index.html 200` so direct visits and browser refreshes on nested routes (e.g., `/services/website-development`) render cleanly while unknown paths fall through to React Router's `<NotFoundPage />`. `public/_headers` configures `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, immutable asset caching on `/assets/*`, and `must-revalidate` on `/index.html`.
-- **Cloudflare Workers Static Assets Note**: If deploying via Wrangler Workers Static Assets instead of Cloudflare Pages, set `"assets": { "directory": "./dist", "not_found_handling": "single-page-application" }` in `wrangler.jsonc`.
+- **SPA Routing & Edge Headers on Cloudflare Workers Static Assets**: Root `wrangler.jsonc` configures `"assets": { "directory": "./dist", "not_found_handling": "single-page-application" }` so direct visits and browser refreshes on nested routes (e.g., `/services/website-development`) render cleanly while unknown paths fall through to React Router's `<NotFoundPage />` (with zero legacy `public/_redirects` catch-all loops). `public/_headers` configures `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, immutable asset caching on `/assets/*`, and `must-revalidate` on `/index.html`.

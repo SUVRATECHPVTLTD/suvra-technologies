@@ -38,7 +38,7 @@
 ## 3. Honest SPA Crawler-Readiness Evaluation & Next Architecture Upgrade
 
 **Current Reality (Vite Client SPA)**:
-- `public/_redirects` routes `/* /index.html 200` for Cloudflare Pages, and `SeoHead.tsx` updates route-specific `<title>`, `<meta>`, `<link rel="canonical">`, and JSON-LD client-side on hydration.
+- Root `wrangler.jsonc` configures Workers Static Assets (`"not_found_handling": "single-page-application"`) to serve `/index.html` for navigation routes, and `SeoHead.tsx` updates route-specific `<title>`, `<meta>`, `<link rel="canonical">`, and JSON-LD client-side on hydration.
 - **Limitation**: Crawlers or social unfurlers (`WhatsApp`, `LinkedIn`, `Slack`, certain AI fetchers) that do **not** execute client JavaScript see the root `index.html` meta tags rather than route-specific `<title>` / `og:title` / `og:description` on inner URLs (e.g., `/services/custom-software-development` or `/locations/muzaffarpur`).
 
 **Recommended Production Upgrade Prior to Indexing Launch (Cloudflare-First)**:

@@ -12,7 +12,7 @@ Official corporate website and multi-route frontend platform for **Suvra Technol
 
 - **Provisioned Runtime**: React 19, TypeScript, Vite 8, Tailwind CSS v4, React Router v7 (`BrowserRouter`), Motion (`motion/react`), Lucide React.
 - **Next.js Note**: Because this AI Studio workspace is provisioned on Vite (`vite.config.ts`), the frontend is implemented using Vite + React Router as the documented fallback while keeping components, semantic CSS tokens, typed CMS/service models (`src/types/cms.ts`), and `suvraApi` (`src/services/apiClient.ts`) cleanly structured for future Next.js App Router or Cloudflare Pages/Workers deployment.
-- **Cloudflare-First Readiness**: `src/` contains zero Node.js-only runtime imports (`fs`, `path`, `express`, `dotenv`) and compiles into static split bundles (`dist/`) with `public/_redirects` configured for SPA fallback routing on Cloudflare Pages.
+- **Cloudflare-First Readiness**: `src/` contains zero Node.js-only runtime imports (`fs`, `path`, `express`, `dotenv`) and compiles into static split bundles (`dist/`) hosted via root `wrangler.jsonc` (`assets.not_found_handling: "single-page-application"`) on Cloudflare Workers Static Assets without legacy `_redirects` catch-all rules.
 
 ## Local Setup & Scripts
 

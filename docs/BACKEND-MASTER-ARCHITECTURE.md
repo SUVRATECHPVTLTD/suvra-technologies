@@ -34,7 +34,7 @@
       +--------------------------+--+       +----------+--------------------------+
       |   Cloudflare Pages (dist/)  |       |  Cloudflare Workers + Hono Runtime  |
       |  - React 19 + Vite SPA      |       |  - Zod Input Validation             |
-      |  - _headers & _redirects    |       |  - CORS Origin Allowlist            |
+      |  - _headers & SPA fallback  |       |  - CORS Origin Allowlist            |
       |  - Static FAQ Fallback      |       |  - Rate Limit & Turnstile Guard     |
       +-----------------------------+       +----+-------+--------+---------+-----+
                                                  |       |        |         |
@@ -65,7 +65,7 @@
 
 | Component | Technology | Responsibility |
 |---|---|---|
-| **Static Edge Web** | Cloudflare Pages (`dist/`) | Serves pre-compressed HTML/JS/CSS and Option 4 brand assets cleanly via `public/_redirects` & `public/_headers` |
+| **Static Edge Web** | Cloudflare Workers Static Assets (`dist/`) | Serves pre-compressed HTML/JS/CSS and Option 4 brand assets cleanly via `wrangler.jsonc` (`single-page-application`) & `public/_headers` |
 | **API Runtime** | Cloudflare Workers + Hono + TypeScript | Modular route handlers (`/api/health`, `/api/pricing`, `/api/enquiries`, `/api/chat`, `/api/admin/*`), structured JSON error envelopes, CORS policy |
 | **Relational Data** | Cloudflare D1 + Drizzle ORM | Typed SQL persistence for enquiries, service pricing approval state, AI budgets, CMS articles/projects/FAQs, and admin audit logs |
 | **Object Storage** | Cloudflare R2 | Stores enquiry attachments, verified case study visuals, and authorized assets using presigned PUT/GET URLs |
