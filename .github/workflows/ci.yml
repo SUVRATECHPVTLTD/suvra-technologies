@@ -53,6 +53,10 @@ jobs:
             echo "ERROR: Activation flag must default to false in .env.example!"
             exit 1
           fi
+          if [ -d dist/assets/aistudio ]; then
+            echo "ERROR: Internal AI Studio prompt files found in dist/assets/aistudio!"
+            exit 1
+          fi
           echo "Frontend bundle confidentiality and isolation checks passed."
 
       - name: Audit frontend production and dev dependencies

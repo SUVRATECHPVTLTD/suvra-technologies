@@ -99,6 +99,11 @@ export default defineConfig(() => {
         configureServer(server) {
           server.middlewares.use((req, res, next) => {
             const reqUrl = (req.url || '').split('?')[0];
+            if (reqUrl.startsWith('/assets/aistudio')) {
+              res.statusCode = 404;
+              res.end('Not found');
+              return;
+            }
             if (reqUrl !== '/robots.txt' && reqUrl !== '/sitemap.xml') {
               return next();
             }
@@ -123,6 +128,11 @@ export default defineConfig(() => {
         closeBundle(error?: Error) {
           if (error) return;
           if (!fs.existsSync(resolvedOutDir)) return;
+
+          fs.rmSync(path.join(resolvedOutDir, 'assets', 'aistudio'), {
+            recursive: true,
+            force: true,
+          });
 
           const buildOrigin = envOrigin || 'http://localhost:3000';
           const isPreview = !allowIndexing || isNonIndexablePreviewOrigin(buildOrigin);
