@@ -10,15 +10,15 @@
 | Environment | Frontend Host | API Worker | Database & Storage | Search Indexing |
 |---|---|---|---|---|
 | **Local Dev** | Vite `http://localhost:3000` | `wrangler dev --local` (`workers/suvra-api`) | Local Miniflare D1 SQLite & local R2 buckets (`PUBLIC_MEDIA_BUCKET`, `PRIVATE_ATTACHMENTS_BUCKET`) | `noindex, nofollow` + `Disallow: /` |
-| **Preview / Staging** | `*.pages.dev` (`ALLOW_INDEXING="false"`) | `suvra-api-staging` Worker | `suvra-d1-staging`, `suvra-r2-staging` | `noindex, nofollow` + `Disallow: /` |
-| **Production** | Custom Domain on Cloudflare Pages (`ALLOW_INDEXING="true"`) | `api.<domain>` custom route (`suvra-api-prod`) | `suvra-d1-prod`, `suvra-r2-prod` | `index, follow` + production `sitemap.xml` |
+| **Preview / Staging** | `https://www.suvratech.workers.dev` (`ALLOW_INDEXING="false"`) | `suvra-api-staging` Worker | `suvra-d1-staging`, `suvra-r2-staging` | `noindex, nofollow` + `Disallow: /` |
+| **Production** | Custom Domain on Cloudflare Workers Static Assets (`ALLOW_INDEXING="true"`) | `api.<domain>` custom route (`suvra-api-prod`) | `suvra-d1-prod`, `suvra-r2-prod` | `index, follow` + production `sitemap.xml` |
 
 ---
 
 ## 2. Cloudflare Services Blueprint
 
-### 2.1 Cloudflare Workers Static Assets (`dist/`)
-- **Build Configuration**: `bun run build` outputting `dist/`, Node.js `22`, configured via root `wrangler.jsonc`.
+### 2.1 Cloudflare Workers Static Assets (`www`, `dist/`)
+- **Build Configuration**: `bun run build` outputting `dist/`, Node.js `22`, configured via root `wrangler.jsonc` (`"name": "www"`, `workers_dev: true`, preview origin `https://www.suvratech.workers.dev`).
 - **SPA Routing & Headers**: Native Workers Static Assets SPA fallback (`"not_found_handling": "single-page-application"` in `wrangler.jsonc`) paired with `public/_headers` (immutable caching for `/assets/*` and `/brand/*`). Legacy `_redirects` catch-all rules are omitted so Cloudflare redirect validation (code `100324`) never triggers an infinite loop.
 - **Pre-Launch Header Adjustment**: Remove preview `X-Robots-Tag: noindex, nofollow` and enforce production `Content-Security-Policy` on the custom production domain only.
 - **Future SEO Edge Enhancement (`HTMLRewriter` / Prerendering)**: Because static `dist/index.html` is served as the SPA shell to non-JS bots, Phase 2 can optionally attach a Worker using `HTMLRewriter` (or build-time SSG prerendering for the `53` indexable routes) so social unfurlers (`og:title`, `og:description`) receive route-specific meta tags without JS execution.
