@@ -397,13 +397,15 @@ export function MultiStepEnquiryForm({
 
   if (submitting) {
     return (
-      <LoadingState
-        label={
-          remoteEnabled
-            ? 'Submitting enquiry securely...'
-            : 'Validating enquiry payload and preparing brief...'
-        }
-      />
+      <div className="min-h-[580px] flex items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-8">
+        <LoadingState
+          label={
+            remoteEnabled
+              ? 'Submitting enquiry securely...'
+              : 'Validating enquiry payload and preparing brief...'
+          }
+        />
+      </div>
     );
   }
 

@@ -22,7 +22,7 @@ export const RATE_LIMIT_POLICIES = {
   securityCheck: { routeGroup: 'security_check', limit: 10, windowSeconds: 60 },
   enquiry: { routeGroup: 'enquiry', limit: 5, windowSeconds: 900 },
   chat: { routeGroup: 'chat', limit: 10, windowSeconds: 600 },
-  admin: { routeGroup: 'admin', limit: 60, windowSeconds: 60 },
+  admin: { routeGroup: 'admin', limit: 300, windowSeconds: 60 },
 } as const satisfies Record<string, RateLimitPolicy>;
 
 function toHex(bytes: ArrayBuffer): string {

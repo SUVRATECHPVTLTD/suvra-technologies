@@ -17,6 +17,7 @@ const ADMIN_CORS_HEADERS = [
   'Authorization',
   'CF-Access-Jwt-Assertion',
   'X-Request-Id',
+  'X-Dev-Auth-Email',
 ] as const;
 
 const CANONICAL_ROUTES: readonly CanonicalRouteSpec[] = [
@@ -161,6 +162,15 @@ const CANONICAL_ROUTES: readonly CanonicalRouteSpec[] = [
     allowCredentials: true,
   },
   {
+    id: 'admin.overview',
+    path: '/api/admin/overview',
+    scope: 'admin_protected',
+    corsProfile: 'admin',
+    allowedMethods: ['GET', 'HEAD', 'OPTIONS'],
+    allowedHeaders: ADMIN_CORS_HEADERS,
+    allowCredentials: true,
+  },
+  {
     id: 'admin.security_context',
     path: '/api/admin/security/context',
     scope: 'admin_protected',
@@ -181,6 +191,15 @@ const CANONICAL_ROUTES: readonly CanonicalRouteSpec[] = [
   {
     id: 'admin.enquiries_list',
     path: '/api/admin/enquiries',
+    scope: 'admin_protected',
+    corsProfile: 'admin',
+    allowedMethods: ['GET', 'HEAD', 'OPTIONS'],
+    allowedHeaders: ADMIN_CORS_HEADERS,
+    allowCredentials: true,
+  },
+  {
+    id: 'admin.enquiries_export',
+    path: '/api/admin/enquiries/export',
     scope: 'admin_protected',
     corsProfile: 'admin',
     allowedMethods: ['GET', 'HEAD', 'OPTIONS'],

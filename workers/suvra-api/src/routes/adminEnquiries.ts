@@ -1,7 +1,12 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { createDatabaseClient } from '../db/client';
-import { ENQUIRY_STATUSES, type EnquiryStatus } from '../db/constants';
+import {
+  ENQUIRY_CHANNELS,
+  ENQUIRY_STATUSES,
+  type EnquiryChannel,
+  type EnquiryStatus,
+} from '../db/constants';
 import { createEnquiriesRepository } from '../db/repositories/enquiriesRepository';
 import type { ZeroTrustJwtVerifier } from '../lib/auth/jwt';
 import { isValidD1DatabaseBinding } from '../lib/db/boundary';
@@ -25,6 +30,16 @@ const CONTROL_CHAR_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
 const ListEnquiriesQuerySchema = z.object({
   status: z.enum(ENQUIRY_STATUSES).optional(),
+  sourceChannel: z.enum(ENQUIRY_CHANNELS).optional(),
+  q: z
+    .string()
+    .trim()
+    .min(1, 'Search query must not be empty.')
+    .max(120, 'Search query must not exceed 120 characters.')
+    .refine((s) => !CONTROL_CHAR_REGEX.test(s), {
+      message: 'Search query contains unsupported control characters.',
+    })
+    .optional(),
   limit: z
     .string()
     .regex(/^\d+$/, 'limit must be a positive integer.')
@@ -38,6 +53,38 @@ const ListEnquiriesQuerySchema = z.object({
     .refine((n) => n >= 0 && n <= 100_000, 'offset is out of allowed bounds.')
     .optional(),
 });
+
+const ExportEnquiriesQuerySchema = z.object({
+  status: z.enum(ENQUIRY_STATUSES).optional(),
+  sourceChannel: z.enum(ENQUIRY_CHANNELS).optional(),
+  q: z
+    .string()
+    .trim()
+    .min(1, 'Search query must not be empty.')
+    .max(120, 'Search query must not exceed 120 characters.')
+    .refine((s) => !CONTROL_CHAR_REGEX.test(s), {
+      message: 'Search query contains unsupported control characters.',
+    })
+    .optional(),
+  limit: z
+    .string()
+    .regex(/^\d+$/, 'limit must be a positive integer.')
+    .transform((s) => Number.parseInt(s, 10))
+    .refine((n) => n >= 1 && n <= 250, 'limit must be between 1 and 250.')
+    .optional(),
+});
+
+function neutralizeCsvCell(value: unknown): string {
+  const raw =
+    value === null || value === undefined
+      ? ''
+      : Array.isArray(value)
+        ? value.join('; ')
+        : String(value);
+  const formulaSafe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  const escaped = formulaSafe.replace(/"/g, '""');
+  return `"${escaped}"`;
+}
 
 const PatchEnquiryStatusBodySchema = z
   .object({
@@ -99,7 +146,11 @@ export function createAdminEnquiryRoutes(deps: AdminEnquiriesRoutesDeps): Hono<A
 
       const rawQuery = c.req.query();
       const parsedQuery = ListEnquiriesQuerySchema.safeParse({
-        ...(rawQuery.status !== undefined ? { status: rawQuery.status } : {}),
+        ...(rawQuery.status !== undefined && rawQuery.status !== '' ? { status: rawQuery.status } : {}),
+        ...(rawQuery.sourceChannel !== undefined && rawQuery.sourceChannel !== ''
+          ? { sourceChannel: rawQuery.sourceChannel }
+          : {}),
+        ...(rawQuery.q !== undefined && rawQuery.q.trim() !== '' ? { q: rawQuery.q } : {}),
         ...(rawQuery.limit !== undefined ? { limit: rawQuery.limit } : {}),
         ...(rawQuery.offset !== undefined ? { offset: rawQuery.offset } : {}),
       });
@@ -116,6 +167,10 @@ export function createAdminEnquiryRoutes(deps: AdminEnquiriesRoutesDeps): Hono<A
       const repo = createEnquiriesRepository(createDatabaseClient(c.env.DB));
       const page = await repo.listMinimalForAdmin({
         ...(parsedQuery.data.status ? { status: parsedQuery.data.status as EnquiryStatus } : {}),
+        ...(parsedQuery.data.sourceChannel
+          ? { sourceChannel: parsedQuery.data.sourceChannel as EnquiryChannel }
+          : {}),
+        ...(parsedQuery.data.q ? { q: parsedQuery.data.q } : {}),
         ...(parsedQuery.data.limit !== undefined ? { limit: parsedQuery.data.limit } : {}),
         ...(parsedQuery.data.offset !== undefined ? { offset: parsedQuery.data.offset } : {}),
       });
@@ -139,6 +194,10 @@ export function createAdminEnquiryRoutes(deps: AdminEnquiriesRoutesDeps): Hono<A
           limit: page.limit,
           offset: page.offset,
           ...(parsedQuery.data.status ? { statusFilter: parsedQuery.data.status } : {}),
+          ...(parsedQuery.data.sourceChannel
+            ? { sourceChannelFilter: parsedQuery.data.sourceChannel }
+            : {}),
+          ...(parsedQuery.data.q ? { hasSearchQuery: true } : {}),
         },
       });
 
@@ -150,6 +209,125 @@ export function createAdminEnquiryRoutes(deps: AdminEnquiriesRoutesDeps): Hono<A
         },
         200
       );
+    }
+  );
+
+  routes.get(
+    '/admin/enquiries/export',
+    requirePermission('enquiries:export', deps.auditSink),
+    async (c) => {
+      if (!isValidD1DatabaseBinding(c.env?.DB)) {
+        throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Database binding is not available.');
+      }
+
+      const rawQuery = c.req.query();
+      const parsedQuery = ExportEnquiriesQuerySchema.safeParse({
+        ...(rawQuery.status !== undefined && rawQuery.status !== '' ? { status: rawQuery.status } : {}),
+        ...(rawQuery.sourceChannel !== undefined && rawQuery.sourceChannel !== ''
+          ? { sourceChannel: rawQuery.sourceChannel }
+          : {}),
+        ...(rawQuery.q !== undefined && rawQuery.q.trim() !== '' ? { q: rawQuery.q } : {}),
+        ...(rawQuery.limit !== undefined ? { limit: rawQuery.limit } : {}),
+      });
+
+      if (!parsedQuery.success) {
+        const details: Record<string, string[]> = {};
+        for (const issue of parsedQuery.error.issues) {
+          const key = issue.path.length > 0 ? issue.path.join('.') : 'query';
+          details[key] = [...(details[key] ?? []), issue.message];
+        }
+        throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid export filter parameters.', details);
+      }
+
+      const repo = createEnquiriesRepository(createDatabaseClient(c.env.DB));
+      const rows = await repo.listForExportBounded({
+        ...(parsedQuery.data.status ? { status: parsedQuery.data.status as EnquiryStatus } : {}),
+        ...(parsedQuery.data.sourceChannel
+          ? { sourceChannel: parsedQuery.data.sourceChannel as EnquiryChannel }
+          : {}),
+        ...(parsedQuery.data.q ? { q: parsedQuery.data.q } : {}),
+        limit: parsedQuery.data.limit ?? 250,
+      });
+
+      const headers = [
+        'referenceCode',
+        'status',
+        'sourceChannel',
+        'fullName',
+        'email',
+        'phone',
+        'companyName',
+        'services',
+        'budgetRange',
+        'timeline',
+        'lawfulBasis',
+        'privacyNoticeVersion',
+        'notificationStatus',
+        'legalHold',
+        'createdAt',
+        'updatedAt',
+      ];
+
+      const lines = [
+        headers.map((h) => neutralizeCsvCell(h)).join(','),
+        ...rows.map((row) =>
+          [
+            row.referenceCode,
+            row.status,
+            row.sourceChannel,
+            row.fullName,
+            row.email,
+            row.phone ?? '',
+            row.companyName ?? '',
+            row.services,
+            row.budgetRange,
+            row.timeline,
+            row.lawfulBasis,
+            row.privacyNoticeVersion,
+            row.notificationStatus,
+            row.legalHold ? 'true' : 'false',
+            row.createdAt,
+            row.updatedAt,
+          ]
+            .map((cell) => neutralizeCsvCell(cell))
+            .join(',')
+        ),
+      ];
+
+      const actor = c.get('actor')!;
+      const sink = c.get('requestAuditSink') ?? deps.auditSink;
+
+      await recordSecurityAuditEvent(sink, {
+        requestId: c.get('requestId'),
+        eventCategory: 'data_access',
+        eventType: 'ENQUIRY_EXPORTED',
+        targetCategory: 'enquiry',
+        target: 'admin_enquiries_export',
+        outcome: 'allow',
+        ...(actor.identityId ? { actorIdentityId: actor.identityId } : {}),
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
+        metadata: {
+          exportedCount: rows.length,
+          ...(parsedQuery.data.status ? { statusFilter: parsedQuery.data.status } : {}),
+          ...(parsedQuery.data.sourceChannel
+            ? { sourceChannelFilter: parsedQuery.data.sourceChannel }
+            : {}),
+          ...(parsedQuery.data.q ? { hasSearchQuery: true } : {}),
+        },
+      });
+
+      const dateStr = new Date().toISOString().slice(0, 10);
+      return new Response(lines.join('\r\n'), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="suvra-enquiries-export-${dateStr}.csv"`,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
     }
   );
 
@@ -287,6 +465,11 @@ export function createAdminEnquiryRoutes(deps: AdminEnquiriesRoutesDeps): Hono<A
   routes.all('/admin/enquiries', (c) => {
     c.header('Allow', 'GET, HEAD, OPTIONS');
     return jsonErrorResponse(c, 405, 'METHOD_NOT_ALLOWED', 'Method not allowed for /api/admin/enquiries.');
+  });
+
+  routes.all('/admin/enquiries/export', (c) => {
+    c.header('Allow', 'GET, HEAD, OPTIONS');
+    return jsonErrorResponse(c, 405, 'METHOD_NOT_ALLOWED', 'Method not allowed for /api/admin/enquiries/export.');
   });
 
   routes.all('/admin/enquiries/:id', (c) => {

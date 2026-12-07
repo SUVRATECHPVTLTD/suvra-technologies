@@ -43,7 +43,9 @@ export function createZeroTrustAuthMiddleware(
 
     if (!config.enforceZeroTrust) {
       if (config.appEnv === 'local' && config.devAuthBypass) {
-        if (!config.devAuthEmail) {
+        const requestedDevEmail = c.req.header('X-Dev-Auth-Email')?.trim().toLowerCase();
+        const effectiveDevEmail = requestedDevEmail || config.devAuthEmail;
+        if (!effectiveDevEmail) {
           throw new ApiError(
             500,
             'CONFIG_ERROR',
@@ -51,13 +53,37 @@ export function createZeroTrustAuthMiddleware(
           );
         }
 
+        if (requestedDevEmail) {
+          const allowlisted =
+            config.adminOwnerEmails.some((e) => e.toLowerCase() === requestedDevEmail) ||
+            config.adminEditorEmails.some((e) => e.toLowerCase() === requestedDevEmail);
+          if (!allowlisted) {
+            await recordSecurityAuditEvent(auditSink, {
+              requestId,
+              eventCategory: 'auth',
+              eventType: 'AUTH_FAILURE',
+              targetCategory: 'route',
+              target: canonicalRouteId,
+              outcome: 'deny',
+              reasonCode: 'DEV_IDENTITY_NOT_ALLOWLISTED',
+              actorEmail: requestedDevEmail,
+              ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
+            });
+            throw new ApiError(403, 'FORBIDDEN', 'Requested local dev identity is not allowlisted.');
+          }
+        }
+
         try {
+          let identityId: string | undefined;
           if (isValidD1DatabaseBinding(c.env?.DB)) {
             try {
               const identitiesRepo = createAdminIdentitiesRepository(createDatabaseClient(c.env.DB));
-              const persistedByEmail = await identitiesRepo.findByEmail(config.devAuthEmail);
-              if (persistedByEmail && !persistedByEmail.isActive) {
-                throw new ApiError(403, 'FORBIDDEN', 'Admin identity has been deactivated.');
+              const persistedByEmail = await identitiesRepo.findByEmail(effectiveDevEmail);
+              if (persistedByEmail) {
+                if (!persistedByEmail.isActive) {
+                  throw new ApiError(403, 'FORBIDDEN', 'Admin identity has been deactivated.');
+                }
+                identityId = persistedByEmail.identityId;
               }
             } catch (dbErr) {
               if (dbErr instanceof ApiError) {
@@ -69,9 +95,10 @@ export function createZeroTrustAuthMiddleware(
             }
           }
 
-          const role = resolveAdminRole(config.devAuthEmail, config);
+          const role = resolveAdminRole(effectiveDevEmail, config);
           const actor: AuthenticatedActor = {
-            email: config.devAuthEmail,
+            ...(identityId ? { identityId } : {}),
+            email: effectiveDevEmail,
             role,
             permissions: getPermissionsForRole(role),
             authMethod: 'local_dev_bypass',
@@ -84,7 +111,8 @@ export function createZeroTrustAuthMiddleware(
             targetCategory: 'route',
             target: canonicalRouteId,
             outcome: 'allow',
-            reasonCode: 'LOCAL_DEV_BYPASS',
+            reasonCode: requestedDevEmail ? 'LOCAL_DEV_ROLE_SWITCH' : 'LOCAL_DEV_BYPASS',
+            ...(actor.identityId ? { actorIdentityId: actor.identityId } : {}),
             actorEmail: actor.email,
             actorRole: actor.role,
             ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
@@ -100,7 +128,7 @@ export function createZeroTrustAuthMiddleware(
             target: canonicalRouteId,
             outcome: 'deny',
             reasonCode: err instanceof ApiError ? err.code : 'FORBIDDEN',
-            actorEmail: config.devAuthEmail,
+            actorEmail: effectiveDevEmail,
             ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
           });
           throw err;

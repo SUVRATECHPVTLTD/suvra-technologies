@@ -37,29 +37,30 @@
 
 ---
 
-## Milestone 2 — Visual Zero Trust Admin Console UI (`B08+ Phase`)
+## Milestone 2 — Visual Zero Trust Admin Console UI (`B08 Implemented Locally`)
 
-**Goal**: Provide a separate visual Zero Trust Admin workspace consuming the B04–B06 APIs.
+**Goal**: Provide a separate, isolated visual Zero Trust Admin workspace consuming the B01–B08 APIs.
 
-1. Configure **Cloudflare Zero Trust Access** policy protecting `admin.<domain>` and `/api/admin/*` (`<= 50` free seats).
-2. Build separate authenticated Admin Console UI modules consuming existing B04–B06 endpoints:
-   - **Enquiries Inbox** (status triage & internal notes)
-   - **INR Pricing & Revision Manager** (`owner`-only approve/publish toggle `pricingStatus = 'approved'` + `isPublished = true`)
-   - **CMS Editorial & Case Study Authorization Manager**
-   - **R2 Media Upload & Governance Manager** (`POST/PUT/POST /api/admin/media/uploads*`, approval/withdraw/reconcile)
-   - **Audit Log Viewer** (`GET /api/admin/audit-logs`)
-3. Verify RBAC separation end-to-end across UI and API.
+1. Isolated Admin Console (`/apps/admin/` building to `/dist-admin/` with strict `noindex, nofollow`, `X-Frame-Options: DENY`, `frame-ancestors 'none'`) completed and verified against local D1/R2 (`B08`).
+2. Complete authenticated Admin Console UI modules wired to live Worker endpoints:
+   - **Operations Overview** (`GET /api/admin/overview` live SQL aggregates with Editor slice redaction)
+   - **Enquiries Inbox** (search `q`, `sourceChannel` filters, optimistic `409` conflict recovery, safe `mailto:`/WhatsApp, Owner-only CSV export)
+   - **INR Pricing & Revision Manager** (`owner`-only approve/publish toggle `pricingStatus = 'approved'` + `isPublished = true`, all `14` services in `INR ₹`)
+   - **CMS Editorial & Case Study Authorization Manager** (draft preview, `client_authorizations` gate, auto-unpublish on revocation)
+   - **R2 Media Upload & Governance Manager** (3-step SHA-256 quarantine upload, Owner-only private downloads, dry-run/committed quota reconciliation)
+   - **AI Assistant Operations & Knowledge Base** (kill-switch, `<= 500` req / `<= 8,000` Neurons/day counters, EN/HI/Hinglish knowledge CRUD/publish)
+   - **Audit Log Viewer & Security Posture** (`GET /api/admin/audit-logs`, `GET /api/admin/security/context`)
+3. Remote Cloudflare Zero Trust Access policy (`admin.<domain>` and `/api/admin/*`, `<= 50` free seats) and production hosting remain deferred to remote cutover.
 
 ---
 
-## Milestone 3 — Guardrailed Workers AI Assistant (`VITE_ENABLE_ASSISTANT_AI`)
+## Milestone 3 — Guardrailed Workers AI Assistant (`B07 Implemented Locally — VITE_ENABLE_ASSISTANT_AI="false" Default`)
 
-**Goal**: Activate `POST /api/chat` strictly within Cloudflare Workers AI's `10,000` Neurons/day free allowance.
+**Goal**: Activate `POST /api/chat` strictly within Cloudflare Workers AI's `10,000` Neurons/day free allowance (`500` requests/day & `8,000` Neurons/day ceilings).
 
-1. Verify currently eligible free-tier text generation model in Cloudflare Workers AI docs and bind `WORKERS_AI_MODEL` server-side.
-2. Implement `POST /api/chat` with FAQ-first interception, prompt-injection deflection, `4`-turn context cap, `max_tokens <= 450`, IP/session rate limiting, and atomic D1 `assistant_usage_logs` daily cap (`500` requests/day default).
-3. Add Admin Assistant Kill-Switch & Daily Budget Monitor UI (`GET/PATCH /api/admin/assistant`).
-4. Load-test `429` exhaustion verifying seamless frontend fallback to local `faqEngine.ts`, then enable `VITE_ENABLE_ASSISTANT_AI="true"`.
+1. Grounded multilingual `POST /api/chat` (`B07`) implemented with FAQ-first interception, prompt-injection deflection, `4`-turn context cap, `max_tokens <= 450`, IP/session rate limiting, and atomic D1 `assistant_usage_logs` / `assistant_budget_reservations`.
+2. Admin Assistant Kill-Switch & Daily Budget Monitor UI (`AiAssistantPage` + `AiKnowledgePage`) integrated cleanly in `/apps/admin/`.
+3. Remote Workers AI activation (`ENABLE_ASSISTANT_AI="true"`, `ASSISTANT_PROVIDER_MODE="workers_ai"`, `VITE_ENABLE_ASSISTANT_AI="true"`) remains disabled until remote cloud cutover and staging Neuron verification.
 
 ---
 

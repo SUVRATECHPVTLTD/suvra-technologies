@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { generateEnquiryReferenceCode } from '../../lib/enquiries/validation';
 import type { SuvraDatabase } from '../client';
@@ -194,11 +194,28 @@ export function createEnquiriesRepository(db: SuvraDatabase) {
 
     async listMinimalForAdmin(params?: {
       status?: EnquiryStatus;
+      sourceChannel?: EnquiryChannel;
+      q?: string;
       limit?: number;
       offset?: number;
     }): Promise<PaginatedResult<AdminEnquiryListItem>> {
       const { limit, offset } = clampPagination(params?.limit ?? 20, params?.offset ?? 0);
-      const condition = params?.status ? eq(enquiries.status, params.status) : undefined;
+      const clauses: SQL[] = [];
+      if (params?.status) {
+        clauses.push(eq(enquiries.status, params.status));
+      }
+      if (params?.sourceChannel) {
+        clauses.push(eq(enquiries.sourceChannel, params.sourceChannel));
+      }
+      const trimmedSearch = params?.q?.trim();
+      if (trimmedSearch) {
+        const escaped = trimmedSearch.toLowerCase().replace(/[!%_]/g, (ch) => `!${ch}`);
+        const pattern = `%${escaped}%`;
+        clauses.push(
+          sql`(lower(${enquiries.referenceCode}) LIKE ${pattern} ESCAPE '!' OR lower(${enquiries.fullName}) LIKE ${pattern} ESCAPE '!' OR lower(${enquiries.email}) LIKE ${pattern} ESCAPE '!' OR lower(coalesce(${enquiries.companyName}, '')) LIKE ${pattern} ESCAPE '!')`
+        );
+      }
+      const condition = clauses.length > 0 ? and(...clauses) : undefined;
 
       const rows = await db
         .select({
@@ -249,6 +266,40 @@ export function createEnquiriesRepository(db: SuvraDatabase) {
         offset,
         hasMore,
       };
+    },
+
+    async listForExportBounded(params?: {
+      status?: EnquiryStatus;
+      sourceChannel?: EnquiryChannel;
+      q?: string;
+      limit?: number;
+    }): Promise<AdminEnquirySummary[]> {
+      const safeLimit = Math.min(Math.max(1, Math.trunc(params?.limit ?? 250)), 250);
+      const clauses: SQL[] = [];
+      if (params?.status) {
+        clauses.push(eq(enquiries.status, params.status));
+      }
+      if (params?.sourceChannel) {
+        clauses.push(eq(enquiries.sourceChannel, params.sourceChannel));
+      }
+      const trimmedSearch = params?.q?.trim();
+      if (trimmedSearch) {
+        const escaped = trimmedSearch.toLowerCase().replace(/[!%_]/g, (ch) => `!${ch}`);
+        const pattern = `%${escaped}%`;
+        clauses.push(
+          sql`(lower(${enquiries.referenceCode}) LIKE ${pattern} ESCAPE '!' OR lower(${enquiries.fullName}) LIKE ${pattern} ESCAPE '!' OR lower(${enquiries.email}) LIKE ${pattern} ESCAPE '!' OR lower(coalesce(${enquiries.companyName}, '')) LIKE ${pattern} ESCAPE '!')`
+        );
+      }
+      const condition = clauses.length > 0 ? and(...clauses) : undefined;
+
+      const rows = await db
+        .select()
+        .from(enquiries)
+        .where(condition)
+        .orderBy(desc(enquiries.createdAt))
+        .limit(safeLimit);
+
+      return rows.map(mapRowToAdminSummary);
     },
 
     async getDetailForAdmin(id: string): Promise<AdminEnquirySummary | null> {

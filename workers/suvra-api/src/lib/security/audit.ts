@@ -57,6 +57,7 @@ export type SecurityAuditEventType =
   | 'ENQUIRY_DUPLICATE_REPLAYED'
   | 'ENQUIRY_ACCESSED'
   | 'ENQUIRY_STATUS_UPDATED'
+  | 'ENQUIRY_EXPORTED'
   | 'ENQUIRY_NOTIFICATION_FAILED'
   | 'ENQUIRY_RETENTION_CLEANUP'
   | 'PRICING_DRAFT_CREATED'
@@ -171,6 +172,7 @@ export function inferEventCategory(eventType: SecurityAuditEventType): SecurityA
     case 'SECURITY_STATUS_INSPECTED':
     case 'ENQUIRY_ACCESSED':
     case 'ENQUIRY_STATUS_UPDATED':
+    case 'ENQUIRY_EXPORTED':
       return 'data_access';
     case 'PRICING_DRAFT_CREATED':
     case 'PRICING_DRAFT_UPDATED':

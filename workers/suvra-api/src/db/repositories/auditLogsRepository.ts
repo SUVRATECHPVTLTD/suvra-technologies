@@ -1,4 +1,4 @@
-import { desc, eq, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, lte, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { sanitizeLogMeta } from '../../lib/logger';
 import {
@@ -76,12 +76,24 @@ export function createAuditLogsRepository(db: SuvraDatabase) {
     },
 
     async listBounded(params?: {
+      eventCategory?: (typeof AUDIT_CATEGORIES)[number];
       eventType?: (typeof AUDIT_EVENT_TYPES)[number];
+      outcome?: (typeof AUDIT_OUTCOMES)[number];
       limit?: number;
       offset?: number;
     }): Promise<PaginatedResult<AuditLogRow>> {
       const { limit, offset } = clampPagination(params?.limit ?? 25, params?.offset ?? 0);
-      const condition = params?.eventType ? eq(auditLogs.eventType, params.eventType) : undefined;
+      const clauses: SQL[] = [];
+      if (params?.eventCategory) {
+        clauses.push(eq(auditLogs.eventCategory, params.eventCategory));
+      }
+      if (params?.eventType) {
+        clauses.push(eq(auditLogs.eventType, params.eventType));
+      }
+      if (params?.outcome) {
+        clauses.push(eq(auditLogs.outcome, params.outcome));
+      }
+      const condition = clauses.length > 0 ? and(...clauses) : undefined;
 
       const rows = await db
         .select({

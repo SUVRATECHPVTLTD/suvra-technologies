@@ -37,6 +37,7 @@ import { createAdminAuditRoutes } from './routes/adminAudit';
 import { createAdminCaseStudyRoutes } from './routes/adminCaseStudies';
 import { createAdminEnquiryRoutes } from './routes/adminEnquiries';
 import { createAdminMediaRoutes } from './routes/adminMedia';
+import { createAdminOverviewRoutes } from './routes/adminOverview';
 import { createAdminPricingRoutes } from './routes/adminPricing';
 import { createAdminSecurityRoutes } from './routes/adminSecurity';
 import { createChatRoutes } from './routes/chat';
@@ -305,6 +306,14 @@ export function createApp(options?: CreateAppOptions): Hono<AppContextEnv> {
   app.route(
     '/api',
     createAdminAiKnowledgeRoutes({
+      jwtVerifier,
+      resolveRateLimiter,
+      auditSink: baseAuditSink,
+    })
+  );
+  app.route(
+    '/api',
+    createAdminOverviewRoutes({
       jwtVerifier,
       resolveRateLimiter,
       auditSink: baseAuditSink,

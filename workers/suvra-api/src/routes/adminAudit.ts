@@ -1,7 +1,11 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { createDatabaseClient } from '../db/client';
-import { AUDIT_EVENT_TYPES } from '../db/constants';
+import {
+  AUDIT_CATEGORIES,
+  AUDIT_EVENT_TYPES,
+  AUDIT_OUTCOMES,
+} from '../db/constants';
 import { createAuditLogsRepository } from '../db/repositories/auditLogsRepository';
 import type { ZeroTrustJwtVerifier } from '../lib/auth/jwt';
 import { ApiError, jsonErrorResponse } from '../lib/errors';
@@ -19,7 +23,9 @@ export interface AdminAuditRoutesDeps {
   auditSink?: SecurityAuditSink;
 }
 
+const EventCategorySchema = z.enum(AUDIT_CATEGORIES);
 const EventTypeSchema = z.enum(AUDIT_EVENT_TYPES);
+const OutcomeSchema = z.enum(AUDIT_OUTCOMES);
 
 export function createAdminAuditRoutes(deps: AdminAuditRoutesDeps): Hono<AppContextEnv> {
   const routes = new Hono<AppContextEnv>();
@@ -43,10 +49,23 @@ export function createAdminAuditRoutes(deps: AdminAuditRoutesDeps): Hono<AppCont
     async (c) => {
       const d1 = requireD1(c);
       const pagination = parsePaginationQuery(c);
+      const rawEventCategory = c.req.query('eventCategory');
       const rawEventType = c.req.query('eventType');
+      const rawOutcome = c.req.query('outcome');
+
+      let eventCategory: (typeof AUDIT_CATEGORIES)[number] | undefined;
+      if (rawEventCategory !== undefined && rawEventCategory !== '') {
+        const parsed = EventCategorySchema.safeParse(rawEventCategory);
+        if (!parsed.success) {
+          throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid eventCategory filter parameter.', {
+            eventCategory: ['Unsupported audit event category filter.'],
+          });
+        }
+        eventCategory = parsed.data;
+      }
 
       let eventType: (typeof AUDIT_EVENT_TYPES)[number] | undefined;
-      if (rawEventType !== undefined) {
+      if (rawEventType !== undefined && rawEventType !== '') {
         const parsed = EventTypeSchema.safeParse(rawEventType);
         if (!parsed.success) {
           throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid eventType filter parameter.', {
@@ -56,9 +75,22 @@ export function createAdminAuditRoutes(deps: AdminAuditRoutesDeps): Hono<AppCont
         eventType = parsed.data;
       }
 
+      let outcome: (typeof AUDIT_OUTCOMES)[number] | undefined;
+      if (rawOutcome !== undefined && rawOutcome !== '') {
+        const parsed = OutcomeSchema.safeParse(rawOutcome);
+        if (!parsed.success) {
+          throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid outcome filter parameter.', {
+            outcome: ['Unsupported audit outcome filter.'],
+          });
+        }
+        outcome = parsed.data;
+      }
+
       const repo = createAuditLogsRepository(createDatabaseClient(d1));
       const page = await repo.listBounded({
+        ...(eventCategory ? { eventCategory } : {}),
         ...(eventType ? { eventType } : {}),
+        ...(outcome ? { outcome } : {}),
         ...(pagination.limit !== undefined ? { limit: pagination.limit } : {}),
         ...(pagination.offset !== undefined ? { offset: pagination.offset } : {}),
       });

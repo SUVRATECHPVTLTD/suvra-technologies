@@ -12,7 +12,6 @@ import {
 import { INDUSTRIES_DATA, getIndustryBySlug } from '../data/industries';
 import { SERVICES_DATA, getServiceBySlug } from '../data/services';
 import type {
-  AdminSafeMediaSummary,
   ApiResult,
   BlogArticle,
   CareerRole,
@@ -21,12 +20,6 @@ import type {
   FAQItem,
   IndustryItem,
   LocationCoverage,
-  MediaBucketScope,
-  MediaCategory,
-  MediaDownloadTokenResult,
-  MediaLifecycleStatus,
-  MediaReconciliationReport,
-  MediaUploadInitiationResult,
   ProductDirection,
   ProjectConcept,
   PublicArticleDetail,
@@ -1120,174 +1113,5 @@ export const suvraApi = {
         options.signal.removeEventListener('abort', onExternalAbort);
       }
     }
-  },
-
-  // Future B08 Admin Media API contract methods (never invoked by public routes)
-  async listAdminMediaAssets(filters?: {
-    bucketScope?: MediaBucketScope;
-    category?: MediaCategory;
-    lifecycleStatus?: MediaLifecycleStatus;
-    limit?: number;
-    offset?: number;
-  }): Promise<ApiResult<{ items: AdminSafeMediaSummary[]; hasMore: boolean }>> {
-    if (!API_BASE_URL) {
-      return {
-        ok: false,
-        source: 'local-fixture',
-        code: 'SERVICE_UNAVAILABLE',
-        message: 'Worker API base URL is not configured.',
-        data: { items: [], hasMore: false },
-      };
-    }
-    const query = new URLSearchParams();
-    if (filters?.bucketScope) query.set('bucketScope', filters.bucketScope);
-    if (filters?.category) query.set('category', filters.category);
-    if (filters?.lifecycleStatus) query.set('lifecycleStatus', filters.lifecycleStatus);
-    if (filters?.limit !== undefined) query.set('limit', String(filters.limit));
-    if (filters?.offset !== undefined) query.set('offset', String(filters.offset));
-    const qs = query.toString();
-
-    const result = await fetchJsonWithTimeoutAndRetry(
-      `${API_BASE_URL}/api/admin/media${qs ? `?${qs}` : ''}`,
-      { maxRetries: 0 }
-    );
-    if (!result.ok || !isPlainSuccessEnvelope(result.body)) {
-      return {
-        ok: false,
-        source: 'cloudflare-worker',
-        status: result.ok ? result.status : result.status,
-        code: result.ok ? 'INVALID_RESPONSE_CONTRACT' : result.code,
-        message: result.ok ? 'Unexpected admin media response.' : result.message,
-        data: { items: [], hasMore: false },
-      };
-    }
-    const items = Array.isArray(result.body.data.items)
-      ? (result.body.data.items as AdminSafeMediaSummary[])
-      : [];
-    return {
-      ok: true,
-      source: 'cloudflare-worker',
-      status: result.status,
-      data: {
-        items,
-        hasMore: result.body.data.hasMore === true,
-      },
-    };
-  },
-
-  async initiateAdminMediaUpload(payload: {
-    bucketScope: MediaBucketScope;
-    category: MediaCategory;
-    originalFilename: string;
-    declaredMimeType: string;
-    declaredMaxBytes: number;
-    altText?: string;
-    caption?: string;
-    isClientAuthorizedProject?: boolean;
-    clientAuthorizationId?: string;
-  }): Promise<ApiResult<MediaUploadInitiationResult | null>> {
-    if (!API_BASE_URL) {
-      return {
-        ok: false,
-        source: 'local-fixture',
-        code: 'SERVICE_UNAVAILABLE',
-        message: 'Worker API base URL is not configured.',
-        data: null,
-      };
-    }
-    const res = await fetch(`${API_BASE_URL}/api/admin/media/uploads`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const raw = await res.json().catch(() => null);
-    if (!res.ok || !isPlainSuccessEnvelope(raw)) {
-      const err = isWorkerErrorEnvelope(raw) ? raw.error : undefined;
-      return {
-        ok: false,
-        source: 'cloudflare-worker',
-        status: res.status,
-        code: err?.code ?? `HTTP_${res.status}`,
-        message: err?.message ?? 'Failed to initiate upload session.',
-        data: null,
-      };
-    }
-    return {
-      ok: true,
-      source: 'cloudflare-worker',
-      status: res.status,
-      data: raw.data as unknown as MediaUploadInitiationResult,
-    };
-  },
-
-  async issueAdminMediaDownloadToken(
-    assetId: string
-  ): Promise<ApiResult<MediaDownloadTokenResult | null>> {
-    if (!API_BASE_URL || !VALID_MEDIA_ASSET_ID_REGEX.test(assetId)) {
-      return {
-        ok: false,
-        source: 'local-fixture',
-        code: 'VALIDATION_ERROR',
-        message: 'Invalid media asset ID or API base URL.',
-        data: null,
-      };
-    }
-    const res = await fetch(`${API_BASE_URL}/api/admin/media/${encodeURIComponent(assetId)}/download-token`, {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-    });
-    const raw = await res.json().catch(() => null);
-    if (!res.ok || !isPlainSuccessEnvelope(raw)) {
-      const err = isWorkerErrorEnvelope(raw) ? raw.error : undefined;
-      return {
-        ok: false,
-        source: 'cloudflare-worker',
-        status: res.status,
-        code: err?.code ?? `HTTP_${res.status}`,
-        message: err?.message ?? 'Failed to issue download token.',
-        data: null,
-      };
-    }
-    return {
-      ok: true,
-      source: 'cloudflare-worker',
-      status: res.status,
-      data: raw.data as unknown as MediaDownloadTokenResult,
-    };
-  },
-
-  async triggerAdminMediaReconciliation(dryRun = true): Promise<ApiResult<MediaReconciliationReport | null>> {
-    if (!API_BASE_URL) {
-      return {
-        ok: false,
-        source: 'local-fixture',
-        code: 'SERVICE_UNAVAILABLE',
-        message: 'Worker API base URL is not configured.',
-        data: null,
-      };
-    }
-    const res = await fetch(`${API_BASE_URL}/api/admin/media/reconcile`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ dryRun }),
-    });
-    const raw = await res.json().catch(() => null);
-    if (!res.ok || !isPlainSuccessEnvelope(raw)) {
-      const err = isWorkerErrorEnvelope(raw) ? raw.error : undefined;
-      return {
-        ok: false,
-        source: 'cloudflare-worker',
-        status: res.status,
-        code: err?.code ?? `HTTP_${res.status}`,
-        message: err?.message ?? 'Failed to execute media reconciliation.',
-        data: null,
-      };
-    }
-    return {
-      ok: true,
-      source: 'cloudflare-worker',
-      status: res.status,
-      data: raw.data as unknown as MediaReconciliationReport,
-    };
   },
 };
