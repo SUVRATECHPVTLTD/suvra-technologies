@@ -3,6 +3,7 @@ import { createApp } from '../src/app';
 import { createDatabaseClient } from '../src/db/client';
 import { createEnquiriesRepository } from '../src/db/repositories';
 import { InMemorySecurityAuditSink } from '../src/lib/security/audit';
+import { neutralizeCsvCell } from '../src/routes/adminEnquiries';
 import type { WorkerBindings } from '../src/types/api';
 import { resetAndMigrateTestD1 } from './helpers/d1Harness';
 
@@ -289,5 +290,76 @@ describe('B08 Targeted Admin Backend Endpoints & Dev Role Switcher', () => {
     );
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get('access-control-allow-origin')).toBe('http://localhost:3001');
+  });
+
+  it('5. Excludes internal governance columns from default CSV export and neutralizes adversarial spreadsheet smuggling payloads', async () => {
+    const app = createApp({ logSink: () => {}, allowTestAdaptersForTesting: true });
+    const env = buildLocalAdminBindings(d1);
+    const repo = createEnquiriesRepository(createDatabaseClient(d1));
+
+    await repo.create({
+      sourceChannel: 'start_project',
+      fullName: ' \u200B\u0007=HYPERLINK("https://evil.example","Click")',
+      email: 'adv.csv@example.com',
+      phone: '+91 72819 21311',
+      companyName: '\uFF1DSUM(A1:A2)',
+      services: ['custom-software-development'],
+      projectDescription: 'Adversarial CSV trigger verification with control characters.',
+      budgetRange: '₹1,50,000 – ₹3,50,000',
+      timeline: '4 – 8 Weeks',
+      lawfulBasis: 'consent',
+      enquiryNoticeAcknowledged: true,
+      privacyNoticeVersion: 'b04-local-test-v1',
+    });
+
+    await repo.create({
+      sourceChannel: 'contact_page',
+      fullName: '\t\uFEFF@IMPORTXML("https://evil.example","//a")',
+      email: 'adv.csv2@example.com',
+      companyName: ' \u2212CMD("calc")',
+      services: [],
+      projectDescription: 'Second adversarial payload testing leading tab, ZWSP, and Unicode minus.',
+      budgetRange: 'Custom Scope',
+      timeline: 'Flexible / Exploratory',
+      lawfulBasis: 'pre_contractual_request',
+      enquiryNoticeAcknowledged: true,
+      privacyNoticeVersion: 'b04-local-test-v1',
+    });
+
+    const exportRes = await app.request(
+      '/api/admin/enquiries/export?limit=250',
+      { headers: { 'X-Dev-Auth-Email': OWNER_EMAIL } },
+      env
+    );
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.headers.get('cache-control')).toBe('no-store');
+
+    const csvText = await exportRes.text();
+    const [headerLine = '', ...dataLines] = csvText.split('\r\n');
+    expect(headerLine).toBe(
+      '"referenceCode","status","sourceChannel","fullName","email","phone","companyName","services","budgetRange","timeline","notificationStatus","createdAt","updatedAt"'
+    );
+    expect(headerLine).not.toContain('lawfulBasis');
+    expect(headerLine).not.toContain('privacyNoticeVersion');
+    expect(headerLine).not.toContain('legalHold');
+    expect(dataLines.length).toBe(2);
+
+    // Every trigger variant is neutralized with leading apostrophe inside RFC 4180 quotes
+    expect(csvText).toContain('"\'=HYPERLINK(""https://evil.example"",""Click"")"');
+    expect(csvText).toContain('"\'\uFF1DSUM(A1:A2)"');
+    expect(csvText).toContain('"\'@IMPORTXML(""https://evil.example"",""//a"")"');
+    expect(csvText).toContain('"\'\u2212CMD(""calc"")"');
+    expect(csvText).toContain('"\'+91 72819 21311"');
+
+    // Direct unit check on untrimmed adversarial payloads (whitespace/ZWSP/C0/C1/fullwidth/newlines)
+    expect(neutralizeCsvCell(' \u200B\u0007=HYPERLINK("https://evil.example","Click")')).toBe(
+      '"\' =HYPERLINK(""https://evil.example"",""Click"")"'
+    );
+    expect(neutralizeCsvCell('\t\uFEFF@IMPORTXML("https://evil.example","//a")')).toBe(
+      '"\'\t@IMPORTXML(""https://evil.example"",""//a"")"'
+    );
+    expect(neutralizeCsvCell(' \u2212CMD("calc")')).toBe('"\' \u2212CMD(""calc"")"');
+    expect(neutralizeCsvCell(' \uFF0B1+1')).toBe('"\' \uFF0B1+1"');
+    expect(neutralizeCsvCell('line1\r\n=1+1')).toBe('"line1 =1+1"');
   });
 });

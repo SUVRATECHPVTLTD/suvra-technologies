@@ -3,6 +3,14 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFileSync, spawn } from 'node:child_process';
 import zlib from 'node:zlib';
+import {
+  applyIsolatedMigrationsAndSeed,
+  assertDefaultStateUnchanged,
+  captureDefaultStateSnapshot,
+  cleanupIsolatedPersistDir,
+  createIsolatedPersistDir,
+  queryIsolatedD1,
+} from './lib/e2ePersistence.mjs';
 
 const require = createRequire(import.meta.url);
 const playwrightPath = fs.existsSync('/usr/local/share/bun-global/node_modules/playwright-core')
@@ -90,60 +98,6 @@ function createMinimalPdfBuffer() {
   );
 }
 
-function queryLocalD1(sql) {
-  const raw = execFileSync(
-    'bun',
-    [
-      'x',
-      '--cwd',
-      'workers/suvra-api',
-      'wrangler',
-      'd1',
-      'execute',
-      'DB',
-      '--local',
-      '--json',
-      '--command',
-      sql,
-    ],
-    { encoding: 'utf8' }
-  );
-  const parsed = JSON.parse(raw);
-  return parsed?.[0]?.results ?? [];
-}
-
-function cleanupSyntheticB06Rows() {
-  try {
-    queryLocalD1(`
-      UPDATE cms_articles SET status = 'draft', published_revision_id = NULL, current_revision_id = NULL
-      WHERE slug LIKE 'b06-e2e-%';
-      DELETE FROM cms_article_revisions
-      WHERE article_id IN (SELECT id FROM cms_articles WHERE slug LIKE 'b06-e2e-%');
-      DELETE FROM cms_articles WHERE slug LIKE 'b06-e2e-%';
-
-      UPDATE cms_case_studies SET status = 'draft', published_revision_id = NULL, current_revision_id = NULL
-      WHERE slug LIKE 'b06-e2e-%';
-      DELETE FROM cms_case_study_revisions
-      WHERE case_study_id IN (SELECT id FROM cms_case_studies WHERE slug LIKE 'b06-e2e-%');
-      DELETE FROM cms_case_studies WHERE slug LIKE 'b06-e2e-%';
-
-      DELETE FROM media_upload_sessions
-      WHERE created_by_actor LIKE '%@suvra.example'
-         OR media_asset_id IN (SELECT id FROM media_assets WHERE original_filename_sanitized LIKE 'b06-e2e-%');
-      DELETE FROM media_assets
-      WHERE created_by_actor LIKE '%@suvra.example' OR original_filename_sanitized LIKE 'b06-e2e-%';
-      UPDATE storage_usage_counters
-      SET active_object_count = 0, active_bytes = 0, reserved_bytes = 0, pending_session_count = 0;
-      DELETE FROM audit_logs WHERE actor_email_masked LIKE '%@suvra.example';
-    `);
-    execFileSync('bun', ['--cwd=workers/suvra-api', 'run', 'db:seed:local'], {
-      stdio: 'pipe',
-    });
-  } catch (err) {
-    console.error('Warning during B06 D1 cleanup:', err);
-  }
-}
-
 async function waitForHttpOk(url, timeoutMs = 30_000) {
   const startedAt = Date.now();
   let lastError;
@@ -192,15 +146,29 @@ async function adminJson(path, method = 'GET', body) {
 }
 
 async function stopProcess(proc) {
-  if (!proc || proc.killed) return;
-  proc.kill('SIGTERM');
+  if (!proc || proc.killed || !proc.pid) return;
+  try {
+    process.kill(-proc.pid, 'SIGTERM');
+  } catch {
+    try {
+      proc.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+  }
   await new Promise((resolve) => {
     const timer = setTimeout(() => {
-      if (!proc.killed) {
-        proc.kill('SIGKILL');
+      try {
+        process.kill(-proc.pid, 'SIGKILL');
+      } catch {
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
       }
       resolve();
-    }, 3000);
+    }, 1500);
     proc.once('exit', () => {
       clearTimeout(timer);
       resolve();
@@ -208,7 +176,7 @@ async function stopProcess(proc) {
   });
 }
 
-function startLocalWorker(flags) {
+function startLocalWorker(flags, persistDir) {
   const vars = [
     'APP_ENV:local',
     `ENABLE_PUBLIC_CMS_API:${flags.enablePublicCmsApi}`,
@@ -225,19 +193,52 @@ function startLocalWorker(flags) {
     `ADMIN_ALLOWED_ORIGINS:${B06_FRONTEND_URL},http://localhost:3000`,
     'IP_HASH_SALT:local-b06-e2e-salt-must-be-32-chars!!',
   ];
-  const args = ['x', '--cwd', 'workers/suvra-api', 'wrangler', 'dev', '--local', '--port', '8788', '--ip', '127.0.0.1'];
+  const args = [
+    'x',
+    '--cwd',
+    'workers/suvra-api',
+    'wrangler',
+    'dev',
+    '--local',
+    '--persist-to',
+    persistDir,
+    '--port',
+    '8788',
+    '--ip',
+    '127.0.0.1',
+  ];
   for (const v of vars) {
     args.push('--var', v);
   }
-  return spawn('bun', args, { stdio: 'pipe' });
+  return spawn('bun', args, { stdio: 'pipe', detached: true });
 }
 
 async function run() {
-  cleanupSyntheticB06Rows();
+  const defaultStateSnapshot = captureDefaultStateSnapshot();
+  const persistDir = createIsolatedPersistDir('suvra-b06-persist-');
+  applyIsolatedMigrationsAndSeed(persistDir);
 
   let workerProc = null;
   let b06PreviewProc = null;
   let defaultPreviewProc = null;
+  let cleaned = false;
+
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await stopProcess(workerProc);
+    await stopProcess(b06PreviewProc);
+    await stopProcess(defaultPreviewProc);
+    fs.rmSync(B06_DIST_DIR, { recursive: true, force: true });
+    cleanupIsolatedPersistDir(persistDir);
+  };
+
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, () => {
+      void cleanup().finally(() => process.exit(1));
+    });
+  }
+
   const browser = await chromium.launch({
     ...(CHROMIUM_EXEC ? { executablePath: CHROMIUM_EXEC } : {}),
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
@@ -250,12 +251,19 @@ async function run() {
     // 1. Default static flags mode (VITE_ENABLE_MEDIA_API=false): zero /api/media calls
     let defaultUrl = DEFAULT_FRONTEND_URL;
     if (!(await isReachable(defaultUrl))) {
-      execFileSync('bun', ['run', 'build'], { stdio: 'pipe' });
+      const cleanBuildEnv = { ...process.env, NODE_ENV: 'production' };
+      delete cleanBuildEnv.VITE_API_BASE_URL;
+      delete cleanBuildEnv.VITE_ENABLE_CMS_API;
+      delete cleanBuildEnv.VITE_ENABLE_PRICING_API;
+      delete cleanBuildEnv.VITE_ENABLE_MEDIA_API;
+      delete cleanBuildEnv.VITE_ENABLE_ASSISTANT_AI;
+      delete cleanBuildEnv.VITE_ENABLE_ENQUIRY_API;
+      execFileSync('bun', ['run', 'build'], { stdio: 'pipe', env: cleanBuildEnv });
       defaultUrl = 'http://127.0.0.1:4172';
       defaultPreviewProc = spawn(
         'bun',
         ['x', 'vite', 'preview', '--port', '4172', '--strictPort', '--host', '127.0.0.1'],
-        { stdio: 'pipe' }
+        { stdio: 'pipe', detached: true }
       );
       await waitForHttpOk(defaultUrl);
     }
@@ -283,12 +291,15 @@ async function run() {
     results.defaultDisabledMediaMode = 'PASS';
 
     // 2. Verify /api/media/:assetId returns 503 when ENABLE_PUBLIC_MEDIA_DELIVERY=false
-    workerProc = startLocalWorker({
-      enablePublicCmsApi: 'true',
-      enableMediaStorage: 'true',
-      enablePublicMediaDelivery: 'false',
-      enablePrivateAttachments: 'false',
-    });
+    workerProc = startLocalWorker(
+      {
+        enablePublicCmsApi: 'true',
+        enableMediaStorage: 'true',
+        enablePublicMediaDelivery: 'false',
+        enablePrivateAttachments: 'false',
+      },
+      persistDir
+    );
     await waitForHttpOk(`${B06_WORKER_URL}/api/health`);
 
     const disabledMediaRes = await fetch(`${B06_WORKER_URL}/api/media/nonexistent-asset-1234`, {
@@ -330,16 +341,19 @@ async function run() {
         '--host',
         '127.0.0.1',
       ],
-      { stdio: 'pipe' }
+      { stdio: 'pipe', detached: true }
     );
     await waitForHttpOk(B06_FRONTEND_URL);
 
-    workerProc = startLocalWorker({
-      enablePublicCmsApi: 'true',
-      enableMediaStorage: 'true',
-      enablePublicMediaDelivery: 'true',
-      enablePrivateAttachments: 'true',
-    });
+    workerProc = startLocalWorker(
+      {
+        enablePublicCmsApi: 'true',
+        enableMediaStorage: 'true',
+        enablePublicMediaDelivery: 'true',
+        enablePrivateAttachments: 'true',
+      },
+      persistDir
+    );
     await waitForHttpOk(`${B06_WORKER_URL}/api/health`);
 
     // 4. Upload real decodable PNG to local Miniflare R2 quarantine -> promote -> review -> approve
@@ -561,7 +575,8 @@ async function run() {
     const reconcileReport = await adminJson('/api/admin/media/reconcile', 'POST', { dryRun: false });
     assert(reconcileReport.data.dryRun === false, 'Expected non-dry-run reconcile report');
 
-    const countersCheck = queryLocalD1(
+    const countersCheck = queryIsolatedD1(
+      persistDir,
       'SELECT bucket_scope, active_object_count, active_bytes, reserved_bytes, pending_session_count FROM storage_usage_counters'
     );
     for (const c of countersCheck) {
@@ -599,14 +614,13 @@ async function run() {
 
     await context.close();
     assert(consoleErrors.length === 0, `Unexpected browser errors: ${consoleErrors.join(' | ')}`);
+    assertDefaultStateUnchanged(defaultStateSnapshot);
+    results.isolatedPersistenceSentinel = 'PASS';
     console.log(JSON.stringify({ status: 'PASS', results }, null, 2));
   } finally {
-    await browser.close();
-    await stopProcess(workerProc);
-    await stopProcess(b06PreviewProc);
-    await stopProcess(defaultPreviewProc);
-    fs.rmSync(B06_DIST_DIR, { recursive: true, force: true });
-    cleanupSyntheticB06Rows();
+    await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 4000))]);
+    await cleanup();
+    assertDefaultStateUnchanged(defaultStateSnapshot);
   }
 }
 

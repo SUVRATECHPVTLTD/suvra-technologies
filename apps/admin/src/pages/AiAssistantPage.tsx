@@ -299,7 +299,8 @@ export function AiAssistantPage() {
                 >
                   {data.models.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.label} ({m.tier})
+                      {m.displayName}
+                      {m.recommendedDefault ? ' (Default)' : ''}
                     </option>
                   ))}
                 </select>

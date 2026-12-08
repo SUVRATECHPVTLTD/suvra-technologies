@@ -1,6 +1,14 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFileSync, spawn } from 'node:child_process';
+import {
+  applyIsolatedMigrationsAndSeed,
+  assertDefaultStateUnchanged,
+  captureDefaultStateSnapshot,
+  cleanupIsolatedPersistDir,
+  createIsolatedPersistDir,
+  queryIsolatedD1,
+} from './lib/e2ePersistence.mjs';
 
 const require = createRequire(import.meta.url);
 const playwrightPath = fs.existsSync('/usr/local/share/bun-global/node_modules/playwright-core')
@@ -22,60 +30,6 @@ const CHROMIUM_EXEC =
 function assert(cond, message) {
   if (!cond) {
     throw new Error(`B07 E2E ASSERTION FAILED: ${message}`);
-  }
-}
-
-function queryLocalD1(sql) {
-  const raw = execFileSync(
-    'bun',
-    [
-      '--cwd',
-      'workers/suvra-api',
-      'wrangler',
-      'd1',
-      'execute',
-      'DB',
-      '--local',
-      '--json',
-      '--command',
-      sql,
-    ],
-    { encoding: 'utf8' }
-  );
-  const parsed = JSON.parse(raw);
-  return parsed?.[0]?.results ?? [];
-}
-
-function cleanupSyntheticB07Rows() {
-  try {
-    queryLocalD1(`
-      DELETE FROM assistant_budget_reservations;
-      DELETE FROM assistant_session_windows;
-      DELETE FROM assistant_usage_logs;
-      UPDATE assistant_config
-      SET enabled = 1,
-          ai_backend_enabled = 0,
-          active_model_id = '@cf/meta/llama-3.1-8b-instruct-fp8-fast',
-          max_input_chars = 500,
-          max_output_tokens = 450,
-          max_context_turns = 4,
-          max_session_ai_requests = 10,
-          session_window_seconds = 600,
-          daily_ai_budget_requests = 500,
-          daily_neuron_budget = 8000,
-          request_timeout_ms = 12000,
-          version = 1,
-          updated_by_actor = 'system_seed'
-      WHERE id = 'default';
-      DELETE FROM audit_logs
-      WHERE actor_email_masked LIKE '%@suvra.example'
-         OR event_category = 'assistant';
-    `);
-    execFileSync('bun', ['--cwd=workers/suvra-api', 'run', 'db:seed:local'], {
-      stdio: 'pipe',
-    });
-  } catch (err) {
-    console.error('Warning during B07 D1 cleanup:', err);
   }
 }
 
@@ -157,7 +111,7 @@ async function stopProcess(proc) {
   });
 }
 
-function startLocalWorker() {
+function startLocalWorker(persistDir) {
   const vars = [
     'APP_ENV:local',
     'ENABLE_ASSISTANT_AI:true',
@@ -189,6 +143,8 @@ function startLocalWorker() {
     'wrangler',
     'dev',
     '--local',
+    '--persist-to',
+    persistDir,
     '--port',
     '8789',
     '--ip',
@@ -227,11 +183,31 @@ async function askAssistant(page, text) {
 }
 
 async function run() {
-  cleanupSyntheticB07Rows();
+  const defaultStateSnapshot = captureDefaultStateSnapshot();
+  const persistDir = createIsolatedPersistDir('suvra-b07-persist-');
+  applyIsolatedMigrationsAndSeed(persistDir);
 
   let workerProc = null;
   let b07PreviewProc = null;
   let defaultPreviewProc = null;
+  let cleaned = false;
+
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await stopProcess(workerProc);
+    await stopProcess(b07PreviewProc);
+    await stopProcess(defaultPreviewProc);
+    fs.rmSync(B07_DIST_DIR, { recursive: true, force: true });
+    cleanupIsolatedPersistDir(persistDir);
+  };
+
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, () => {
+      void cleanup().finally(() => process.exit(1));
+    });
+  }
+
   const browser = await chromium.launch({
     ...(CHROMIUM_EXEC ? { executablePath: CHROMIUM_EXEC } : {}),
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],
@@ -244,7 +220,14 @@ async function run() {
     // 1. Default static flags (VITE_ENABLE_ASSISTANT_AI=false): zero /api/chat network requests
     let defaultUrl = DEFAULT_FRONTEND_URL;
     if (!(await isReachable(defaultUrl))) {
-      execFileSync('bun', ['run', 'build'], { stdio: 'pipe' });
+      const cleanBuildEnv = { ...process.env, NODE_ENV: 'production' };
+      delete cleanBuildEnv.VITE_API_BASE_URL;
+      delete cleanBuildEnv.VITE_ENABLE_CMS_API;
+      delete cleanBuildEnv.VITE_ENABLE_PRICING_API;
+      delete cleanBuildEnv.VITE_ENABLE_MEDIA_API;
+      delete cleanBuildEnv.VITE_ENABLE_ASSISTANT_AI;
+      delete cleanBuildEnv.VITE_ENABLE_ENQUIRY_API;
+      execFileSync('bun', ['run', 'build'], { stdio: 'pipe', env: cleanBuildEnv });
       defaultUrl = 'http://127.0.0.1:4175';
       defaultPreviewProc = spawn(
         'bun',
@@ -275,7 +258,7 @@ async function run() {
     results.defaultDisabledAiZeroNetworkCalls = 'PASS';
 
     // 2. Start local Worker + build opt-in B07 frontend bundle
-    workerProc = startLocalWorker();
+    workerProc = startLocalWorker(persistDir);
     await waitForHttpOk(`${B07_WORKER_URL}/api/health`);
 
     // Ensure admin toggle starts OFF, then switch ON cleanly via kill-switch API
@@ -474,7 +457,8 @@ async function run() {
     results.mobileViewportFit = 'PASS';
 
     // 5. Verify ZERO chat transcript persistence in D1 & Browser Storage + bundle confidentiality
-    const d1Leak = queryLocalD1(
+    const d1Leak = queryIsolatedD1(
+      persistDir,
       `SELECT COUNT(*) AS cnt FROM audit_logs WHERE metadata_json LIKE '%${uniquePhrase}%'`
     );
     assert(Number(d1Leak?.[0]?.cnt ?? 0) === 0, 'Raw chat transcript leaked into audit_logs');
@@ -503,14 +487,13 @@ async function run() {
 
     await context.close();
     assert(consoleErrors.length === 0, `Unexpected browser errors: ${consoleErrors.join(' | ')}`);
+    assertDefaultStateUnchanged(defaultStateSnapshot);
+    results.isolatedPersistenceSentinel = 'PASS';
     console.log(JSON.stringify({ status: 'PASS', results }, null, 2));
   } finally {
     await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 4000))]);
-    await stopProcess(workerProc);
-    await stopProcess(b07PreviewProc);
-    await stopProcess(defaultPreviewProc);
-    fs.rmSync(B07_DIST_DIR, { recursive: true, force: true });
-    cleanupSyntheticB07Rows();
+    await cleanup();
+    assertDefaultStateUnchanged(defaultStateSnapshot);
   }
 }
 

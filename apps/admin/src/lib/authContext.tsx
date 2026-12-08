@@ -1,8 +1,17 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
+  abortAllAdminRequests,
   adminApi,
   LOCAL_DEV_AUTH_UI_ENABLED,
+  registerSessionInvalidationHandler,
+  setInMemoryDevAuthEmail,
 } from './apiClient';
+import {
+  createSessionLifecycleManager,
+  type AuthSessionError,
+  type RefreshReason,
+  type SessionSnapshot,
+} from './sessionLifecycle';
 import type { AdminActor, SecurityContextData } from '../types/admin';
 
 export type ThemeMode = 'light' | 'dark';
@@ -31,68 +40,101 @@ interface AuthContextValue {
   actor: AdminActor | null;
   securityContext: SecurityContextData | null;
   loading: boolean;
-  authError: { code: string; message: string; status: number } | null;
+  authError: AuthSessionError | null;
+  sessionGeneration: number;
   theme: ThemeMode;
   toggleTheme: () => void;
   can: (permission: string) => boolean;
   isOwner: boolean;
   localDevModeActive: boolean;
-  refreshSession: () => Promise<void>;
+  refreshSession: (reason?: RefreshReason) => Promise<void>;
+  logout: (logoutUrl?: string) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [actor, setActor] = useState<AdminActor | null>(null);
-  const [securityContext, setSecurityContext] = useState<SecurityContextData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [authError, setAuthError] = useState<{ code: string; message: string; status: number } | null>(
-    null
-  );
+  const [snapshot, setSnapshot] = useState<SessionSnapshot>({
+    actor: null,
+    securityContext: null,
+    loading: true,
+    authError: null,
+    sessionGeneration: 0,
+  });
+
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const initial = readInitialTheme();
     applyThemeToDom(initial);
     return initial;
   });
 
-  const loadSession = useCallback(async () => {
-    setLoading(true);
-    setAuthError(null);
-
-    const meRes = await adminApi.getMe();
-    if (!meRes.ok || !meRes.data) {
-      setActor(null);
-      setSecurityContext(null);
-      setAuthError({
-        status: meRes.status,
-        code: meRes.error?.code ?? 'UNAUTHORIZED',
-        message:
-          meRes.error?.message ??
-          'Authentication required. Ensure Cloudflare Access Zero Trust session is active.',
-      });
-      setLoading(false);
-      return;
-    }
-
-    setActor(meRes.data);
-
-    if (meRes.data.permissions.includes('security:inspect')) {
-      const ctxRes = await adminApi.getSecurityContext();
-      if (ctxRes.ok && ctxRes.data) {
-        setSecurityContext(ctxRes.data);
-      } else {
-        setSecurityContext(null);
-      }
-    } else {
-      setSecurityContext(null);
-    }
-
-    setLoading(false);
-  }, []);
+  const managerRef = useRef<ReturnType<typeof createSessionLifecycleManager> | null>(null);
+  if (!managerRef.current) {
+    managerRef.current = createSessionLifecycleManager({
+      fetchMe: (signal) => adminApi.getMe(signal),
+      fetchSecurityContext: (signal) => adminApi.getSecurityContext(signal),
+      abortRequests: (reason) => abortAllAdminRequests(reason),
+      clearLocalDevIdentity: () => setInMemoryDevAuthEmail(undefined),
+      onStateChange: (next) => {
+        setSnapshot(next);
+      },
+    });
+  }
 
   useEffect(() => {
-    void loadSession();
-  }, [loadSession]);
+    const manager = managerRef.current!;
+    registerSessionInvalidationHandler((info) => {
+      manager.handleHttpError({
+        status: info.status,
+        code: info.code,
+        message: info.message,
+        source: 'resource',
+      });
+    });
+
+    void manager.refreshSession('init');
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      void manager.refreshSession('revalidate');
+    };
+
+    const handleOnline = () => {
+      void manager.refreshSession('revalidate');
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleVisibilityOrFocus);
+      window.addEventListener('online', handleOnline);
+    }
+
+    return () => {
+      registerSessionInvalidationHandler(null);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleVisibilityOrFocus);
+        window.removeEventListener('online', handleOnline);
+      }
+    };
+  }, []);
+
+  const refreshSession = useCallback(async (reason: RefreshReason = 'manual') => {
+    await managerRef.current!.refreshSession(reason);
+  }, []);
+
+  const logout = useCallback((logoutUrl = '/cdn-cgi/access/logout') => {
+    managerRef.current!.beginLogout();
+    if (typeof window !== 'undefined' && logoutUrl) {
+      window.location.assign(logoutUrl);
+    }
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -109,29 +151,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const can = useCallback(
     (permission: string): boolean => {
-      if (!actor) return false;
-      return actor.permissions.includes(permission);
+      if (!snapshot.actor) return false;
+      return snapshot.actor.permissions.includes(permission);
     },
-    [actor]
+    [snapshot.actor]
   );
 
   const localDevModeActive = Boolean(
-    LOCAL_DEV_AUTH_UI_ENABLED && actor?.authMethod === 'local_dev_bypass'
+    LOCAL_DEV_AUTH_UI_ENABLED && snapshot.actor?.authMethod === 'local_dev_bypass'
   );
 
   return (
     <AuthContext.Provider
       value={{
-        actor,
-        securityContext,
-        loading,
-        authError,
+        actor: snapshot.actor,
+        securityContext: snapshot.securityContext,
+        loading: snapshot.loading,
+        authError: snapshot.authError,
+        sessionGeneration: snapshot.sessionGeneration,
         theme,
         toggleTheme,
         can,
-        isOwner: actor?.role === 'owner',
+        isOwner: snapshot.actor?.role === 'owner',
         localDevModeActive,
-        refreshSession: loadSession,
+        refreshSession,
+        logout,
       }}
     >
       {children}

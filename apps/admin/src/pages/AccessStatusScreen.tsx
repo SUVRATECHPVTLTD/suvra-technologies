@@ -63,12 +63,12 @@ export function AccessStatusScreen() {
             Re-authenticate via Cloudflare Access
           </a>
 
-          {LOCAL_DEV_AUTH_UI_ENABLED && localDevModeActive && (
+          {LOCAL_DEV_AUTH_UI_ENABLED && (localDevModeActive || !isForbidden) && (
             <button
               type="button"
               onClick={() => {
-                setInMemoryDevAuthEmail('ofclsuvratech@gmail.com');
-                void refreshSession();
+                setInMemoryDevAuthEmail('owner@suvra.example');
+                void refreshSession('manual');
               }}
               className="inline-flex items-center gap-2 rounded-lg border border-amber-400 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200"
             >

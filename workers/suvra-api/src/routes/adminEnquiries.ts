@@ -74,14 +74,30 @@ const ExportEnquiriesQuerySchema = z.object({
     .optional(),
 });
 
-function neutralizeCsvCell(value: unknown): string {
+const CSV_LEADING_NOISE_REGEX =
+  /^[\s\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028\u2029\u2060\uFEFF]+/;
+const CSV_UNSAFE_CONTROL_OR_ZWSP_REGEX =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u2028\u2029\u2060\uFEFF]/g;
+
+export function neutralizeCsvCell(value: unknown): string {
   const raw =
     value === null || value === undefined
       ? ''
       : Array.isArray(value)
         ? value.join('; ')
         : String(value);
-  const formulaSafe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+
+  const collapsedNewlines = raw.replace(/\r\n|\r|\n/g, ' ');
+  const cleaned = collapsedNewlines.replace(CSV_UNSAFE_CONTROL_OR_ZWSP_REGEX, '');
+  const normalizedProbe = cleaned.replace(CSV_LEADING_NOISE_REGEX, '').normalize('NFKC');
+
+  const isFormulaTrigger =
+    /^[\t\r]/.test(raw) ||
+    /^[\t\r]/.test(cleaned) ||
+    /^[=+\-@]/.test(normalizedProbe) ||
+    normalizedProbe.startsWith('\u2212');
+
+  const formulaSafe = isFormulaTrigger ? `'${cleaned}` : cleaned;
   const escaped = formulaSafe.replace(/"/g, '""');
   return `"${escaped}"`;
 }
@@ -260,10 +276,7 @@ export function createAdminEnquiryRoutes(deps: AdminEnquiriesRoutesDeps): Hono<A
         'services',
         'budgetRange',
         'timeline',
-        'lawfulBasis',
-        'privacyNoticeVersion',
         'notificationStatus',
-        'legalHold',
         'createdAt',
         'updatedAt',
       ];
@@ -282,10 +295,7 @@ export function createAdminEnquiryRoutes(deps: AdminEnquiriesRoutesDeps): Hono<A
             row.services,
             row.budgetRange,
             row.timeline,
-            row.lawfulBasis,
-            row.privacyNoticeVersion,
             row.notificationStatus,
-            row.legalHold ? 'true' : 'false',
             row.createdAt,
             row.updatedAt,
           ]

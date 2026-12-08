@@ -101,6 +101,14 @@ jobs:
       - name: Build isolated Admin Console (dist-admin)
         run: bun run --cwd apps/admin build
 
+      - name: Verify production build refuses VITE_ENABLE_LOCAL_DEV_AUTH=true
+        run: |
+          if VITE_ENABLE_LOCAL_DEV_AUTH=true NODE_ENV=production bun run --cwd apps/admin build; then
+            echo "ERROR: Normal production Admin build accepted VITE_ENABLE_LOCAL_DEV_AUTH=true!"
+            exit 1
+          fi
+          echo "Production local dev auth build guard verified."
+
       - name: Verify dist-admin security headers, robots.txt, and zero secret/unsafe script leaks
         run: |
           test -f dist-admin/_headers
@@ -115,7 +123,7 @@ jobs:
             echo "ERROR: Backend secret identifier leaked into dist-admin JS bundle!"
             exit 1
           fi
-          if grep -rnE "X-Dev-Auth-Email|editor@suvratech.internal|Switch local development admin role|switchDevIdentity|Restore Local Owner Session|jsxDEV" dist-admin/assets/*.js; then
+          if grep -rnE "X-Dev-Auth-Email|owner@suvra\.example|editor@suvra\.example|editor@suvratech\.internal|Switch local development admin role|switchDevIdentity|Restore Local Owner Session|jsxDEV" dist-admin/assets/*.js; then
             echo "ERROR: Local dev auth or dev JSX transform code leaked into production dist-admin JS bundle!"
             exit 1
           fi
@@ -127,6 +135,9 @@ jobs:
 
       - name: Audit admin production dependencies
         run: bun --cwd=apps/admin audit --prod --audit-level=moderate
+        continue-on-error: false
+      - name: Check admin dev tooling advisories (non-bundled)
+        run: bun --cwd=apps/admin audit || echo "::notice::Reported advisories exist only in upstream dev tooling and are not bundled into dist-admin."
 
   verify-backend:
     name: Worker Security, Typecheck, Tests & Dry-Run Bundle
@@ -176,16 +187,15 @@ jobs:
       - name: Worker TypeScript typecheck
         run: bun run --cwd workers/suvra-api typecheck
 
-      - name: Verify local D1 migrations (0000-0005) apply cleanly and idempotently
+      - name: Verify local D1 migrations (0000-0005) and seed script work idempotently in isolated --persist-to directory
         run: |
-          bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
-          bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --force
-
-      - name: Verify local D1 baseline seed script is repeatable and AI kill-switch defaults OFF
-        run: |
-          bun run --cwd workers/suvra-api db:seed:local
-          bun run --cwd workers/suvra-api db:seed:local
-          KILL_FLAG=$(bun x --cwd workers/suvra-api wrangler d1 execute DB --local --json --command "SELECT ai_backend_enabled FROM assistant_config WHERE id='default';" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.[0]?.results?.[0]?.ai_backend_enabled ?? 'MISSING');")
+          PERSIST_DIR=$(mktemp -d)
+          bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --persist-to "$PERSIST_DIR" --force
+          bun x --cwd workers/suvra-api wrangler d1 migrations apply DB --local --persist-to "$PERSIST_DIR" --force
+          WRANGLER_PERSIST_TO="$PERSIST_DIR" bun run --cwd workers/suvra-api db:seed:local
+          WRANGLER_PERSIST_TO="$PERSIST_DIR" bun run --cwd workers/suvra-api db:seed:local
+          KILL_FLAG=$(bun x --cwd workers/suvra-api wrangler d1 execute DB --local --persist-to "$PERSIST_DIR" --json --command "SELECT ai_backend_enabled FROM assistant_config WHERE id='default';" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.[0]?.results?.[0]?.ai_backend_enabled ?? 'MISSING');")
+          rm -rf "$PERSIST_DIR"
           if [ "$KILL_FLAG" != "0" ]; then
             echo "ERROR: Expected assistant_config.ai_backend_enabled = 0, got $KILL_FLAG"
             exit 1

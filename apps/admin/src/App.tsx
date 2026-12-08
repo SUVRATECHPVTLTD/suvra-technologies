@@ -14,7 +14,7 @@ import { PricingPage } from './pages/PricingPage';
 import { SecurityAndSettingsPage } from './pages/SecurityAndSettingsPage';
 
 function AdminRoutesGate() {
-  const { actor, loading, authError } = useAuth();
+  const { actor, loading, authError, sessionGeneration } = useAuth();
 
   if (loading && !actor) {
     return (
@@ -29,7 +29,7 @@ function AdminRoutesGate() {
   }
 
   return (
-    <AdminLayout>
+    <AdminLayout key={`${actor.email}:${actor.role}:${sessionGeneration}`}>
       <Routes>
         <Route path="/" element={<OverviewPage />} />
         <Route path="/enquiries" element={<EnquiriesPage />} />

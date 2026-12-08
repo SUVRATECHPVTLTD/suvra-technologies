@@ -208,18 +208,41 @@ async function buildLocalSeedSql(nowIso: string): Promise<string> {
   );
 }
 
+function resolvePersistToArg(argv: string[]): string | null {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--persist-to') {
+      const value = argv[i + 1];
+      if (!value || value.startsWith('--')) {
+        throw new Error('Invalid --persist-to argument: directory path is required.');
+      }
+      return path.resolve(value);
+    }
+    if (arg.startsWith('--persist-to=')) {
+      const value = arg.slice('--persist-to='.length).trim();
+      if (!value) {
+        throw new Error('Invalid --persist-to= argument: directory path is required.');
+      }
+      return path.resolve(value);
+    }
+  }
+  const envPersistTo = process.env.WRANGLER_PERSIST_TO?.trim();
+  return envPersistTo ? path.resolve(envPersistTo) : null;
+}
+
 async function main() {
   const nowIso = new Date().toISOString();
-  const tempSqlPath = path.join(os.tmpdir(), `suvra-local-seed-${process.pid}.sql`);
+  const tempSqlPath = path.join(os.tmpdir(), `suvra-local-seed-${process.pid}-${Date.now()}.sql`);
+  const persistToDir = resolvePersistToArg(process.argv.slice(2));
 
   try {
     const sqlText = await buildLocalSeedSql(nowIso);
     writeFileSync(tempSqlPath, sqlText, 'utf8');
-    const result = spawnSync(
-      'wrangler',
-      ['d1', 'execute', 'DB', '--local', `--file=${tempSqlPath}`],
-      { stdio: 'inherit' }
-    );
+    const wranglerArgs = ['d1', 'execute', 'DB', '--local', `--file=${tempSqlPath}`];
+    if (persistToDir) {
+      wranglerArgs.push('--persist-to', persistToDir);
+    }
+    const result = spawnSync('wrangler', wranglerArgs, { stdio: 'inherit' });
     if (result.status !== 0) {
       process.exit(result.status ?? 1);
     }

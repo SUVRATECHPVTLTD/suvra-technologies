@@ -1,7 +1,7 @@
 import type {
+  AdminActor,
   AdminAiKnowledgeDetail,
   AdminAiKnowledgeListItem,
-  AdminActor,
   AdminArticleDetail,
   AdminArticleListItem,
   AdminAssistantResponse,
@@ -11,8 +11,8 @@ import type {
   AdminEnquiryListItem,
   AdminMediaAsset,
   AdminOverviewData,
-  AdminPricingDetail,
   AdminPricingConfig,
+  AdminPricingDetail,
   AiKnowledgeRevisionRow,
   ApiResponse,
   AssistantUsageLogRow,
@@ -26,15 +26,69 @@ import type {
   PricingRevision,
   SecurityContextData,
   StorageBucketCounter,
+  WorkersAiModelSpec,
 } from '../types/admin';
+import {
+  isLoopbackHostname,
+  validateAdminActor,
+  validateAdminAiKnowledgeDetail,
+  validateAdminAiKnowledgeListItem,
+  validateAdminAiKnowledgeMutationDetail,
+  validateAdminArticleDetail,
+  validateAdminArticleListItem,
+  validateAdminArticleMutationDetail,
+  validateAdminAssistantResponse,
+  validateAdminCaseStudyDetail,
+  validateAdminCaseStudyListItem,
+  validateAdminCaseStudyMutationDetail,
+  validateAdminMediaAsset,
+  validateAdminOverview,
+  validateAdminPricingMutationDetail,
+  validateAiKnowledgeRevisionRow,
+  validateApiBaseUrl,
+  validateApiRelativePath,
+  validateAssistantConfigRow,
+  validateAssistantUsageResponse,
+  validateAuditLogRow,
+  validateClientAuthorizationWrapper,
+  validateCmsArticleRevision,
+  validateCmsCaseStudyRevision,
+  validateDownloadTokenResponse,
+  validateEnquiryDetailWrapper,
+  validateEnquiryListItem,
+  validateErrorEnvelope,
+  validateMediaAssetWrapper,
+  validateMediaBinaryUploadResult,
+  validateMediaListResponse,
+  validateMediaReconciliationReport,
+  validateMediaUploadInitiation,
+  validatePaginatedResult,
+  validatePricingDetail,
+  validatePricingListWrapper,
+  validatePricingRevision,
+  validateSecurityContext,
+  validateSuccessEnvelope,
+  type ResponseValidator,
+} from './validators';
 
-function getApiBaseUrl(): string {
-  const raw = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '';
-  return raw.trim().replace(/\/$/, '');
+export const DEFAULT_JSON_TIMEOUT_MS = 15_000;
+export const BINARY_TRANSFER_TIMEOUT_MS = 30_000;
+
+export function isLoopbackBrowserOrigin(hostname?: string): boolean {
+  const host =
+    hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1');
+  return isLoopbackHostname(host);
 }
 
-export const LOCAL_DEV_AUTH_UI_ENABLED =
-  import.meta.env.DEV === true || import.meta.env.VITE_ENABLE_LOCAL_DEV_AUTH === 'true';
+const BUILD_ALLOWS_LOCAL_DEV_AUTH: boolean =
+  import.meta.env.VITE_LOCAL_DEV_UNTRUSTED_HOST !== 'true' &&
+  ((import.meta.env.DEV === true && import.meta.env.MODE !== 'production') ||
+    (import.meta.env.MODE === 'e2e' &&
+      import.meta.env.VITE_ADMIN_BUILD_PROFILE === 'e2e' &&
+      import.meta.env.VITE_ENABLE_LOCAL_DEV_AUTH === 'true'));
+
+export const LOCAL_DEV_AUTH_UI_ENABLED: boolean =
+  BUILD_ALLOWS_LOCAL_DEV_AUTH && isLoopbackBrowserOrigin();
 
 let inMemoryDevAuthEmail: string | undefined;
 
@@ -46,13 +100,36 @@ export function getInMemoryDevAuthEmail(): string | undefined {
   return LOCAL_DEV_AUTH_UI_ENABLED ? inMemoryDevAuthEmail : undefined;
 }
 
-export function resolveApiUrl(path: string): string {
-  const base = getApiBaseUrl();
-  if (!base) return path;
-  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+let activeRequestController = new AbortController();
+let onSessionInvalidatedHandler:
+  | ((info: { status: number; code: string; message: string }) => void)
+  | null = null;
+
+export function registerSessionInvalidationHandler(
+  handler: ((info: { status: number; code: string; message: string }) => void) | null
+): void {
+  onSessionInvalidatedHandler = handler;
 }
 
-function buildAuthHeaders(extra?: Record<string, string>): HeadersInit {
+export function getActiveAdminAbortSignal(): AbortSignal {
+  return activeRequestController.signal;
+}
+
+export function abortAllAdminRequests(reason = 'SESSION_RESET'): AbortController {
+  activeRequestController.abort(reason);
+  activeRequestController = new AbortController();
+  return activeRequestController;
+}
+
+export function resolveApiUrl(path: string): string {
+  const safePath = validateApiRelativePath(path);
+  const rawBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '';
+  const base = validateApiBaseUrl(rawBase);
+  if (!base) return safePath;
+  return `${base}${safePath}`;
+}
+
+function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...extra,
@@ -63,57 +140,150 @@ function buildAuthHeaders(extra?: Record<string, string>): HeadersInit {
   return headers;
 }
 
-async function requestJson<T>(
-  path: string,
-  init?: RequestInit & { jsonBody?: unknown }
-): Promise<ApiResponse<T>> {
-  const url = resolveApiUrl(path);
-  const headers: Record<string, string> = {
-    ...(buildAuthHeaders() as Record<string, string>),
+function createLinkedAbortController(
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number
+) {
+  const sessionSignal = activeRequestController.signal;
+  const composed = new AbortController();
+  let timedOut = false;
+
+  const onSessionAbort = () => {
+    if (!composed.signal.aborted) {
+      composed.abort(sessionSignal.reason ?? 'SESSION_ABORTED');
+    }
+  };
+  const onCallerAbort = () => {
+    if (!composed.signal.aborted) {
+      composed.abort(callerSignal?.reason ?? 'CALLER_ABORTED');
+    }
   };
 
+  if (sessionSignal.aborted) {
+    composed.abort(sessionSignal.reason ?? 'SESSION_ABORTED');
+  } else if (callerSignal?.aborted) {
+    composed.abort(callerSignal.reason ?? 'CALLER_ABORTED');
+  } else {
+    sessionSignal.addEventListener('abort', onSessionAbort, { once: true });
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    if (!composed.signal.aborted) {
+      composed.abort('REQUEST_TIMEOUT');
+    }
+  }, timeoutMs);
+
+  const cleanup = () => {
+    clearTimeout(timer);
+    sessionSignal.removeEventListener('abort', onSessionAbort);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+  };
+
+  return {
+    signal: composed.signal,
+    isTimedOut: () => timedOut,
+    isAbortedWithoutTimeout: () => composed.signal.aborted && !timedOut,
+    cleanup,
+  };
+}
+
+function notifyUnauthorizedIfEnabled(
+  status: number,
+  errorObj: { code: string; message: string },
+  notifySessionInvalidation: boolean
+): void {
+  if (status === 401 && notifySessionInvalidation && onSessionInvalidatedHandler) {
+    onSessionInvalidatedHandler({
+      status: 401,
+      code: errorObj.code,
+      message: errorObj.message,
+    });
+  }
+}
+
+interface RequestJsonOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  jsonBody?: unknown;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  notifySessionInvalidation?: boolean;
+}
+
+async function requestJson<T>(
+  path: string,
+  validateData: ResponseValidator<T>,
+  init?: RequestJsonOptions
+): Promise<ApiResponse<T>> {
+  let url: string;
+  try {
+    url = resolveApiUrl(path);
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: {
+        code: 'INVALID_REQUEST_URL',
+        message: err instanceof Error ? err.message : 'Invalid Admin API URL configuration.',
+      },
+    };
+  }
+
+  const headers: Record<string, string> = buildAuthHeaders();
   if (init?.jsonBody !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)) {
+  if (init?.headers) {
     Object.assign(headers, init.headers);
+  }
+
+  const notifySessionInvalidation = init?.notifySessionInvalidation ?? true;
+  const linked = createLinkedAbortController(
+    init?.signal,
+    init?.timeoutMs ?? DEFAULT_JSON_TIMEOUT_MS
+  );
+
+  if (linked.isAbortedWithoutTimeout()) {
+    linked.cleanup();
+    return {
+      ok: false,
+      status: 0,
+      aborted: true,
+      error: {
+        code: 'REQUEST_ABORTED',
+        message: 'Administrative request cancelled due to session change.',
+      },
+    };
   }
 
   try {
     const response = await fetch(url, {
-      ...init,
+      method: init?.method ?? 'GET',
+      signal: linked.signal,
       credentials: 'include',
       cache: 'no-store',
       headers,
       ...(init?.jsonBody !== undefined ? { body: JSON.stringify(init.jsonBody) } : {}),
     });
 
-    const parsed = (await response.json().catch(() => null)) as
-      | { success: true; data: T }
-      | {
-          success: false;
-          error: {
-            code: string;
-            message: string;
-            requestId?: string;
-            details?: Record<string, string[]>;
-          };
-        }
-      | null;
+    const parsed: unknown = await response.json().catch(() => null);
 
-    if (!response.ok || !parsed || parsed.success !== true) {
-      const errorObj =
-        parsed && parsed.success === false && parsed.error
-          ? parsed.error
-          : {
-              code: response.status === 401 ? 'UNAUTHORIZED' : `HTTP_${response.status}`,
-              message:
-                response.status === 401
-                  ? 'Zero Trust authentication assertion missing or session expired.'
-                  : response.status === 403
-                    ? 'Insufficient role permissions or forbidden origin.'
-                    : `Request failed with HTTP ${response.status}.`,
-            };
+    if (!response.ok) {
+      const parsedError = validateErrorEnvelope(parsed);
+      const errorObj = parsedError.valid
+        ? parsedError.data
+        : {
+            code: response.status === 401 ? 'UNAUTHORIZED' : `HTTP_${response.status}`,
+            message:
+              response.status === 401
+                ? 'Zero Trust authentication assertion missing or session expired.'
+                : response.status === 403
+                  ? 'Insufficient role permissions or forbidden origin.'
+                  : `Request failed with HTTP ${response.status}.`,
+          };
+      notifyUnauthorizedIfEnabled(response.status, errorObj, notifySessionInvalidation);
       return {
         ok: false,
         status: response.status,
@@ -121,12 +291,45 @@ async function requestJson<T>(
       };
     }
 
+    const contractResult = validateSuccessEnvelope(parsed, validateData);
+    if (!contractResult.valid) {
+      return {
+        ok: false,
+        status: response.status,
+        error: {
+          code: 'INVALID_RESPONSE_CONTRACT',
+          message: `API response rejected by runtime contract check: ${contractResult.reason}.`,
+        },
+      };
+    }
+
     return {
       ok: true,
       status: response.status,
-      data: parsed.data,
+      data: contractResult.data,
     };
   } catch {
+    if (linked.isTimedOut()) {
+      return {
+        ok: false,
+        status: 0,
+        error: {
+          code: 'REQUEST_TIMEOUT',
+          message: 'Timed out waiting for Suvra API Worker response.',
+        },
+      };
+    }
+    if (linked.isAbortedWithoutTimeout()) {
+      return {
+        ok: false,
+        status: 0,
+        aborted: true,
+        error: {
+          code: 'REQUEST_ABORTED',
+          message: 'Administrative request cancelled due to session change.',
+        },
+      };
+    }
     return {
       ok: false,
       status: 0,
@@ -136,20 +339,30 @@ async function requestJson<T>(
           'Unable to reach Suvra API Worker. Verify Worker runtime availability and CORS configuration.',
       },
     };
+  } finally {
+    linked.cleanup();
   }
 }
 
 export const adminApi = {
-  getMe(): Promise<ApiResponse<AdminActor>> {
-    return requestJson<AdminActor>('/api/admin/me');
+  getMe(signal?: AbortSignal): Promise<ApiResponse<AdminActor>> {
+    return requestJson('/api/admin/me', validateAdminActor, {
+      ...(signal ? { signal } : {}),
+      notifySessionInvalidation: false,
+    });
   },
 
-  getSecurityContext(): Promise<ApiResponse<SecurityContextData>> {
-    return requestJson<SecurityContextData>('/api/admin/security/context');
+  getSecurityContext(signal?: AbortSignal): Promise<ApiResponse<SecurityContextData>> {
+    return requestJson('/api/admin/security/context', validateSecurityContext, {
+      ...(signal ? { signal } : {}),
+      notifySessionInvalidation: false,
+    });
   },
 
-  getOverview(): Promise<ApiResponse<AdminOverviewData>> {
-    return requestJson<AdminOverviewData>('/api/admin/overview');
+  getOverview(signal?: AbortSignal): Promise<ApiResponse<AdminOverviewData>> {
+    return requestJson('/api/admin/overview', validateAdminOverview, {
+      ...(signal ? { signal } : {}),
+    });
   },
 
   // Enquiries
@@ -167,14 +380,16 @@ export const adminApi = {
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     if (params?.offset !== undefined) qs.set('offset', String(params.offset));
     const qStr = qs.toString();
-    return requestJson<PaginatedResult<AdminEnquiryListItem>>(
-      `/api/admin/enquiries${qStr ? `?${qStr}` : ''}`
+    return requestJson(
+      `/api/admin/enquiries${qStr ? `?${qStr}` : ''}`,
+      validatePaginatedResult(validateEnquiryListItem, 'EnquiriesPage')
     );
   },
 
   getEnquiry(id: string): Promise<ApiResponse<{ enquiry: AdminEnquiryDetail }>> {
-    return requestJson<{ enquiry: AdminEnquiryDetail }>(
-      `/api/admin/enquiries/${encodeURIComponent(id)}`
+    return requestJson(
+      `/api/admin/enquiries/${encodeURIComponent(id)}`,
+      validateEnquiryDetailWrapper
     );
   },
 
@@ -182,8 +397,9 @@ export const adminApi = {
     id: string,
     payload: { status: string; expectedVersion: number; internalNotes?: string | null }
   ): Promise<ApiResponse<{ enquiry: AdminEnquiryDetail }>> {
-    return requestJson<{ enquiry: AdminEnquiryDetail }>(
+    return requestJson(
       `/api/admin/enquiries/${encodeURIComponent(id)}/status`,
+      validateEnquiryDetailWrapper,
       { method: 'PATCH', jsonBody: payload }
     );
   },
@@ -200,53 +416,118 @@ export const adminApi = {
     if (params?.q?.trim()) qs.set('q', params.q.trim());
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     const qStr = qs.toString();
-    const url = resolveApiUrl(`/api/admin/enquiries/export${qStr ? `?${qStr}` : ''}`);
+
+    let url: string;
+    try {
+      url = resolveApiUrl(`/api/admin/enquiries/export${qStr ? `?${qStr}` : ''}`);
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        error: {
+          code: 'INVALID_REQUEST_URL',
+          message: err instanceof Error ? err.message : 'Invalid export URL.',
+        },
+      };
+    }
+
+    const linked = createLinkedAbortController(undefined, BINARY_TRANSFER_TIMEOUT_MS);
+    if (linked.isAbortedWithoutTimeout()) {
+      linked.cleanup();
+      return {
+        ok: false,
+        status: 0,
+        aborted: true,
+        error: { code: 'REQUEST_ABORTED', message: 'CSV export cancelled due to session change.' },
+      };
+    }
+
     try {
       const response = await fetch(url, {
         method: 'GET',
+        signal: linked.signal,
         credentials: 'include',
         cache: 'no-store',
         headers: buildAuthHeaders({ Accept: 'text/csv' }),
       });
+
       if (!response.ok) {
-        const errBody = (await response.json().catch(() => null)) as
-          | { error?: { code: string; message: string } }
-          | null;
+        const parsedErr: unknown = await response.json().catch(() => null);
+        const validatedErr = validateErrorEnvelope(parsedErr);
+        const errorObj = validatedErr.valid
+          ? validatedErr.data
+          : {
+              code: response.status === 401 ? 'UNAUTHORIZED' : `HTTP_${response.status}`,
+              message: 'Failed to export enquiries CSV.',
+            };
+        notifyUnauthorizedIfEnabled(response.status, errorObj, true);
         return {
           ok: false,
           status: response.status,
-          error: errBody?.error ?? {
-            code: `HTTP_${response.status}`,
-            message: 'Failed to export enquiries CSV.',
+          error: errorObj,
+        };
+      }
+
+      const contentType = (response.headers.get('Content-Type') ?? '').toLowerCase();
+      if (!contentType.includes('text/csv')) {
+        return {
+          ok: false,
+          status: response.status,
+          error: {
+            code: 'INVALID_RESPONSE_CONTRACT',
+            message: 'CSV export response did not declare text/csv content type.',
           },
         };
       }
+
       const disp = response.headers.get('Content-Disposition') ?? '';
       const match = /filename="([^"]+)"/.exec(disp);
-      const filename = match?.[1] ?? `suvra-enquiries-export-${new Date().toISOString().slice(0, 10)}.csv`;
+      const filename =
+        match?.[1] ?? `suvra-enquiries-export-${new Date().toISOString().slice(0, 10)}.csv`;
       const blob = await response.blob();
       return { ok: true, status: response.status, data: { filename, blob } };
     } catch {
+      if (linked.isTimedOut()) {
+        return {
+          ok: false,
+          status: 0,
+          error: { code: 'REQUEST_TIMEOUT', message: 'Timed out waiting for enquiries CSV export.' },
+        };
+      }
+      if (linked.isAbortedWithoutTimeout()) {
+        return {
+          ok: false,
+          status: 0,
+          aborted: true,
+          error: { code: 'REQUEST_ABORTED', message: 'CSV export cancelled due to session change.' },
+        };
+      }
       return {
         ok: false,
         status: 0,
         error: { code: 'NETWORK_ERROR', message: 'Network error while exporting enquiries CSV.' },
       };
+    } finally {
+      linked.cleanup();
     }
   },
 
   // Pricing
   listPricing(): Promise<ApiResponse<{ items: AdminPricingConfig[] }>> {
-    return requestJson<{ items: AdminPricingConfig[] }>('/api/admin/pricing');
+    return requestJson('/api/admin/pricing', validatePricingListWrapper);
   },
 
   getPricing(serviceId: string): Promise<ApiResponse<AdminPricingDetail>> {
-    return requestJson<AdminPricingDetail>(`/api/admin/pricing/${encodeURIComponent(serviceId)}`);
+    return requestJson(
+      `/api/admin/pricing/${encodeURIComponent(serviceId)}`,
+      validatePricingDetail
+    );
   },
 
   listPricingRevisions(serviceId: string): Promise<ApiResponse<PaginatedResult<PricingRevision>>> {
-    return requestJson<PaginatedResult<PricingRevision>>(
-      `/api/admin/pricing/${encodeURIComponent(serviceId)}/revisions?limit=50`
+    return requestJson(
+      `/api/admin/pricing/${encodeURIComponent(serviceId)}/revisions?limit=50`,
+      validatePaginatedResult(validatePricingRevision, 'PricingRevisionsPage')
     );
   },
 
@@ -265,8 +546,9 @@ export const adminApi = {
       expectedVersion: number;
     }
   ): Promise<ApiResponse<AdminPricingDetail>> {
-    return requestJson<AdminPricingDetail>(
+    return requestJson(
       `/api/admin/pricing/${encodeURIComponent(serviceId)}/draft`,
+      validateAdminPricingMutationDetail,
       { method: 'PATCH', jsonBody: payload }
     );
   },
@@ -275,8 +557,9 @@ export const adminApi = {
     serviceId: string,
     payload: { expectedVersion: number; revisionId?: string }
   ): Promise<ApiResponse<AdminPricingDetail>> {
-    return requestJson<AdminPricingDetail>(
+    return requestJson(
       `/api/admin/pricing/${encodeURIComponent(serviceId)}/submit-review`,
+      validateAdminPricingMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -285,8 +568,9 @@ export const adminApi = {
     serviceId: string,
     payload: { revisionId: string; expectedVersion: number; approvalNote?: string | null }
   ): Promise<ApiResponse<AdminPricingDetail>> {
-    return requestJson<AdminPricingDetail>(
+    return requestJson(
       `/api/admin/pricing/${encodeURIComponent(serviceId)}/approve`,
+      validateAdminPricingMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -295,8 +579,9 @@ export const adminApi = {
     serviceId: string,
     payload: { revisionId: string; expectedVersion: number; reason: string }
   ): Promise<ApiResponse<AdminPricingDetail>> {
-    return requestJson<AdminPricingDetail>(
+    return requestJson(
       `/api/admin/pricing/${encodeURIComponent(serviceId)}/reject`,
+      validateAdminPricingMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -305,8 +590,9 @@ export const adminApi = {
     serviceId: string,
     payload: { revisionId: string; expectedVersion: number }
   ): Promise<ApiResponse<AdminPricingDetail>> {
-    return requestJson<AdminPricingDetail>(
+    return requestJson(
       `/api/admin/pricing/${encodeURIComponent(serviceId)}/publish`,
+      validateAdminPricingMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -315,8 +601,9 @@ export const adminApi = {
     serviceId: string,
     payload: { expectedVersion: number; reason?: string }
   ): Promise<ApiResponse<AdminPricingDetail>> {
-    return requestJson<AdminPricingDetail>(
+    return requestJson(
       `/api/admin/pricing/${encodeURIComponent(serviceId)}/unpublish`,
+      validateAdminPricingMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -326,8 +613,9 @@ export const adminApi = {
     revisionNumber: number,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminPricingDetail>> {
-    return requestJson<AdminPricingDetail>(
+    return requestJson(
       `/api/admin/pricing/${encodeURIComponent(serviceId)}/revisions/${revisionNumber}/restore`,
+      validateAdminPricingMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -343,32 +631,38 @@ export const adminApi = {
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     if (params?.offset !== undefined) qs.set('offset', String(params.offset));
     const qStr = qs.toString();
-    return requestJson<PaginatedResult<AdminArticleListItem>>(
-      `/api/admin/articles${qStr ? `?${qStr}` : ''}`
+    return requestJson(
+      `/api/admin/articles${qStr ? `?${qStr}` : ''}`,
+      validatePaginatedResult(validateAdminArticleListItem, 'ArticlesPage')
     );
   },
 
   getArticle(id: string): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>(`/api/admin/articles/${encodeURIComponent(id)}`);
+    return requestJson(
+      `/api/admin/articles/${encodeURIComponent(id)}`,
+      validateAdminArticleDetail
+    );
   },
 
   createArticle(payload: Record<string, unknown>): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>('/api/admin/articles', {
+    return requestJson('/api/admin/articles', validateAdminArticleMutationDetail, {
       method: 'POST',
       jsonBody: payload,
     });
   },
 
   saveArticleDraft(id: string, payload: Record<string, unknown>): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>(`/api/admin/articles/${encodeURIComponent(id)}/draft`, {
-      method: 'PATCH',
-      jsonBody: payload,
-    });
+    return requestJson(
+      `/api/admin/articles/${encodeURIComponent(id)}/draft`,
+      validateAdminArticleMutationDetail,
+      { method: 'PATCH', jsonBody: payload }
+    );
   },
 
   listArticleRevisions(id: string): Promise<ApiResponse<PaginatedResult<CmsArticleRevision>>> {
-    return requestJson<PaginatedResult<CmsArticleRevision>>(
-      `/api/admin/articles/${encodeURIComponent(id)}/revisions?limit=50`
+    return requestJson(
+      `/api/admin/articles/${encodeURIComponent(id)}/revisions?limit=50`,
+      validatePaginatedResult(validateCmsArticleRevision, 'ArticleRevisionsPage')
     );
   },
 
@@ -376,8 +670,9 @@ export const adminApi = {
     id: string,
     payload: { expectedVersion: number; revisionId?: string }
   ): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>(
+    return requestJson(
       `/api/admin/articles/${encodeURIComponent(id)}/submit-review`,
+      validateAdminArticleMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -386,8 +681,9 @@ export const adminApi = {
     id: string,
     payload: { revisionId: string; expectedVersion: number }
   ): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>(
+    return requestJson(
       `/api/admin/articles/${encodeURIComponent(id)}/approve`,
+      validateAdminArticleMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -396,8 +692,9 @@ export const adminApi = {
     id: string,
     payload: { revisionId: string; expectedVersion: number; reason: string }
   ): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>(
+    return requestJson(
       `/api/admin/articles/${encodeURIComponent(id)}/reject`,
+      validateAdminArticleMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -406,8 +703,9 @@ export const adminApi = {
     id: string,
     payload: { revisionId: string; expectedVersion: number }
   ): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>(
+    return requestJson(
       `/api/admin/articles/${encodeURIComponent(id)}/publish`,
+      validateAdminArticleMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -416,8 +714,9 @@ export const adminApi = {
     id: string,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>(
+    return requestJson(
       `/api/admin/articles/${encodeURIComponent(id)}/unpublish`,
+      validateAdminArticleMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -426,8 +725,9 @@ export const adminApi = {
     id: string,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>(
+    return requestJson(
       `/api/admin/articles/${encodeURIComponent(id)}/archive`,
+      validateAdminArticleMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -437,8 +737,9 @@ export const adminApi = {
     revisionNumber: number,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminArticleDetail>> {
-    return requestJson<AdminArticleDetail>(
+    return requestJson(
       `/api/admin/articles/${encodeURIComponent(id)}/revisions/${revisionNumber}/restore`,
+      validateAdminArticleMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -454,34 +755,38 @@ export const adminApi = {
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     if (params?.offset !== undefined) qs.set('offset', String(params.offset));
     const qStr = qs.toString();
-    return requestJson<PaginatedResult<AdminCaseStudyListItem>>(
-      `/api/admin/case-studies${qStr ? `?${qStr}` : ''}`
+    return requestJson(
+      `/api/admin/case-studies${qStr ? `?${qStr}` : ''}`,
+      validatePaginatedResult(validateAdminCaseStudyListItem, 'CaseStudiesPage')
     );
   },
 
   getCaseStudy(id: string): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>(
-      `/api/admin/case-studies/${encodeURIComponent(id)}`
+    return requestJson(
+      `/api/admin/case-studies/${encodeURIComponent(id)}`,
+      validateAdminCaseStudyDetail
     );
   },
 
   createCaseStudy(payload: Record<string, unknown>): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>('/api/admin/case-studies', {
+    return requestJson('/api/admin/case-studies', validateAdminCaseStudyMutationDetail, {
       method: 'POST',
       jsonBody: payload,
     });
   },
 
   saveCaseStudyDraft(id: string, payload: Record<string, unknown>): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(id)}/draft`,
+      validateAdminCaseStudyMutationDetail,
       { method: 'PATCH', jsonBody: payload }
     );
   },
 
   listCaseStudyRevisions(id: string): Promise<ApiResponse<PaginatedResult<CmsCaseStudyRevision>>> {
-    return requestJson<PaginatedResult<CmsCaseStudyRevision>>(
-      `/api/admin/case-studies/${encodeURIComponent(id)}/revisions?limit=50`
+    return requestJson(
+      `/api/admin/case-studies/${encodeURIComponent(id)}/revisions?limit=50`,
+      validatePaginatedResult(validateCmsCaseStudyRevision, 'CaseStudyRevisionsPage')
     );
   },
 
@@ -489,8 +794,9 @@ export const adminApi = {
     id: string,
     payload: { expectedVersion: number; revisionId?: string }
   ): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(id)}/submit-review`,
+      validateAdminCaseStudyMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -499,8 +805,9 @@ export const adminApi = {
     id: string,
     payload: { revisionId: string; expectedVersion: number }
   ): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(id)}/approve`,
+      validateAdminCaseStudyMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -509,8 +816,9 @@ export const adminApi = {
     id: string,
     payload: { revisionId: string; expectedVersion: number; reason: string }
   ): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(id)}/reject`,
+      validateAdminCaseStudyMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -519,8 +827,9 @@ export const adminApi = {
     id: string,
     payload: { revisionId: string; expectedVersion: number }
   ): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(id)}/publish`,
+      validateAdminCaseStudyMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -529,8 +838,9 @@ export const adminApi = {
     id: string,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(id)}/unpublish`,
+      validateAdminCaseStudyMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -539,8 +849,9 @@ export const adminApi = {
     id: string,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(id)}/archive`,
+      validateAdminCaseStudyMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -550,8 +861,9 @@ export const adminApi = {
     revisionNumber: number,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminCaseStudyDetail>> {
-    return requestJson<AdminCaseStudyDetail>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(id)}/revisions/${revisionNumber}/restore`,
+      validateAdminCaseStudyMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -566,8 +878,9 @@ export const adminApi = {
       expiresAt?: string | null;
     }
   ): Promise<ApiResponse<{ authorization: ClientAuthorizationRecord }>> {
-    return requestJson<{ authorization: ClientAuthorizationRecord }>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(caseStudyId)}/authorizations`,
+      validateClientAuthorizationWrapper,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -577,8 +890,9 @@ export const adminApi = {
     authId: string,
     payload: { revocationReason: string }
   ): Promise<ApiResponse<{ authorization: ClientAuthorizationRecord }>> {
-    return requestJson<{ authorization: ClientAuthorizationRecord }>(
+    return requestJson(
       `/api/admin/case-studies/${encodeURIComponent(caseStudyId)}/authorizations/${encodeURIComponent(authId)}/revoke`,
+      validateClientAuthorizationWrapper,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -598,8 +912,9 @@ export const adminApi = {
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     if (params?.offset !== undefined) qs.set('offset', String(params.offset));
     const qStr = qs.toString();
-    return requestJson<PaginatedResult<AdminMediaAsset> & { storageCounters: StorageBucketCounter[] }>(
-      `/api/admin/media${qStr ? `?${qStr}` : ''}`
+    return requestJson(
+      `/api/admin/media${qStr ? `?${qStr}` : ''}`,
+      validateMediaListResponse
     );
   },
 
@@ -616,7 +931,7 @@ export const adminApi = {
     legalHold?: boolean;
     retentionUntil?: string;
   }): Promise<ApiResponse<MediaUploadInitiation>> {
-    return requestJson<MediaUploadInitiation>('/api/admin/media/uploads', {
+    return requestJson('/api/admin/media/uploads', validateMediaUploadInitiation, {
       method: 'POST',
       jsonBody: payload,
     });
@@ -628,11 +943,36 @@ export const adminApi = {
     sha256Hex: string;
     contentType: string;
     bytes: ArrayBuffer;
-  }): Promise<ApiResponse<{ asset: AdminMediaAsset }>> {
-    const url = resolveApiUrl(`/api/admin/media/uploads/${encodeURIComponent(params.uploadId)}/content`);
+  }): Promise<ApiResponse<{ asset?: AdminMediaAsset; uploadId?: string; assetId?: string }>> {
+    let url: string;
+    try {
+      url = resolveApiUrl(`/api/admin/media/uploads/${encodeURIComponent(params.uploadId)}/content`);
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        error: {
+          code: 'INVALID_REQUEST_URL',
+          message: err instanceof Error ? err.message : 'Invalid upload URL.',
+        },
+      };
+    }
+
+    const linked = createLinkedAbortController(undefined, BINARY_TRANSFER_TIMEOUT_MS);
+    if (linked.isAbortedWithoutTimeout()) {
+      linked.cleanup();
+      return {
+        ok: false,
+        status: 0,
+        aborted: true,
+        error: { code: 'REQUEST_ABORTED', message: 'Binary upload cancelled due to session change.' },
+      };
+    }
+
     try {
       const response = await fetch(url, {
         method: 'PUT',
+        signal: linked.signal,
         credentials: 'include',
         cache: 'no-store',
         headers: buildAuthHeaders({
@@ -642,33 +982,62 @@ export const adminApi = {
         }),
         body: params.bytes,
       });
-      const parsed = (await response.json().catch(() => null)) as
-        | { success: true; data: { asset: AdminMediaAsset } }
-        | { success: false; error: { code: string; message: string; details?: Record<string, string[]> } }
-        | null;
-      if (!response.ok || !parsed || parsed.success !== true) {
+
+      const parsed: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const parsedErr = validateErrorEnvelope(parsed);
+        const errorObj = parsedErr.valid
+          ? parsedErr.data
+          : {
+              code: response.status === 401 ? 'UNAUTHORIZED' : `HTTP_${response.status}`,
+              message: 'Binary quarantine upload failed.',
+            };
+        notifyUnauthorizedIfEnabled(response.status, errorObj, true);
+        return { ok: false, status: response.status, error: errorObj };
+      }
+
+      const validated = validateSuccessEnvelope(parsed, validateMediaBinaryUploadResult);
+      if (!validated.valid) {
         return {
           ok: false,
           status: response.status,
-          error:
-            parsed && parsed.success === false
-              ? parsed.error
-              : { code: `HTTP_${response.status}`, message: 'Binary quarantine upload failed.' },
+          error: {
+            code: 'INVALID_RESPONSE_CONTRACT',
+            message: `Binary upload response rejected by contract check: ${validated.reason}.`,
+          },
         };
       }
-      return { ok: true, status: response.status, data: parsed.data };
+      return { ok: true, status: response.status, data: validated.data };
     } catch {
+      if (linked.isTimedOut()) {
+        return {
+          ok: false,
+          status: 0,
+          error: { code: 'REQUEST_TIMEOUT', message: 'Timed out during quarantine binary upload.' },
+        };
+      }
+      if (linked.isAbortedWithoutTimeout()) {
+        return {
+          ok: false,
+          status: 0,
+          aborted: true,
+          error: { code: 'REQUEST_ABORTED', message: 'Binary upload cancelled due to session change.' },
+        };
+      }
       return {
         ok: false,
         status: 0,
         error: { code: 'NETWORK_ERROR', message: 'Network error during quarantine binary upload.' },
       };
+    } finally {
+      linked.cleanup();
     }
   },
 
   completeMediaUpload(uploadId: string): Promise<ApiResponse<{ asset: AdminMediaAsset }>> {
-    return requestJson<{ asset: AdminMediaAsset }>(
+    return requestJson(
       `/api/admin/media/uploads/${encodeURIComponent(uploadId)}/complete`,
+      validateMediaAssetWrapper,
       { method: 'POST', jsonBody: {} }
     );
   },
@@ -677,22 +1046,25 @@ export const adminApi = {
     id: string,
     payload: Record<string, unknown>
   ): Promise<ApiResponse<{ asset: AdminMediaAsset }>> {
-    return requestJson<{ asset: AdminMediaAsset }>(
+    return requestJson(
       `/api/admin/media/${encodeURIComponent(id)}/metadata`,
+      validateMediaAssetWrapper,
       { method: 'PATCH', jsonBody: payload }
     );
   },
 
   submitMediaReview(id: string, expectedVersion: number): Promise<ApiResponse<{ asset: AdminMediaAsset }>> {
-    return requestJson<{ asset: AdminMediaAsset }>(
+    return requestJson(
       `/api/admin/media/${encodeURIComponent(id)}/submit-review`,
+      validateMediaAssetWrapper,
       { method: 'POST', jsonBody: { expectedVersion } }
     );
   },
 
   approveMedia(id: string, expectedVersion: number): Promise<ApiResponse<{ asset: AdminMediaAsset }>> {
-    return requestJson<{ asset: AdminMediaAsset }>(
+    return requestJson(
       `/api/admin/media/${encodeURIComponent(id)}/approve`,
+      validateMediaAssetWrapper,
       { method: 'POST', jsonBody: { expectedVersion } }
     );
   },
@@ -702,21 +1074,23 @@ export const adminApi = {
     expectedVersion: number,
     reason: string
   ): Promise<ApiResponse<{ asset: AdminMediaAsset }>> {
-    return requestJson<{ asset: AdminMediaAsset }>(
+    return requestJson(
       `/api/admin/media/${encodeURIComponent(id)}/withdraw`,
+      validateMediaAssetWrapper,
       { method: 'POST', jsonBody: { expectedVersion, reason } }
     );
   },
 
   deleteMedia(id: string, expectedVersion: number): Promise<ApiResponse<{ asset: AdminMediaAsset }>> {
-    return requestJson<{ asset: AdminMediaAsset }>(
+    return requestJson(
       `/api/admin/media/${encodeURIComponent(id)}/delete`,
+      validateMediaAssetWrapper,
       { method: 'POST', jsonBody: { expectedVersion } }
     );
   },
 
   reconcileMedia(dryRun: boolean): Promise<ApiResponse<MediaReconciliationReport>> {
-    return requestJson<MediaReconciliationReport>('/api/admin/media/reconcile', {
+    return requestJson('/api/admin/media/reconcile', validateMediaReconciliationReport, {
       method: 'POST',
       jsonBody: { dryRun },
     });
@@ -726,20 +1100,17 @@ export const adminApi = {
     assetId: string,
     fallbackFilename: string
   ): Promise<ApiResponse<{ filename: string; blob: Blob }>> {
-    const tokenRes = await requestJson<{
-      assetId: string;
-      downloadUrl: string;
-      downloadToken: string;
-      expiresAt: string;
-    }>(`/api/admin/media/${encodeURIComponent(assetId)}/download-token`, {
-      method: 'POST',
-      jsonBody: {},
-    });
+    const tokenRes = await requestJson(
+      `/api/admin/media/${encodeURIComponent(assetId)}/download-token`,
+      validateDownloadTokenResponse,
+      { method: 'POST', jsonBody: {} }
+    );
 
     if (!tokenRes.ok || !tokenRes.data) {
       return {
         ok: false,
         status: tokenRes.status,
+        ...(tokenRes.aborted ? { aborted: true } : {}),
         error: tokenRes.error ?? {
           code: 'TOKEN_ERROR',
           message: 'Failed to issue download token.',
@@ -747,10 +1118,35 @@ export const adminApi = {
       };
     }
 
-    const url = resolveApiUrl(`/api/admin/media/${encodeURIComponent(assetId)}/download`);
+    let url: string;
+    try {
+      url = resolveApiUrl(`/api/admin/media/${encodeURIComponent(assetId)}/download`);
+    } catch (err) {
+      return {
+        ok: false,
+        status: 0,
+        error: {
+          code: 'INVALID_REQUEST_URL',
+          message: err instanceof Error ? err.message : 'Invalid download URL.',
+        },
+      };
+    }
+
+    const linked = createLinkedAbortController(undefined, BINARY_TRANSFER_TIMEOUT_MS);
+    if (linked.isAbortedWithoutTimeout()) {
+      linked.cleanup();
+      return {
+        ok: false,
+        status: 0,
+        aborted: true,
+        error: { code: 'REQUEST_ABORTED', message: 'Download cancelled due to session change.' },
+      };
+    }
+
     try {
       const response = await fetch(url, {
         method: 'GET',
+        signal: linked.signal,
         credentials: 'include',
         cache: 'no-store',
         headers: buildAuthHeaders({
@@ -759,13 +1155,19 @@ export const adminApi = {
         }),
       });
       if (!response.ok) {
-        const err = (await response.json().catch(() => null)) as
-          | { error?: { code: string; message: string } }
-          | null;
+        const parsedErr: unknown = await response.json().catch(() => null);
+        const validatedErr = validateErrorEnvelope(parsedErr);
+        const errorObj = validatedErr.valid
+          ? validatedErr.data
+          : {
+              code: response.status === 401 ? 'UNAUTHORIZED' : `HTTP_${response.status}`,
+              message: 'Authorized download failed.',
+            };
+        notifyUnauthorizedIfEnabled(response.status, errorObj, true);
         return {
           ok: false,
           status: response.status,
-          error: err?.error ?? { code: `HTTP_${response.status}`, message: 'Authorized download failed.' },
+          error: errorObj,
         };
       }
       const disp = response.headers.get('Content-Disposition') ?? '';
@@ -774,21 +1176,40 @@ export const adminApi = {
       const blob = await response.blob();
       return { ok: true, status: response.status, data: { filename, blob } };
     } catch {
+      if (linked.isTimedOut()) {
+        return {
+          ok: false,
+          status: 0,
+          error: { code: 'REQUEST_TIMEOUT', message: 'Timed out during authorized media download.' },
+        };
+      }
+      if (linked.isAbortedWithoutTimeout()) {
+        return {
+          ok: false,
+          status: 0,
+          aborted: true,
+          error: { code: 'REQUEST_ABORTED', message: 'Download cancelled due to session change.' },
+        };
+      }
       return {
         ok: false,
         status: 0,
         error: { code: 'NETWORK_ERROR', message: 'Network error during authorized media download.' },
       };
+    } finally {
+      linked.cleanup();
     }
   },
 
   // AI Assistant Operations
   getAssistantConfig(): Promise<ApiResponse<AdminAssistantResponse>> {
-    return requestJson<AdminAssistantResponse>('/api/admin/assistant');
+    return requestJson('/api/admin/assistant', validateAdminAssistantResponse);
   },
 
-  updateAssistantConfig(payload: Record<string, unknown>): Promise<ApiResponse<AdminAssistantResponse['config']>> {
-    return requestJson<AdminAssistantResponse['config']>('/api/admin/assistant', {
+  updateAssistantConfig(
+    payload: Record<string, unknown>
+  ): Promise<ApiResponse<AdminAssistantResponse['config']>> {
+    return requestJson('/api/admin/assistant', validateAssistantConfigRow, {
       method: 'PATCH',
       jsonBody: payload,
     });
@@ -799,7 +1220,7 @@ export const adminApi = {
     aiBackendEnabled: boolean;
     reason?: string;
   }): Promise<ApiResponse<AdminAssistantResponse['config']>> {
-    return requestJson<AdminAssistantResponse['config']>('/api/admin/assistant/kill-switch', {
+    return requestJson('/api/admin/assistant/kill-switch', validateAssistantConfigRow, {
       method: 'POST',
       jsonBody: payload,
     });
@@ -809,10 +1230,13 @@ export const adminApi = {
     ApiResponse<{
       days: number;
       dailyLogs: AssistantUsageLogRow[];
-      modelCatalog: AdminAssistantResponse['models'];
+      modelCatalog: WorkersAiModelSpec[];
     }>
   > {
-    return requestJson(`/api/admin/assistant/usage?days=${days}`);
+    return requestJson(
+      `/api/admin/assistant/usage?days=${days}`,
+      validateAssistantUsageResponse
+    );
   },
 
   // AI Knowledge Base
@@ -826,34 +1250,41 @@ export const adminApi = {
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     if (params?.offset !== undefined) qs.set('offset', String(params.offset));
     const qStr = qs.toString();
-    return requestJson<PaginatedResult<AdminAiKnowledgeListItem>>(
-      `/api/admin/ai-knowledge${qStr ? `?${qStr}` : ''}`
+    return requestJson(
+      `/api/admin/ai-knowledge${qStr ? `?${qStr}` : ''}`,
+      validatePaginatedResult(validateAdminAiKnowledgeListItem, 'AiKnowledgePage')
     );
   },
 
   getAiKnowledge(id: string): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>(
-      `/api/admin/ai-knowledge/${encodeURIComponent(id)}`
+    return requestJson(
+      `/api/admin/ai-knowledge/${encodeURIComponent(id)}`,
+      validateAdminAiKnowledgeDetail
     );
   },
 
   createAiKnowledge(payload: Record<string, unknown>): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>('/api/admin/ai-knowledge', {
+    return requestJson('/api/admin/ai-knowledge', validateAdminAiKnowledgeMutationDetail, {
       method: 'POST',
       jsonBody: payload,
     });
   },
 
-  saveAiKnowledgeDraft(id: string, payload: Record<string, unknown>): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>(
+  saveAiKnowledgeDraft(
+    id: string,
+    payload: Record<string, unknown>
+  ): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
+    return requestJson(
       `/api/admin/ai-knowledge/${encodeURIComponent(id)}/draft`,
+      validateAdminAiKnowledgeMutationDetail,
       { method: 'PATCH', jsonBody: payload }
     );
   },
 
   listAiKnowledgeRevisions(id: string): Promise<ApiResponse<PaginatedResult<AiKnowledgeRevisionRow>>> {
-    return requestJson<PaginatedResult<AiKnowledgeRevisionRow>>(
-      `/api/admin/ai-knowledge/${encodeURIComponent(id)}/revisions?limit=50`
+    return requestJson(
+      `/api/admin/ai-knowledge/${encodeURIComponent(id)}/revisions?limit=50`,
+      validatePaginatedResult(validateAiKnowledgeRevisionRow, 'AiKnowledgeRevisionsPage')
     );
   },
 
@@ -861,8 +1292,9 @@ export const adminApi = {
     id: string,
     payload: { expectedVersion: number; revisionId?: string }
   ): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>(
+    return requestJson(
       `/api/admin/ai-knowledge/${encodeURIComponent(id)}/submit-review`,
+      validateAdminAiKnowledgeMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -871,8 +1303,9 @@ export const adminApi = {
     id: string,
     payload: { revisionId: string; expectedVersion: number }
   ): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>(
+    return requestJson(
       `/api/admin/ai-knowledge/${encodeURIComponent(id)}/approve`,
+      validateAdminAiKnowledgeMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -881,8 +1314,9 @@ export const adminApi = {
     id: string,
     payload: { revisionId: string; expectedVersion: number; reason: string }
   ): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>(
+    return requestJson(
       `/api/admin/ai-knowledge/${encodeURIComponent(id)}/reject`,
+      validateAdminAiKnowledgeMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -891,8 +1325,9 @@ export const adminApi = {
     id: string,
     payload: { revisionId: string; expectedVersion: number }
   ): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>(
+    return requestJson(
       `/api/admin/ai-knowledge/${encodeURIComponent(id)}/publish`,
+      validateAdminAiKnowledgeMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -901,8 +1336,9 @@ export const adminApi = {
     id: string,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>(
+    return requestJson(
       `/api/admin/ai-knowledge/${encodeURIComponent(id)}/unpublish`,
+      validateAdminAiKnowledgeMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -911,8 +1347,9 @@ export const adminApi = {
     id: string,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>(
+    return requestJson(
       `/api/admin/ai-knowledge/${encodeURIComponent(id)}/archive`,
+      validateAdminAiKnowledgeMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -922,8 +1359,9 @@ export const adminApi = {
     revisionNumber: number,
     payload: { expectedVersion: number }
   ): Promise<ApiResponse<AdminAiKnowledgeDetail>> {
-    return requestJson<AdminAiKnowledgeDetail>(
+    return requestJson(
       `/api/admin/ai-knowledge/${encodeURIComponent(id)}/revisions/${revisionNumber}/restore`,
+      validateAdminAiKnowledgeMutationDetail,
       { method: 'POST', jsonBody: payload }
     );
   },
@@ -943,8 +1381,11 @@ export const adminApi = {
     if (params?.limit !== undefined) qs.set('limit', String(params.limit));
     if (params?.offset !== undefined) qs.set('offset', String(params.offset));
     const qStr = qs.toString();
-    return requestJson<PaginatedResult<AuditLogRow>>(
-      `/api/admin/audit-logs${qStr ? `?${qStr}` : ''}`
+    return requestJson(
+      `/api/admin/audit-logs${qStr ? `?${qStr}` : ''}`,
+      validatePaginatedResult(validateAuditLogRow, 'AuditLogsPage')
     );
   },
 };
+
+export type { AdminMediaAsset, ResponseValidator };

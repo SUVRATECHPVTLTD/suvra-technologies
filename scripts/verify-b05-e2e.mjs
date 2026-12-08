@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { execFileSync, spawn } from 'node:child_process';
+import {
+  applyIsolatedMigrationsAndSeed,
+  assertDefaultStateUnchanged,
+  captureDefaultStateSnapshot,
+  cleanupIsolatedPersistDir,
+  createIsolatedPersistDir,
+} from './lib/e2ePersistence.mjs';
 
 const require = createRequire(import.meta.url);
 const playwrightPath = fs.existsSync('/usr/local/share/bun-global/node_modules/playwright-core')
@@ -22,49 +29,6 @@ const CHROMIUM_EXEC =
 function assert(cond, message) {
   if (!cond) {
     throw new Error(`B05 E2E ASSERTION FAILED: ${message}`);
-  }
-}
-
-function queryLocalD1(sql) {
-  const raw = execFileSync(
-    'bun',
-    [
-      'x',
-      '--cwd',
-      'workers/suvra-api',
-      'wrangler',
-      'd1',
-      'execute',
-      'DB',
-      '--local',
-      '--json',
-      '--command',
-      sql,
-    ],
-    { encoding: 'utf8' }
-  );
-  const parsed = JSON.parse(raw);
-  return parsed?.[0]?.results ?? [];
-}
-
-function cleanupSyntheticD1Rows() {
-  try {
-    queryLocalD1(`
-      DELETE FROM cms_article_revisions
-      WHERE article_id IN (SELECT id FROM cms_articles WHERE slug = 'b05-e2e-edge-article');
-      DELETE FROM cms_articles WHERE slug = 'b05-e2e-edge-article';
-      DELETE FROM cms_case_study_revisions
-      WHERE case_study_id IN (SELECT id FROM cms_case_studies WHERE slug = 'b05-e2e-blueprint');
-      DELETE FROM cms_case_studies WHERE slug = 'b05-e2e-blueprint';
-      DELETE FROM pricing_revisions WHERE service_id IN ('website-development', 'mobile-app-development');
-      DELETE FROM pricing_configs WHERE service_id IN ('website-development', 'mobile-app-development');
-      DELETE FROM audit_logs WHERE actor_email_masked LIKE '%@suvra.example';
-    `);
-    execFileSync('bun', ['--cwd=workers/suvra-api', 'run', 'db:seed:local'], {
-      stdio: 'pipe',
-    });
-  } catch (err) {
-    console.error('Warning during B05 D1 cleanup:', err);
   }
 }
 
@@ -116,15 +80,29 @@ async function adminJson(path, method = 'GET', body) {
 }
 
 async function stopProcess(proc) {
-  if (!proc || proc.killed) return;
-  proc.kill('SIGTERM');
+  if (!proc || proc.killed || !proc.pid) return;
+  try {
+    process.kill(-proc.pid, 'SIGTERM');
+  } catch {
+    try {
+      proc.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+  }
   await new Promise((resolve) => {
     const timer = setTimeout(() => {
-      if (!proc.killed) {
-        proc.kill('SIGKILL');
+      try {
+        process.kill(-proc.pid, 'SIGKILL');
+      } catch {
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
       }
       resolve();
-    }, 3000);
+    }, 1500);
     proc.once('exit', () => {
       clearTimeout(timer);
       resolve();
@@ -133,11 +111,31 @@ async function stopProcess(proc) {
 }
 
 async function run() {
-  cleanupSyntheticD1Rows();
+  const defaultStateSnapshot = captureDefaultStateSnapshot();
+  const persistDir = createIsolatedPersistDir('suvra-b05-persist-');
+  applyIsolatedMigrationsAndSeed(persistDir);
 
   let workerProc = null;
   let b05PreviewProc = null;
   let defaultPreviewProc = null;
+  let cleaned = false;
+
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await stopProcess(workerProc);
+    await stopProcess(b05PreviewProc);
+    await stopProcess(defaultPreviewProc);
+    fs.rmSync(B05_DIST_DIR, { recursive: true, force: true });
+    cleanupIsolatedPersistDir(persistDir);
+  };
+
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, () => {
+      void cleanup().finally(() => process.exit(1));
+    });
+  }
+
   const browser = await chromium.launch({
     ...(CHROMIUM_EXEC ? { executablePath: CHROMIUM_EXEC } : {}),
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
@@ -150,12 +148,19 @@ async function run() {
     // Ensure default static frontend is tested at :3000 (or fallback preview :4172)
     let defaultUrl = DEFAULT_FRONTEND_URL;
     if (!(await isReachable(defaultUrl))) {
-      execFileSync('bun', ['run', 'build'], { stdio: 'pipe' });
+      const cleanBuildEnv = { ...process.env, NODE_ENV: 'production' };
+      delete cleanBuildEnv.VITE_API_BASE_URL;
+      delete cleanBuildEnv.VITE_ENABLE_CMS_API;
+      delete cleanBuildEnv.VITE_ENABLE_PRICING_API;
+      delete cleanBuildEnv.VITE_ENABLE_MEDIA_API;
+      delete cleanBuildEnv.VITE_ENABLE_ASSISTANT_AI;
+      delete cleanBuildEnv.VITE_ENABLE_ENQUIRY_API;
+      execFileSync('bun', ['run', 'build'], { stdio: 'pipe', env: cleanBuildEnv });
       defaultUrl = 'http://127.0.0.1:4172';
       defaultPreviewProc = spawn(
         'bun',
         ['x', 'vite', 'preview', '--port', '4172', '--strictPort', '--host', '127.0.0.1'],
-        { stdio: 'pipe' }
+        { stdio: 'pipe', detached: true }
       );
       await waitForHttpOk(defaultUrl);
     }
@@ -237,6 +242,8 @@ async function run() {
         'wrangler',
         'dev',
         '--local',
+        '--persist-to',
+        persistDir,
         '--port',
         '8787',
         '--ip',
@@ -260,7 +267,7 @@ async function run() {
         '--var',
         'IP_HASH_SALT:local-b05-e2e-salt-must-be-32-chars!!',
       ],
-      { stdio: 'pipe' }
+      { stdio: 'pipe', detached: true }
     );
     await waitForHttpOk(`${B05_WORKER_URL}/api/health`);
 
@@ -547,14 +554,13 @@ async function run() {
     results.bundleConfidentiality = 'PASS';
 
     assert(consoleErrors.length === 0, `Unexpected browser errors: ${consoleErrors.join(' | ')}`);
+    assertDefaultStateUnchanged(defaultStateSnapshot);
+    results.isolatedPersistenceSentinel = 'PASS';
     console.log(JSON.stringify({ status: 'PASS', results }, null, 2));
   } finally {
-    await browser.close();
-    await stopProcess(workerProc);
-    await stopProcess(b05PreviewProc);
-    await stopProcess(defaultPreviewProc);
-    fs.rmSync(B05_DIST_DIR, { recursive: true, force: true });
-    cleanupSyntheticD1Rows();
+    await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 4000))]);
+    await cleanup();
+    assertDefaultStateUnchanged(defaultStateSnapshot);
   }
 }
 

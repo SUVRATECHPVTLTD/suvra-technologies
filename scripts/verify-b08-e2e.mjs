@@ -3,6 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { execFileSync, spawn } from 'node:child_process';
+import {
+  applyIsolatedMigrationsAndSeed,
+  assertDefaultStateUnchanged,
+  captureDefaultStateSnapshot,
+  cleanupIsolatedPersistDir,
+  createIsolatedPersistDir,
+} from './lib/e2ePersistence.mjs';
 
 const require = createRequire(import.meta.url);
 const playwrightPath = fs.existsSync('/usr/local/share/bun-global/node_modules/playwright-core')
@@ -13,6 +20,8 @@ const { chromium } = require(playwrightPath);
 const B08_WORKER_URL = 'http://127.0.0.1:8791';
 const B08_ADMIN_URL = 'http://127.0.0.1:4174';
 const B08_PUBLIC_URL = 'http://127.0.0.1:4173';
+const SYNTHETIC_OWNER_EMAIL = 'owner@suvra.example';
+const SYNTHETIC_EDITOR_EMAIL = 'editor@suvra.example';
 
 const CHROMIUM_EXEC =
   process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
@@ -24,89 +33,6 @@ function assert(cond, message) {
   if (!cond) {
     throw new Error(`B08 E2E ASSERTION FAILED: ${message}`);
   }
-}
-
-function queryLocalD1(sql) {
-  const raw = execFileSync(
-    'bun',
-    [
-      'x',
-      '--cwd',
-      'workers/suvra-api',
-      'wrangler',
-      'd1',
-      'execute',
-      'DB',
-      '--local',
-      '--json',
-      '--command',
-      sql,
-    ],
-    { encoding: 'utf8' }
-  );
-  const parsed = JSON.parse(raw);
-  return parsed?.[0]?.results ?? [];
-}
-
-function resetLocalD1ToBaseline() {
-  execFileSync(
-    'bun',
-    ['x', '--cwd', 'workers/suvra-api', 'wrangler', 'd1', 'migrations', 'apply', 'DB', '--local', '--force'],
-    { stdio: 'pipe' }
-  );
-  queryLocalD1(`
-    DELETE FROM enquiry_notifications;
-    DELETE FROM enquiries;
-    DELETE FROM idempotency_keys;
-    DELETE FROM pricing_revisions;
-    UPDATE pricing_configs
-    SET pricing_type = 'unpublished',
-        starting_price = NULL,
-        currency = 'INR',
-        locale = 'en-IN',
-        billing_interval = 'custom',
-        pricing_status = 'unpublished',
-        estimated_duration = NULL,
-        included_deliverables_json = '[]',
-        exclusions_json = '[]',
-        is_published = 0,
-        version = 1,
-        current_draft_revision_id = NULL,
-        published_revision_id = NULL,
-        published_at = NULL,
-        unpublished_at = NULL,
-        updated_by_actor = 'system_seed';
-    DELETE FROM cms_article_revisions WHERE article_id IN (SELECT id FROM cms_articles WHERE slug LIKE 'b08-%');
-    DELETE FROM cms_articles WHERE slug LIKE 'b08-%';
-    DELETE FROM client_authorizations WHERE case_study_id IN (SELECT id FROM cms_case_studies WHERE slug LIKE 'b08-%');
-    DELETE FROM cms_case_study_revisions WHERE case_study_id IN (SELECT id FROM cms_case_studies WHERE slug LIKE 'b08-%');
-    DELETE FROM cms_case_studies WHERE slug LIKE 'b08-%';
-    DELETE FROM media_upload_sessions;
-    DELETE FROM media_assets;
-    DELETE FROM storage_usage_counters;
-    DELETE FROM ai_knowledge_revisions WHERE entry_id IN (SELECT id FROM ai_knowledge_entries WHERE slug LIKE 'b08-%');
-    DELETE FROM ai_knowledge_entries WHERE slug LIKE 'b08-%';
-    DELETE FROM assistant_budget_reservations;
-    DELETE FROM assistant_session_windows;
-    DELETE FROM assistant_usage_logs;
-    UPDATE assistant_config
-    SET enabled = 1,
-        ai_backend_enabled = 0,
-        active_model_id = '@cf/meta/llama-3.1-8b-instruct-fp8-fast',
-        max_input_chars = 500,
-        max_output_tokens = 450,
-        max_context_turns = 4,
-        max_session_ai_requests = 10,
-        session_window_seconds = 600,
-        daily_ai_budget_requests = 500,
-        daily_neuron_budget = 8000,
-        request_timeout_ms = 12000,
-        version = 1,
-        updated_by_actor = 'system_seed'
-    WHERE id = 'default';
-    DELETE FROM audit_logs WHERE actor_email_masked LIKE 'o***%' OR actor_email_masked LIKE 'e***%' OR event_type LIKE 'B08%' OR target_id LIKE 'b08%' OR target_category IN ('enquiry', 'pricing', 'media_asset', 'assistant_config');
-  `);
-  execFileSync('bun', ['--cwd=workers/suvra-api', 'run', 'db:seed:local'], { stdio: 'pipe' });
 }
 
 async function waitForHttpOk(url, timeoutMs = 35_000) {
@@ -156,7 +82,7 @@ async function stopProcess(proc) {
   });
 }
 
-function startLocalWorker() {
+function startLocalWorker(persistDir) {
   const vars = [
     'APP_ENV:local',
     'ENABLE_ENQUIRY_INTAKE:true',
@@ -180,9 +106,9 @@ function startLocalWorker() {
     'ENABLE_DEV_TURNSTILE_BYPASS:true',
     'ENFORCE_ZERO_TRUST:false',
     'DEV_AUTH_BYPASS:true',
-    'DEV_AUTH_EMAIL:ofclsuvratech@gmail.com',
-    'ADMIN_OWNER_EMAILS:ofclsuvratech@gmail.com',
-    'ADMIN_EDITOR_EMAILS:editor@suvratech.internal',
+    `DEV_AUTH_EMAIL:${SYNTHETIC_OWNER_EMAIL}`,
+    `ADMIN_OWNER_EMAILS:${SYNTHETIC_OWNER_EMAIL}`,
+    `ADMIN_EDITOR_EMAILS:${SYNTHETIC_EDITOR_EMAIL}`,
     `ALLOWED_ORIGINS:${B08_PUBLIC_URL},${B08_ADMIN_URL},http://localhost:3000`,
     `ADMIN_ALLOWED_ORIGINS:${B08_ADMIN_URL},http://localhost:3001`,
     'MEDIA_SIGNING_SECRET:b08-local-e2e-signing-secret-must-be-32-chars!',
@@ -195,6 +121,8 @@ function startLocalWorker() {
     'wrangler',
     'dev',
     '--local',
+    '--persist-to',
+    persistDir,
     '--port',
     '8791',
     '--ip',
@@ -214,12 +142,42 @@ function buildValidPdfBuffer() {
 }
 
 async function run() {
-  resetLocalD1ToBaseline();
+  const defaultStateSnapshot = captureDefaultStateSnapshot();
+  const persistDir = createIsolatedPersistDir('suvra-b08-persist-');
+  applyIsolatedMigrationsAndSeed(persistDir);
 
   let workerProc = null;
   let adminPreviewProc = null;
   let publicPreviewProc = null;
   const tempFiles = [];
+  let cleaned = false;
+
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await stopProcess(workerProc);
+    await stopProcess(adminPreviewProc);
+    await stopProcess(publicPreviewProc);
+    try {
+      fs.rmSync('dist-admin-e2e', { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+    for (const f of tempFiles) {
+      try {
+        fs.unlinkSync(f);
+      } catch {
+        // ignore
+      }
+    }
+    cleanupIsolatedPersistDir(persistDir);
+  };
+
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, () => {
+      void cleanup().finally(() => process.exit(1));
+    });
+  }
 
   const browser = await chromium.launch({
     ...(CHROMIUM_EXEC ? { executablePath: CHROMIUM_EXEC } : {}),
@@ -238,25 +196,40 @@ async function run() {
     fs.writeFileSync(tempPdfPath, buildValidPdfBuffer());
     tempFiles.push(tempPdfPath);
 
-    // 1. Build clean production dist/ and dist-admin/, plus isolated E2E build dist-admin-e2e/
-    const cleanBuildEnv = { ...process.env };
+    // 1. Build clean production dist/ and dist-admin/, verify negative build guard, plus isolated E2E build dist-admin-e2e/
+    const cleanBuildEnv = { ...process.env, NODE_ENV: 'production' };
     delete cleanBuildEnv.VITE_ENABLE_LOCAL_DEV_AUTH;
+    delete cleanBuildEnv.VITE_ADMIN_BUILD_PROFILE;
     delete cleanBuildEnv.VITE_ADMIN_OUT_DIR;
     delete cleanBuildEnv.VITE_API_PROXY_TARGET;
 
     execFileSync('bun', ['run', 'build'], { stdio: 'pipe', env: cleanBuildEnv });
     execFileSync('bun', ['--cwd=apps/admin', 'run', 'build'], { stdio: 'pipe', env: cleanBuildEnv });
-    execFileSync('bun', ['--cwd=apps/admin', 'run', 'build'], {
+
+    let negativeBuildFailed = false;
+    try {
+      execFileSync('bun', ['--cwd=apps/admin', 'run', 'build'], {
+        stdio: 'pipe',
+        env: { ...cleanBuildEnv, VITE_ENABLE_LOCAL_DEV_AUTH: 'true' },
+      });
+    } catch {
+      negativeBuildFailed = true;
+    }
+    assert(negativeBuildFailed, 'Production build unexpectedly allowed VITE_ENABLE_LOCAL_DEV_AUTH=true');
+    results.productionLocalDevAuthBuildGuard = 'PASS';
+
+    execFileSync('bun', ['--cwd=apps/admin', 'run', 'build:e2e'], {
       stdio: 'pipe',
       env: {
-        ...process.env,
+        ...cleanBuildEnv,
         VITE_API_PROXY_TARGET: B08_WORKER_URL,
+        VITE_ADMIN_BUILD_PROFILE: 'e2e',
         VITE_ENABLE_LOCAL_DEV_AUTH: 'true',
         VITE_ADMIN_OUT_DIR: '../../dist-admin-e2e',
       },
     });
 
-    workerProc = startLocalWorker();
+    workerProc = startLocalWorker(persistDir);
     await waitForHttpOk(`${B08_WORKER_URL}/api/health`);
 
     adminPreviewProc = spawn(
@@ -403,7 +376,7 @@ async function run() {
 
     // Editor 403 check on export
     const editorExportRes = await fetch(`${B08_WORKER_URL}/api/admin/enquiries/export`, {
-      headers: { Origin: B08_ADMIN_URL, 'X-Dev-Auth-Email': 'editor@suvratech.internal' },
+      headers: { Origin: B08_ADMIN_URL, 'X-Dev-Auth-Email': SYNTHETIC_EDITOR_EMAIL },
     });
     assert(editorExportRes.status === 403, `Expected Editor export 403, got ${editorExportRes.status}`);
     results.enquiriesTriage409AndCsvExport = 'PASS';
@@ -474,7 +447,7 @@ async function run() {
     assert(fs.statSync(privFile).size >= 1024, 'Private signed PDF download size mismatch');
 
     const editorPrivRes = await fetch(`${B08_WORKER_URL}/api/admin/media?bucketScope=private_attachments`, {
-      headers: { Origin: B08_ADMIN_URL, 'X-Dev-Auth-Email': 'editor@suvratech.internal' },
+      headers: { Origin: B08_ADMIN_URL, 'X-Dev-Auth-Email': SYNTHETIC_EDITOR_EMAIL },
     });
     assert(editorPrivRes.status === 403, `Expected Editor private media 403, got ${editorPrivRes.status}`);
 
@@ -621,7 +594,7 @@ async function run() {
     // ------------------------------------------------------------------
     // Scenarios 16, 17, 18: Local Dev Role Switcher + Theme + Privacy Storage + Mobile Viewport
     // ------------------------------------------------------------------
-    await page.getByLabel('Switch local development admin role').selectOption('editor@suvratech.internal');
+    await page.getByLabel('Switch local development admin role').selectOption(SYNTHETIC_EDITOR_EMAIL);
     await page.waitForFunction(() => !document.body.innerText.includes('Security & Settings'));
     await page.getByText('Owner Role Required').waitFor({ state: 'visible' });
     await page.evaluate(() => {
@@ -629,7 +602,7 @@ async function run() {
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     await page.getByText('Owner Role Required').waitFor({ state: 'visible' });
-    await page.getByLabel('Switch local development admin role').selectOption('ofclsuvratech@gmail.com');
+    await page.getByLabel('Switch local development admin role').selectOption(SYNTHETIC_OWNER_EMAIL);
     await page.getByRole('link', { name: 'Security & Settings' }).waitFor({ state: 'visible' });
 
     await page.getByRole('button', { name: /Switch to (dark|light) mode/i }).click();
@@ -682,7 +655,7 @@ async function run() {
       await reloadCtx.close();
       results.nestedAdminRouteReload = 'PASS';
 
-      // 21: Inactive identity / session expiry 403 fail-closed screen
+      // 21a: Inactive identity 403 fail-closed screen
       const forbiddenCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const forbiddenPage = await forbiddenCtx.newPage();
       await forbiddenPage.route('**/api/admin/me', async (route) => {
@@ -701,6 +674,34 @@ async function run() {
         'Expected AccessStatusScreen for deactivated/403 identity'
       );
       await forbiddenCtx.close();
+
+      // 21b: Mid-session 401 expiry clears Admin UI state and shows AccessStatusScreen immediately
+      const expiryCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      const expiryPage = await expiryCtx.newPage();
+      expiryPage.on('pageerror', (err) => consoleErrors.push(`expiry pageerror: ${err.message}`));
+      await expiryPage.goto(B08_ADMIN_URL, { waitUntil: 'networkidle' });
+      await expiryPage.getByText('Operations Overview').waitFor({ state: 'visible' });
+      await expiryPage.route('**/api/admin/enquiries*', async (route) => {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: false,
+            error: { code: 'SESSION_EXPIRED', message: 'Zero Trust session expired mid-session.' },
+          }),
+        });
+      });
+      await expiryPage.getByRole('link', { name: 'Enquiries' }).click();
+      await expiryPage.getByText('Zero Trust Authentication Required').waitFor({ state: 'visible' });
+      assert(
+        await expiryPage.getByText('Zero Trust session expired mid-session.').isVisible(),
+        'Expected mid-session 401 to clear authenticated workspace and render AccessStatusScreen'
+      );
+      assert(
+        !(await expiryPage.getByText('Operations Overview').isVisible()),
+        'Authenticated Operations Overview content must not remain visible after mid-session 401'
+      );
+      await expiryCtx.close();
       results.sessionExpiryAndInactiveIdentity403 = 'PASS';
 
       // 22: API Cache-Control: no-store & dist-admin/_headers security checks
@@ -743,6 +744,8 @@ async function run() {
           'CLOUDFLARE_ACCESS_AUD',
           'IP_HASH_SALT',
           'X-Dev-Auth-Email',
+          'owner@suvra.example',
+          'editor@suvra.example',
           'editor@suvratech.internal',
           'Switch local development admin role',
           'switchDevIdentity',
@@ -760,6 +763,8 @@ async function run() {
     }
 
     assert(consoleErrors.length === 0, `Unexpected browser errors: ${consoleErrors.join(' | ')}`);
+    assertDefaultStateUnchanged(defaultStateSnapshot);
+    results.isolatedPersistenceSentinel = 'PASS';
     console.log(JSON.stringify({ status: 'PASS', results }, null, 2));
   } catch (err) {
     if (apiFailures.length > 0) {
@@ -768,22 +773,8 @@ async function run() {
     throw err;
   } finally {
     await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 4000))]);
-    await stopProcess(workerProc);
-    await stopProcess(adminPreviewProc);
-    await stopProcess(publicPreviewProc);
-    try {
-      fs.rmSync('dist-admin-e2e', { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
-    for (const f of tempFiles) {
-      try {
-        fs.unlinkSync(f);
-      } catch {
-        // ignore
-      }
-    }
-    resetLocalD1ToBaseline();
+    await cleanup();
+    assertDefaultStateUnchanged(defaultStateSnapshot);
   }
 }
 

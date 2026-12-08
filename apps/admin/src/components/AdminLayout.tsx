@@ -114,6 +114,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
     isOwner,
     localDevModeActive,
     refreshSession,
+    logout,
   } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [switchingRole, setSwitchingRole] = useState(false);
@@ -126,7 +127,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
     setSwitchingRole(true);
     try {
       setInMemoryDevAuthEmail(email);
-      await refreshSession();
+      await refreshSession('role_switch');
     } finally {
       setSwitchingRole(false);
     }
@@ -293,12 +294,12 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
                   id="local-dev-identity-select"
                   aria-label="Switch local development admin role"
                   disabled={switchingRole}
-                  value={actor?.email ?? 'ofclsuvratech@gmail.com'}
+                  value={actor?.email ?? 'owner@suvra.example'}
                   onChange={(e) => void handleRoleSwitch(e.target.value)}
                   className="rounded border border-amber-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-900 dark:border-amber-700 dark:bg-[#071426] dark:text-slate-100"
                 >
-                  <option value="ofclsuvratech@gmail.com">Owner (ofclsuvratech@gmail.com)</option>
-                  <option value="editor@suvratech.internal">Editor (editor@suvratech.internal)</option>
+                  <option value="owner@suvra.example">Owner (owner@suvra.example)</option>
+                  <option value="editor@suvra.example">Editor (editor@suvra.example)</option>
                 </select>
               </div>
             )}
@@ -325,6 +326,10 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
             {actor?.authMethod === 'cloudflare_zero_trust' ? (
               <a
                 href="/cdn-cgi/access/logout"
+                onClick={(e) => {
+                  e.preventDefault();
+                  logout('/cdn-cgi/access/logout');
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#071426] dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -333,7 +338,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
             ) : (
               <button
                 type="button"
-                onClick={() => void refreshSession()}
+                onClick={() => void refreshSession('manual')}
                 title="Refresh local session"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#071426] dark:text-slate-200 dark:hover:bg-slate-800"
               >

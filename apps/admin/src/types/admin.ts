@@ -21,6 +21,7 @@ export interface ApiErrorEnvelope {
 export interface ApiResponse<T> {
   ok: boolean;
   status: number;
+  aborted?: boolean;
   data?: T;
   error?: {
     code: string;
@@ -454,13 +455,17 @@ export interface AdminMediaAsset {
 export interface MediaUploadInitiation {
   uploadId: string;
   assetId: string;
+  uploadStatus: string;
+  bucketScope: string;
+  category: string;
+  storageTier: string;
+  objectKey: string;
   uploadUrl: string;
   uploadToken: string;
   expiresAt: string;
-  maxAllowedBytes: number;
-  quarantineKey: string;
-  bucketScope: string;
-  category: string;
+  maxBytes: number;
+  expectedMimeType: string;
+  sanitizedFilename: string;
 }
 
 export interface MediaReconciliationReport {
@@ -526,10 +531,13 @@ export interface AssistantCircuitBreakerRow {
 
 export interface WorkersAiModelSpec {
   id: string;
-  label: string;
-  provider: string;
-  tier: string;
-  maxOutputTokens: number;
+  displayName: string;
+  inputNeuronsPer1MTokens: number;
+  outputNeuronsPer1MTokens: number;
+  contextWindowTokens: number;
+  supportsMultilingual: boolean;
+  recommendedDefault: boolean;
+  verificationNote: string;
 }
 
 export interface AdminAssistantResponse {
