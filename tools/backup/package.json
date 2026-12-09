@@ -1,0 +1,17 @@
+{
+  "name": "@suvra/backup",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "description": "Isolated encrypted backup, verification, cost-control, and safe disaster recovery tooling for Suvra Technologies (Phase B09).",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test tests",
+    "cli": "bun run src/cli.ts",
+    "validate-config": "bun run src/cli.ts validate-config",
+    "preflight": "bun run src/cli.ts preflight",
+    "status": "bun run src/cli.ts status"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

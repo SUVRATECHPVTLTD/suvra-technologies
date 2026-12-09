@@ -30,3 +30,14 @@ workers/**/coverage/
 *.age
 *.pem
 *.key
+
+# Phase B09 Isolated Backup & DR Tooling artifacts
+tools/backup/.env*
+!tools/backup/.env.example
+tools/backup/vault/
+tools/backup/.backup-state/
+tools/backup/.staging/
+*.suvra-backup-vault/
+*.keystore.json
+*.enc
+

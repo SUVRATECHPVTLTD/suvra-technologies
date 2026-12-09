@@ -60,9 +60,9 @@
 
 OCI Always Free resources (provisioned strictly inside the tenancy's **home region**) serve two targeted roles without introducing premature operational sprawl:
 
-1. **Off-Site Encrypted Backup Vault (Phase 1 / 2)**:
-   - **OCI Object Storage (`10 GB` Always Free Standard Tier)**: Receives daily encrypted D1 JSON/SQL snapshots (`AES-GCM` / `age` client-side encrypted inside Worker Cron before upload) and R2 asset manifests.
-   - **Restore Verification Cadence**: Monthly automated or manual restore drill into a local/staging SQLite DB to verify decryption keys, schema compatibility, and row integrity.
+1. **Off-Site Encrypted Backup Vault (`B09` Implemented Locally — Remote Disabled)**:
+   - **OCI Object Storage (`20 GB` Always Free Allowance · `10 GB` Suvra Internal Safety Ceiling)**: Target private bucket `suvra-encrypted-backups` receiving encrypted D1 snapshots and deduplicated R2 media/attachment backups executed via the standalone portable runner (`tools/backup/`) using `AES-256-GCM` chunked encryption and `HMAC-SHA256` signed manifests (avoiding `10 ms` Free Worker CPU timeouts).
+   - **Restore Verification Cadence**: Automated local CI verification and monthly Owner-authorized isolated restore drills validating SQLite `integrity_check`, `22`-table schema/row fingerprints, R2 SHA-256 digests, and Post-Restore Security Reconciliation (`BACKUP_REMOTE_ENABLED=false` by default).
 2. **Future Heavy Compute / Background Workers (Phase 3+ Only If Needed)**:
    - **Compute (`VM.Standard.A1.Flex`)**: Up to `2` Ampere A1 OCPUs + `12 GB` RAM Always Free (note: OCI monitors idle compute instances; deploy only once genuine steady workload exists, such as document OCR, PDF proposal rendering, or scheduled data pipelines).
    - **Zero Public Ingress Rule**: Any OCI VM sits inside a private VCN subnet with zero open public inbound ports (`0.0.0.0/0` blocked), exposed exclusively outbound via **`cloudflared` (Cloudflare Tunnel)** gated behind Cloudflare Zero Trust service tokens.

@@ -221,4 +221,52 @@ jobs:
           bun x --cwd workers/suvra-api wrangler deploy --dry-run --env production --outdir dist-check-prod
           rm -rf workers/suvra-api/dist-check workers/suvra-api/dist-check-staging workers/suvra-api/dist-check-prod
 
+  verify-backups:
+    name: Backup Tooling Typecheck, Crypto/Simulation Tests & 30-Scenario E2E
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Verify zero backup secrets, keys, vaults, or SQLite artifacts tracked in git
+        run: |
+          if git ls-files | grep -E '(^|/)(tools/backup/\.env(\.|$)|.*\.keystore\.json$|.*\.enc$|.*\.sqlite$|.*\.db$|.*\.bak$)' | grep -v '\.env\.example$'; then
+            echo "ERROR: Forbidden secret, key, encrypted blob, or database artifact tracked in git!"
+            exit 1
+          fi
+          grep -q '^BACKUP_MODE=local$' tools/backup/.env.example
+          grep -q '^BACKUP_REMOTE_ENABLED=false$' tools/backup/.env.example
+          grep -q '^BACKUP_SCHEDULE_ENABLED=false$' tools/backup/.env.example
+          grep -q '^BACKUP_RETENTION_ENABLED=false$' tools/backup/.env.example
+          node -e "const p=require('./tools/backup/package.json'); if (Object.keys(p.dependencies||{}).length || Object.keys(p.devDependencies||{}).length) process.exit(1);"
+          echo "Backup repository hygiene, fail-closed defaults, and zero-dependency guarantees verified."
+
+      - name: Install workspace toolchains for B09 checks
+        run: |
+          bun install --frozen-lockfile
+          bun install --cwd apps/admin --frozen-lockfile
+          bun install --cwd workers/suvra-api --frozen-lockfile
+
+      - name: Backup TypeScript typecheck
+        run: bun x tsc -p tools/backup/tsconfig.json --noEmit
+
+      - name: Backup unit, integration & HTTP protocol simulation tests
+        run: bun test tools/backup/tests
+
+      - name: Validate sanitized default backup configuration via CLI
+        run: bun run tools/backup/src/cli.ts validate-config --json
+
+      - name: Execute 30-scenario B09 isolated E2E verification suite
+        run: node scripts/verify-b09-e2e.mjs
 

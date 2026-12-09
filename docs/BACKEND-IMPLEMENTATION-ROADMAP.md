@@ -70,5 +70,5 @@
 
 1. Provision remote Cloudflare R2 buckets (`suvra-public-media` & `suvra-private-attachments` on `standard_only` tier), connect external malware screening before setting `MEDIA_SCREENING_MODE="external_webhook"`, and set `MEDIA_SIGNING_SECRET`.
 2. Configure `ai_knowledge_entries` + optional `HTMLRewriter` / SSG meta injection for non-JS social crawlers.
-3. Configure daily Cloudflare Worker Cron exporting encrypted D1 snapshots to **OCI Object Storage (`10 GB` Always Free)** + monthly restore verification drill.
+3. **Phase B09 (Completed Locally — Remote Cutover Disabled by Default)**: Implemented isolated zero-dependency backup/DR engine (`tools/backup/`) with WAL-safe D1 `22`-table snapshots (`0000`–`0005`), Miniflare/S3 R2 scoped backups (`public_cms` & `private_attachments`), `AES-256-GCM` chunked encryption + `HMAC-SHA256` manifests, OCI S3-compatible destination adapter (`suvra-encrypted-backups`, `10 GB` internal safety ceiling vs `20 GB` OCI Always Free allowance, `25k` req/mo), `14` daily / `4` weekly UTC+IST retention (`dry-run` default), and 12-step safe isolated restore + Post-Restore Security Reconciliation (`BACKUP_REMOTE_ENABLED="false"`).
 4. *(Future Optional)* Provision OCI `VM.Standard.A1.Flex` behind `cloudflared` Tunnel only when real heavy async workloads justify compute hosting.

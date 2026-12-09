@@ -17,7 +17,7 @@
 | **Cloudflare Workers AI** | **`10,000` Neurons/day** free (resets `00:00 UTC`); select frontier models require Paid plan | Paid Neurons billing beyond free allocation / non-free models | Hard daily circuit breakers (`500` req/day & `8,000` Neurons/day via atomic SQL reservation) + FAQ interception (`0` Neurons) + approved free-tier catalog |
 | **Cloudflare Turnstile** | **Unlimited verification challenges**, `20` widgets, `10` hostnames/widget, `7-day` analytics | Enterprise paid add-ons (off-label branding) | Free tier permanently covers all anti-bot intake traffic |
 | **Cloudflare Zero Trust Access** | Up to **`50` users/seats free forever** (caps block >50 users rather than auto-charging), `50` apps, `24h` logs | Paid seats if `> 50` users | Strictly founder + small core team (`<= 5` seats) |
-| **OCI Always Free** | Home region: `2` Ampere A1 OCPUs + `12 GB` RAM (`VM.Standard.A1.Flex`), `2` `E2.1.Micro` VMs, `2` Autonomous DBs (`20 GB` each), `200 GB` Block Volume, `10 GB` Object Storage, `10 TB/mo` egress | Pay-As-You-Go overages if usage exceeds Always Free caps or paid shapes chosen | Stay on Always Free account / `< 10 GB` encrypted D1+R2 backup vault; monitor OCI idle VM reclamation rules before deploying compute |
+| **OCI Always Free** | Home region: `2` Ampere A1 OCPUs + `12 GB` RAM (`VM.Standard.A1.Flex`), `2` `E2.1.Micro` VMs, `2` Autonomous DBs (`20 GB` each), `200 GB` Block Volume, `20 GB` Object Storage (Standard + Archive) + `50,000` API req/mo, `10 TB/mo` egress | Pay-As-You-Go overages if usage exceeds Always Free caps or paid shapes chosen | Stay on Always Free account with Suvra internal ceilings set to `50%` (`10 GB` max storage & `25,000` req/mo via `tools/backup/`); monitor OCI idle VM reclamation rules before deploying compute |
 
 ---
 
@@ -41,4 +41,4 @@
 
 - **No Automatic Paid Upgrades**: Do **not** upgrade Workers Paid (`$5/mo`), add paid AI Gateway credits, or create OCI paid compute shapes without explicit written approval from Ravi Ranjan (Founder & CEO).
 - **Alert Thresholds**: Configure Cloudflare usage notifications at `70%` and `90%` of daily Workers requests (`70k / 90k`), D1 writes (`70k / 90k`), R2 storage (`7 GB / 9 GB`), and OCI budget alert (`₹1 / $1` threshold alert in Billing Budgets).
-- **Backup Retention Pruning**: Keep rolling `14` daily + `4` weekly encrypted D1 backup snapshots in OCI Object Storage (`< 100 MB` total) so storage never approaches the `10 GB` cap.
+- **Backup Retention Pruning & Preflight (`B09`)**: Keep rolling `14` daily + `4` weekly encrypted recovery points (`< 100 MB` D1 + deduplicated R2) via `tools/backup/` (`BACKUP_MAX_STORAGE_BYTES=10000000000` `10 GB` internal safety ceiling vs `20 GB` OCI Always Free cap, `70%` warning / `90%` critical alerts, `dry-run` default pruning).
