@@ -10,17 +10,20 @@ import {
   validateR2S3EndpointUrl,
 } from '../src/config';
 import { evaluateCostPreflight } from '../src/costPreflight';
+import { createInMemoryKeyManager } from '../src/keyManager';
 import { acquireExclusiveLock, BackupLockError } from '../src/locking';
 import { sanitizeTextForLogs, sanitizeValueForLogs } from '../src/logger';
+import { signManifestDocument } from '../src/manifest';
 import {
   assertSafeIsolatedRestoreTarget,
+  createPrivateStagingDir,
   PathSafetyError,
   resolveStrictlyInsideBase,
   zeroAndRemoveDir,
 } from '../src/pathSafety';
 import { buildRetentionPlan, executeRetentionPrune, formatUtcAsIst } from '../src/retention';
 import { createLocalVaultDestination } from '../src/storageLocal';
-import type { BackupRunRecord } from '../src/types';
+import type { BackupManifest, BackupRunRecord } from '../src/types';
 
 describe('Config Security, Path Safety, Locking, Cost Preflight & Retention', () => {
   test('enforces fail-closed remote gate and blocks SSRF/invalid OCI & R2 endpoints', () => {
@@ -60,7 +63,7 @@ describe('Config Security, Path Safety, Locking, Cost Preflight & Retention', ()
     assert.throws(() => assertSafeIsolatedRestoreTarget('/', repoRoot), PathSafetyError);
     assert.throws(() => assertSafeIsolatedRestoreTarget(os.homedir(), repoRoot), PathSafetyError);
 
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-path-test-'));
+    const tmp = createPrivateStagingDir('suvra-path-test-');
     try {
       const realDir = path.join(tmp, 'real');
       fs.mkdirSync(realDir);
@@ -76,7 +79,7 @@ describe('Config Security, Path Safety, Locking, Cost Preflight & Retention', ()
   });
 
   test('exclusive lock blocks concurrent runner and recovers expired stale lock', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-lock-test-'));
+    const tmp = createPrivateStagingDir('suvra-lock-test-');
     try {
       const lock1 = acquireExclusiveLock({
         stateDir: tmp,
@@ -170,8 +173,10 @@ describe('Config Security, Path Safety, Locking, Cost Preflight & Retention', ()
   });
 
   test('retention planner enforces 14 daily / 4 weekly, protects last verified + shared dedupe blobs, and defaults prune to dry-run', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-ret-test-'));
+    const tmp = createPrivateStagingDir('suvra-ret-test-');
     try {
+      const km = createInMemoryKeyManager();
+      const key = km.getActiveKey();
       const dest = createLocalVaultDestination(tmp);
       await dest.putObject('objects/shared.enc', Buffer.from('shared-blob'));
       await dest.putObject('objects/old-only.enc', Buffer.from('old-only-blob'));
@@ -182,7 +187,82 @@ describe('Config Security, Path Safety, Locking, Cost Preflight & Retention', ()
         const iso = dt.toISOString();
         const backupId = `bkp-day-${i}`;
         const mKey = `manifests/${backupId}.manifest.json`;
-        await dest.putObject(mKey, Buffer.from(`{"backupId":"${backupId}"}`));
+        const idxKeys = i === 0 ? ['objects/shared.enc', 'objects/old-only.enc'] : ['objects/shared.enc'];
+        const manifestDoc: BackupManifest = {
+          manifestFormatVersion: '1.0.0',
+          backupId,
+          runId: `run-${i}`,
+          mode: 'local',
+          storageProvider: 'local',
+          createdAt: iso,
+          completedAt: iso,
+          rpoWindowUtc: { startedAt: iso, completedAt: iso },
+          sourceGitCommit: 'test',
+          d1: {
+            databaseLabel: 'suvra-d1-local',
+            migrationCount: 6,
+            migrations: [],
+            schemaFingerprintSha256: 'a'.repeat(64),
+            expectedTableCount: 22,
+            actualTableCount: 22,
+            allVerifiedTablesPresent: true,
+            hasTranscriptTable: false,
+            tableSummaries: [],
+            encryptedSnapshot: {
+              opaqueId: `d1-${i}`,
+              vaultKey: 'objects/shared.enc',
+              keyId: key.keyId,
+              algorithm: 'aes-256-gcm',
+              envelopeVersion: 'v1',
+              compression: 'none',
+              chunkSizeBytes: 1024,
+              chunkCount: 1,
+              plaintextBytes: 10,
+              ciphertextBytes: 11,
+              plaintextSha256: 'b'.repeat(64),
+              ciphertextSha256: 'c'.repeat(64),
+            },
+          },
+          r2: {
+            publicCmsCount: idxKeys.length,
+            privateAttachmentsCount: 0,
+            excludedQuarantinedCount: 0,
+            excludedDeletedOrRejectedCount: 0,
+            dedupeReusedCount: 0,
+            dedupeSavedBytes: 0,
+            consistencyStatus: 'consistent',
+            consistencyIssues: [],
+            encryptedInventory: {
+              opaqueId: `inv-${i}`,
+              vaultKey: 'objects/shared.enc',
+              keyId: key.keyId,
+              algorithm: 'aes-256-gcm',
+              envelopeVersion: 'v1',
+              compression: 'none',
+              chunkSizeBytes: 1024,
+              chunkCount: 1,
+              plaintextBytes: 10,
+              ciphertextBytes: 11,
+              plaintextSha256: 'd'.repeat(64),
+              ciphertextSha256: 'e'.repeat(64),
+            },
+            vaultArtifactIndex: idxKeys.map((vk, idx) => ({
+              scope: 'public_cms',
+              opaqueId: `art-${i}-${idx}`,
+              vaultKey: vk,
+              ciphertextSha256: 'f'.repeat(64),
+              ciphertextBytes: 12,
+              keyId: key.keyId,
+            })),
+          },
+          costs: {
+            totalUploadedCiphertextBytes: 100,
+            totalReusedCiphertextBytes: 0,
+            estimatedApiRequests: 1,
+          },
+        };
+        const signed = signManifestDocument(manifestDoc, key);
+        await dest.putObject(mKey, Buffer.from(JSON.stringify(signed)));
         runs.push({
           runId: `run-${i}`,
           backupId,
@@ -198,8 +278,7 @@ describe('Config Security, Path Safety, Locking, Cost Preflight & Retention', ()
           reusedCiphertextBytes: 0,
           apiRequestsUsed: 1,
           warnings: [],
-          referencedVaultKeys:
-            i === 0 ? ['objects/shared.enc', 'objects/old-only.enc'] : ['objects/shared.enc'],
+          referencedVaultKeys: idxKeys,
         });
       }
 
@@ -214,12 +293,12 @@ describe('Config Security, Path Safety, Locking, Cost Preflight & Retention', ()
       const config = loadAndValidateBackupConfig({ BACKUP_LOCAL_VAULT_DIR: tmp, BACKUP_STATE_DIR: tmp });
       const state = { schemaVersion: '1.0.0' as const, monthlyRequestsByMonth: {}, runs, alerts: [], dedupeIndex: {} };
 
-      const dryResult = await executeRetentionPrune({ config, state, destination: dest });
+      const dryResult = await executeRetentionPrune({ config, state, destination: dest, keyManager: km });
       assert.equal(dryResult.dryRun, true);
       assert.equal(dryResult.deletedKeys.length, 0);
       assert.equal((await dest.headObject('objects/old-only.enc')).exists, true);
 
-      const execResult = await executeRetentionPrune({ config, state, destination: dest, dryRun: false });
+      const execResult = await executeRetentionPrune({ config, state, destination: dest, keyManager: km, dryRun: false });
       assert.equal(execResult.executed, true);
       assert.equal(execResult.deletedKeys.includes('objects/old-only.enc'), true);
       assert.equal((await dest.headObject('objects/old-only.enc')).exists, false);

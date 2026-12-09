@@ -9,7 +9,7 @@ import { loadAndValidateBackupConfig } from '../src/config';
 import { createInMemoryKeyManager, generateRandomAes256KeyBase64 } from '../src/keyManager';
 import { createSanitizedLogger } from '../src/logger';
 import { runBackupPipeline } from '../src/orchestrator';
-import { zeroAndRemoveDir } from '../src/pathSafety';
+import { createPrivateStagingDir, zeroAndRemoveDir } from '../src/pathSafety';
 import { restoreBackupToIsolatedTarget } from '../src/restore';
 import { verifyBackupArtifactSet } from '../src/verify';
 
@@ -97,7 +97,7 @@ function applyRepoMigrationsAndSyntheticState(sqlitePath: string) {
 
 describe('Local D1 SQLite + R2 Integration, Dedupe, Interruption & Safe Restore', () => {
   test('executes full backup, dedupe second run, interrupted staging cleanup, tamper reject, and safe reconciled restore', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-b09-integ-'));
+    const tmp = createPrivateStagingDir('suvra-b09-integ-');
     try {
       const dbPath = path.join(tmp, 'source-d1.sqlite');
       const r2FixtureDir = path.join(tmp, 'source-r2');

@@ -10,6 +10,8 @@ export const DEFAULT_MAX_RUN_BYTES = 268_435_456;
 export const DEFAULT_MAX_OBJECTS_PER_RUN = 2_000;
 export const DEFAULT_MAX_CONCURRENT_TRANSFERS = 3;
 export const DEFAULT_MAX_RETRIES = 3;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+export const DEFAULT_RUN_TIMEOUT_MS = 600_000;
 
 export class BackupConfigError extends Error {
   readonly code = 'BACKUP_CONFIG_ERROR';
@@ -250,6 +252,26 @@ export function loadAndValidateBackupConfig(
     overrides?.maxRetries ??
     parseBoundedIntEnv(env.BACKUP_MAX_RETRIES, DEFAULT_MAX_RETRIES, 0, 5, 'BACKUP_MAX_RETRIES');
 
+  const requestTimeoutMs =
+    overrides?.requestTimeoutMs ??
+    parseBoundedIntEnv(
+      env.BACKUP_REQUEST_TIMEOUT_MS,
+      DEFAULT_REQUEST_TIMEOUT_MS,
+      100,
+      300_000,
+      'BACKUP_REQUEST_TIMEOUT_MS'
+    );
+
+  const runTimeoutMs =
+    overrides?.runTimeoutMs ??
+    parseBoundedIntEnv(
+      env.BACKUP_RUN_TIMEOUT_MS,
+      DEFAULT_RUN_TIMEOUT_MS,
+      500,
+      3_600_000,
+      'BACKUP_RUN_TIMEOUT_MS'
+    );
+
   const defaults = resolveSafeDefaultDirs();
   const localVaultDir = path.resolve(
     overrides?.localVaultDir ?? (env.BACKUP_LOCAL_VAULT_DIR?.trim() || defaults.localVaultDir)
@@ -324,6 +346,8 @@ export function loadAndValidateBackupConfig(
     maxObjectsPerRun,
     maxConcurrentTransfers,
     maxRetries,
+    requestTimeoutMs,
+    runTimeoutMs,
     localVaultDir,
     stateDir,
     ...(keystorePath ? { keystorePath: path.resolve(keystorePath) } : {}),

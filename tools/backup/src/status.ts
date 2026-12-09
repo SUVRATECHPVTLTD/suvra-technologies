@@ -29,14 +29,18 @@ export interface OperationalBackupStatus {
     critical90ThresholdBytes: number;
     warningState: 'ok' | 'warning_70' | 'critical_90';
     currentMonthlyRequests: number;
+    simulatedMonthlyRequests: number;
     maxMonthlyRequests: number;
   };
   totals: {
     totalRuns: number;
     verifiedRuns: number;
+    shallowCheckedRuns: number;
     incompleteOrFailedRuns: number;
     skippedBudgetRuns: number;
     dedupeIndexEntries: number;
+    legalHoldCount: number;
+    incidentHoldCount: number;
   };
   latestVerifiedRun: BackupRunRecord | null;
   latestRestoreTestedAt: string | null;
@@ -50,6 +54,8 @@ export async function generateOperationalStatus(
 ): Promise<OperationalBackupStatus> {
   const state = loadOperationalState(config.stateDir);
   const currentMonthlyRequests = getMonthlyRequestsUsed(state, nowUtc);
+  const monthKey = nowUtc.slice(0, 7);
+  const simulatedMonthlyRequests = state.simulatedRequestsByMonth?.[monthKey] ?? 0;
 
   let currentVaultBytes = 0;
   if (config.storageProvider === 'local') {
@@ -72,6 +78,8 @@ export async function generateOperationalStatus(
 
   const retentionPlan = buildRetentionPlan({
     runs: state.runs,
+    legalHoldBackupIds: state.legalHoldBackupIds,
+    incidentHoldBackupIds: state.incidentHoldBackupIds,
     nowUtc,
   });
 
@@ -100,14 +108,18 @@ export async function generateOperationalStatus(
       critical90ThresholdBytes: Math.floor(config.maxStorageBytes * STORAGE_CRITICAL_RATIO),
       warningState,
       currentMonthlyRequests,
+      simulatedMonthlyRequests,
       maxMonthlyRequests: config.maxMonthlyRequests,
     },
     totals: {
       totalRuns: state.runs.length,
       verifiedRuns: verifiedRuns.length,
+      shallowCheckedRuns: state.runs.filter((r) => r.assuranceLevel === 'shallow_checked').length,
       incompleteOrFailedRuns: state.runs.filter((r) => r.state === 'failed' || r.state === 'incomplete').length,
       skippedBudgetRuns: state.runs.filter((r) => r.state === 'skipped_budget').length,
       dedupeIndexEntries: Object.keys(state.dedupeIndex).length,
+      legalHoldCount: state.legalHoldBackupIds?.length ?? 0,
+      incidentHoldCount: state.incidentHoldBackupIds?.length ?? 0,
     },
     latestVerifiedRun: verifiedRuns[0] ?? null,
     latestRestoreTestedAt: state.lastRestoreDrillAt ?? null,
@@ -130,11 +142,12 @@ export function renderOperationalReportMarkdown(status: OperationalBackupStatus)
     ``,
     `## Budget & Storage Utilization`,
     `- **Current Vault Storage**: ${status.budgets.currentVaultBytes} B / ${status.budgets.maxStorageBytes} B (${status.budgets.utilizationPercent}%, state=${status.budgets.warningState})`,
-    `- **Monthly Requests Used**: ${status.budgets.currentMonthlyRequests} / ${status.budgets.maxMonthlyRequests}`,
+    `- **Monthly Requests Used**: ${status.budgets.currentMonthlyRequests} / ${status.budgets.maxMonthlyRequests} (Simulated/Local: ${status.budgets.simulatedMonthlyRequests})`,
     ``,
     `## Recovery Point Summary`,
-    `- **Verified Recovery Points**: ${status.totals.verifiedRuns} (Total runs: ${status.totals.totalRuns}, Failed/Incomplete: ${status.totals.incompleteOrFailedRuns}, Skipped Budget: ${status.totals.skippedBudgetRuns})`,
-    `- **Latest Verified Backup**: ${latest ? `${latest.backupId} (assurance=${latest.assuranceLevel})` : 'None yet'}`,
+    `- **Verified Recovery Points**: ${status.totals.verifiedRuns} (Total runs: ${status.totals.totalRuns}, Shallow Checked: ${status.totals.shallowCheckedRuns}, Failed/Incomplete: ${status.totals.incompleteOrFailedRuns}, Skipped Budget: ${status.totals.skippedBudgetRuns})`,
+    `- **Holds Protected**: Legal Holds=${status.totals.legalHoldCount}, Incident Holds=${status.totals.incidentHoldCount}`,
+    `- **Latest Verified Backup**: ${latest ? `${latest.backupId} (assurance=${latest.assuranceLevel}, productionActivationAllowed=${String(latest.restoreProductionActivationAllowed ?? false)})` : 'None yet'}`,
     `- **Latest Restore Drill**: ${status.latestRestoreTestedAt ?? 'Not yet tested'}`,
     `- **Retention Plan**: Keep ${status.retentionPlan.keptCount}, Prune Candidates ${status.retentionPlan.pruneCandidateCount}`,
   ].join('\n');

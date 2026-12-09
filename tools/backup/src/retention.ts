@@ -1,9 +1,27 @@
+import crypto from 'node:crypto';
+import { sha256Hex } from './crypto';
+import type { KeyManager } from './keyManager';
+import { acquireExclusiveLock, type AcquiredLock } from './locking';
+import { verifyManifestSignature } from './manifest';
+import {
+  recordMonthlyRequests,
+  saveOperationalState,
+  type ExtendedBackupOperationalState,
+} from './state';
 import type { BackupStorageDestination } from './storageLocal';
-import type { ExtendedBackupOperationalState } from './state';
-import type { BackupConfig, BackupRunRecord } from './types';
+import type { BackupConfig, BackupManifest, BackupRunRecord, SignedManifestDocument } from './types';
 
 export const DAILY_RETENTION_COUNT = 14;
 export const WEEKLY_RETENTION_COUNT = 4;
+
+export class RetentionAuthError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'RetentionAuthError';
+    this.code = code;
+  }
+}
 
 export interface RetentionDecisionItem {
   backupId: string;
@@ -26,6 +44,9 @@ export interface RetentionPlan {
   keptCount: number;
   pruneCandidateCount: number;
   protectedLastVerifiedBackupId: string | null;
+  protectedHoldBackupIds: string[];
+  reconstructedFromManifests: boolean;
+  planDigestSha256: string;
   items: RetentionDecisionItem[];
   vaultKeysToDelete: string[];
   protectedSharedVaultKeysCount: number;
@@ -34,7 +55,10 @@ export interface RetentionPlan {
 export interface PruneResult {
   dryRun: boolean;
   executed: boolean;
+  partialFailure: boolean;
+  planDigestSha256: string;
   deletedKeys: string[];
+  failedDeletes: Array<{ key: string; error: string }>;
   deletedManifestBackupIds: string[];
   requestsUsed: number;
   plan: RetentionPlan;
@@ -64,22 +88,48 @@ function getIsoWeekBucketUtc(isoUtc: string): string {
   return `${tmp.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
+export function reconstructVaultKeysFromManifest(
+  manifest: BackupManifest,
+  manifestVaultKey: string
+): string[] {
+  return Array.from(
+    new Set([
+      manifestVaultKey,
+      manifest.d1.encryptedSnapshot.vaultKey,
+      manifest.r2.encryptedInventory.vaultKey,
+      ...manifest.r2.vaultArtifactIndex.map((x) => x.vaultKey),
+    ])
+  ).sort();
+}
+
 export function buildRetentionPlan(params: {
   runs: BackupRunRecord[];
-  nowUtc?: string;
-  dailyLimit?: number;
-  weeklyLimit?: number;
+  legalHoldBackupIds?: string[] | undefined;
+  incidentHoldBackupIds?: string[] | undefined;
+  authenticatedManifests?: Map<string, { manifest: BackupManifest; manifestVaultKey: string }> | undefined;
+  nowUtc?: string | undefined;
+  dailyLimit?: number | undefined;
+  weeklyLimit?: number | undefined;
 }): RetentionPlan {
   const nowUtc = params.nowUtc ?? new Date().toISOString();
   const dailyLimit = params.dailyLimit ?? DAILY_RETENTION_COUNT;
   const weeklyLimit = params.weeklyLimit ?? WEEKLY_RETENTION_COUNT;
+  const holdSet = new Set<string>([
+    ...(params.legalHoldBackupIds ?? []),
+    ...(params.incidentHoldBackupIds ?? []),
+  ]);
 
   const verifiedRuns = params.runs
     .filter((r) => r.state === 'verified')
     .slice()
     .sort((a, b) => (b.completedAt ?? b.startedAt).localeCompare(a.completedAt ?? a.startedAt));
 
-  const latestVerified = verifiedRuns[0] ?? null;
+  // Protect the latest verified recoverable backup first (preferring restore-tested/fully_recoverable verified runs)
+  const latestRecoverable =
+    verifiedRuns.find((r) => r.assuranceLevel === 'fully_recoverable') ??
+    verifiedRuns.find((r) => r.assuranceLevel === 'integrity_verified') ??
+    verifiedRuns[0] ??
+    null;
 
   const keptDailyIds = new Set<string>();
   const keptWeeklyIds = new Set<string>();
@@ -103,11 +153,17 @@ export function buildRetentionPlan(params: {
 
   const keptVaultKeys = new Set<string>();
   const decisions: RetentionDecisionItem[] = [];
+  const protectedHoldBackupIds = new Set<string>();
 
   for (const run of verifiedRuns) {
     const ts = run.completedAt ?? run.startedAt;
     const reasons: string[] = [];
-    if (latestVerified && run.runId === latestVerified.runId) {
+
+    if (run.legalHold || holdSet.has(run.backupId)) {
+      reasons.push('legal_or_incident_hold_protected');
+      protectedHoldBackupIds.add(run.backupId);
+    }
+    if (latestRecoverable && run.runId === latestRecoverable.runId) {
       reasons.push('last_verified_recovery_point_protected');
     }
     if (keptDailyIds.has(run.runId)) {
@@ -122,9 +178,12 @@ export function buildRetentionPlan(params: {
       reasons.push('exceeds_daily_and_weekly_retention');
     }
 
-    const keysForRun = Array.from(
-      new Set([...run.referencedVaultKeys, ...(run.manifestVaultKey ? [run.manifestVaultKey] : [])])
-    );
+    const authRecord = params.authenticatedManifests?.get(run.backupId);
+    const keysForRun = authRecord
+      ? reconstructVaultKeysFromManifest(authRecord.manifest, authRecord.manifestVaultKey)
+      : Array.from(
+          new Set([...run.referencedVaultKeys, ...(run.manifestVaultKey ? [run.manifestVaultKey] : [])])
+        ).sort();
 
     if (action === 'keep') {
       for (const k of keysForRun) {
@@ -160,6 +219,26 @@ export function buildRetentionPlan(params: {
     }
   }
 
+  const vaultKeysToDelete = Array.from(candidateDeleteKeys).sort();
+  // Delete data blobs BEFORE manifests so partial interruption preserves manifest recoverability
+  vaultKeysToDelete.sort((a, b) => {
+    const aManifest = a.startsWith('manifests/') ? 1 : 0;
+    const bManifest = b.startsWith('manifests/') ? 1 : 0;
+    if (aManifest !== bManifest) return aManifest - bManifest;
+    return a.localeCompare(b);
+  });
+
+  const planDigestSha256 = sha256Hex(
+    JSON.stringify({
+      items: decisions.map((d) => ({
+        backupId: d.backupId,
+        action: d.action,
+        referencedVaultKeys: d.referencedVaultKeys,
+      })),
+      vaultKeysToDelete,
+    })
+  );
+
   return {
     evaluatedAtUtc: nowUtc,
     evaluatedAtIst: formatUtcAsIst(nowUtc),
@@ -168,85 +247,241 @@ export function buildRetentionPlan(params: {
     totalEvaluated: verifiedRuns.length,
     keptCount: decisions.filter((d) => d.action === 'keep').length,
     pruneCandidateCount: decisions.filter((d) => d.action === 'prune').length,
-    protectedLastVerifiedBackupId: latestVerified?.backupId ?? null,
+    protectedLastVerifiedBackupId: latestRecoverable?.backupId ?? null,
+    protectedHoldBackupIds: Array.from(protectedHoldBackupIds).sort(),
+    reconstructedFromManifests: Boolean(params.authenticatedManifests),
+    planDigestSha256,
     items: decisions,
-    vaultKeysToDelete: Array.from(candidateDeleteKeys).sort(),
+    vaultKeysToDelete,
     protectedSharedVaultKeysCount,
   };
+}
+
+async function loadAndVerifyVaultManifests(params: {
+  runs: BackupRunRecord[];
+  destination: BackupStorageDestination;
+  keyManager: KeyManager;
+}): Promise<{
+  authenticatedManifests: Map<string, { manifest: BackupManifest; manifestVaultKey: string }>;
+  requestsUsed: number;
+}> {
+  let requestsUsed = 0;
+  const listed = await params.destination.listObjects('manifests/');
+  requestsUsed += listed.requestsUsed;
+
+  const vaultManifestKeys = new Set(
+    listed.keys
+      .map((k) => k.key)
+      .filter((k) => k.startsWith('manifests/') && k.endsWith('.manifest.json'))
+  );
+
+  const authenticatedManifests = new Map<string, { manifest: BackupManifest; manifestVaultKey: string }>();
+
+  for (const mKey of Array.from(vaultManifestKeys).sort()) {
+    const obj = await params.destination.getObject(mKey);
+    requestsUsed += obj.requestsUsed;
+    let doc: SignedManifestDocument;
+    try {
+      doc = JSON.parse(obj.data.toString('utf8')) as SignedManifestDocument;
+    } catch {
+      throw new RetentionAuthError(
+        'RETENTION_MANIFEST_CORRUPT',
+        `Fail closed: retained vault manifest "${mKey}" contains invalid JSON.`
+      );
+    }
+    try {
+      const verified = verifyManifestSignature(doc, (kId) => params.keyManager.getKeyById(kId));
+      authenticatedManifests.set(verified.backupId, { manifest: verified, manifestVaultKey: mKey });
+    } catch (err) {
+      throw new RetentionAuthError(
+        'RETENTION_MANIFEST_AUTH_FAILED',
+        `Fail closed: retained vault manifest "${mKey}" failed HMAC verification: ${(err as Error).message}`
+      );
+    }
+  }
+
+  for (const run of params.runs) {
+    if (run.state !== 'verified') continue;
+    if (!authenticatedManifests.has(run.backupId)) {
+      throw new RetentionAuthError(
+        'RETENTION_MANIFEST_MISSING',
+        `Fail closed: verified run "${run.backupId}" in operational state is missing its authenticated manifest in vault.`
+      );
+    }
+  }
+
+  return { authenticatedManifests, requestsUsed };
 }
 
 export async function executeRetentionPrune(params: {
   config: BackupConfig;
   state: ExtendedBackupOperationalState;
   destination: BackupStorageDestination;
+  keyManager?: KeyManager;
   dryRun?: boolean;
   maxDeleteBatch?: number;
+  expectedPlanDigestSha256?: string;
+  activeLock?: AcquiredLock;
   nowUtc?: string;
 }): Promise<PruneResult> {
   const dryRun = params.dryRun ?? true;
   const maxBatch = Math.max(1, Math.min(200, params.maxDeleteBatch ?? 100));
-  const plan = buildRetentionPlan({
-    runs: params.state.runs,
-    ...(params.nowUtc ? { nowUtc: params.nowUtc } : {}),
-  });
+  const nowUtc = params.nowUtc ?? new Date().toISOString();
 
-  if (dryRun) {
-    return {
-      dryRun: true,
-      executed: false,
-      deletedKeys: [],
-      deletedManifestBackupIds: [],
-      requestsUsed: 0,
-      plan,
-    };
-  }
-
-  if (params.config.mode === 'remote' && !params.config.retentionEnabled) {
-    throw new Error(
+  if (!dryRun && params.config.mode === 'remote' && !params.config.retentionEnabled) {
+    throw new RetentionAuthError(
+      'RETENTION_DISABLED',
       'Fail-closed retention guard: remote pruning requires BACKUP_RETENTION_ENABLED=true.'
     );
   }
-  if (!params.config.retentionEnabled && params.config.mode !== 'local') {
-    throw new Error(
+  if (!dryRun && !params.config.retentionEnabled && params.config.mode !== 'local') {
+    throw new RetentionAuthError(
+      'RETENTION_DISABLED',
       'Fail-closed retention guard: non-dry-run pruning requires BACKUP_RETENTION_ENABLED=true.'
     );
   }
 
-  const batchKeys = plan.vaultKeysToDelete.slice(0, maxBatch);
-  const deletedKeys: string[] = [];
+  if (!dryRun && !params.keyManager) {
+    throw new RetentionAuthError(
+      'MISSING_KEY_MANAGER',
+      'Fail-closed retention guard: authenticated pruning requires a KeyManager to verify retained manifests.'
+    );
+  }
+
+  const ownedLock =
+    !dryRun && !params.activeLock
+      ? acquireExclusiveLock({
+          stateDir: params.config.stateDir,
+          runId: `prune-${crypto.randomUUID().slice(0, 8)}`,
+          operation: 'prune',
+        })
+      : null;
+  const activeLock = params.activeLock ?? ownedLock ?? undefined;
+
   let requestsUsed = 0;
 
-  for (const key of batchKeys) {
-    const res = await params.destination.deleteObject(key);
-    requestsUsed += res.requestsUsed;
-    if (res.deleted) {
-      deletedKeys.push(key);
+  try {
+    let authenticatedManifests:
+      | Map<string, { manifest: BackupManifest; manifestVaultKey: string }>
+      | undefined;
+
+    if (params.keyManager) {
+      const verified = await loadAndVerifyVaultManifests({
+        runs: params.state.runs,
+        destination: params.destination,
+        keyManager: params.keyManager,
+      });
+      requestsUsed += verified.requestsUsed;
+      authenticatedManifests = verified.authenticatedManifests;
+    }
+
+    const plan = buildRetentionPlan({
+      runs: params.state.runs,
+      legalHoldBackupIds: params.state.legalHoldBackupIds,
+      incidentHoldBackupIds: params.state.incidentHoldBackupIds,
+      authenticatedManifests,
+      nowUtc,
+    });
+
+    if (
+      params.expectedPlanDigestSha256 &&
+      plan.planDigestSha256 !== params.expectedPlanDigestSha256
+    ) {
+      throw new RetentionAuthError(
+        'RETENTION_STALE_PLAN',
+        `Prune authorization bound to plan digest "${params.expectedPlanDigestSha256}", but current authenticated plan is "${plan.planDigestSha256}".`
+      );
+    }
+
+    if (dryRun) {
+      return {
+        dryRun: true,
+        executed: false,
+        partialFailure: false,
+        planDigestSha256: plan.planDigestSha256,
+        deletedKeys: [],
+        failedDeletes: [],
+        deletedManifestBackupIds: [],
+        requestsUsed,
+        plan,
+      };
+    }
+
+    // Re-validate plan & lock immediately before destructive deletions
+    activeLock?.verifyOwnership();
+    const recheckedPlan = buildRetentionPlan({
+      runs: params.state.runs,
+      legalHoldBackupIds: params.state.legalHoldBackupIds,
+      incidentHoldBackupIds: params.state.incidentHoldBackupIds,
+      authenticatedManifests,
+      nowUtc,
+    });
+    if (recheckedPlan.planDigestSha256 !== plan.planDigestSha256) {
+      throw new RetentionAuthError(
+        'RETENTION_STALE_PLAN',
+        'Operational state or holds changed between planning and deletion execution; aborting prune.'
+      );
+    }
+
+    const batchKeys = plan.vaultKeysToDelete.slice(0, maxBatch);
+    const deletedKeys: string[] = [];
+    const failedDeletes: Array<{ key: string; error: string }> = [];
+
+    for (const key of batchKeys) {
+      activeLock?.verifyOwnership();
+      try {
+        const res = await params.destination.deleteObject(key);
+        requestsUsed += res.requestsUsed;
+        if (res.deleted) {
+          deletedKeys.push(key);
+        }
+      } catch (err) {
+        requestsUsed += 1;
+        failedDeletes.push({ key, error: (err as Error).message });
+        // Stop remaining deletions cleanly on partial outage so confirmed state stays coherent
+        break;
+      }
+    }
+
+    const deletedSet = new Set(deletedKeys);
+    const deletedManifestBackupIds: string[] = [];
+    for (const item of plan.items) {
+      if (item.action !== 'prune') continue;
+      const run = params.state.runs.find((r) => r.backupId === item.backupId);
+      const manifestKey = run?.manifestVaultKey ?? `manifests/${item.backupId}.manifest.json`;
+      if (deletedSet.has(manifestKey)) {
+        deletedManifestBackupIds.push(item.backupId);
+      }
+    }
+
+    // Evict deleted keys from dedupeIndex so future incremental runs never point to deleted blobs
+    for (const [fp, entry] of Object.entries(params.state.dedupeIndex)) {
+      if (deletedSet.has(entry.vaultKey)) {
+        delete params.state.dedupeIndex[fp];
+      }
+    }
+
+    // Remove ONLY runs whose manifest was confirmed deleted
+    const deletedBackupSet = new Set(deletedManifestBackupIds);
+    params.state.runs = params.state.runs.filter((r) => !deletedBackupSet.has(r.backupId));
+
+    recordMonthlyRequests(params.state, requestsUsed, nowUtc, params.config.mode);
+    saveOperationalState(params.config.stateDir, params.state, activeLock);
+
+    return {
+      dryRun: false,
+      executed: true,
+      partialFailure: failedDeletes.length > 0,
+      planDigestSha256: plan.planDigestSha256,
+      deletedKeys,
+      failedDeletes,
+      deletedManifestBackupIds,
+      requestsUsed,
+      plan,
+    };
+  } finally {
+    if (ownedLock) {
+      ownedLock.release();
     }
   }
-
-  const prunedBackupIds = plan.items
-    .filter((i) => i.action === 'prune')
-    .map((i) => i.backupId);
-
-  // Clean pruned backup references from dedupeIndex so stale deleted vaultKeys are never reused
-  const deletedSet = new Set(deletedKeys);
-  for (const [fp, entry] of Object.entries(params.state.dedupeIndex)) {
-    if (deletedSet.has(entry.vaultKey)) {
-      delete params.state.dedupeIndex[fp];
-    }
-  }
-
-  // Remove pruned runs whose manifest was deleted
-  params.state.runs = params.state.runs.filter(
-    (r) => !(prunedBackupIds.includes(r.backupId) && (!r.manifestVaultKey || deletedSet.has(r.manifestVaultKey)))
-  );
-
-  return {
-    dryRun: false,
-    executed: true,
-    deletedKeys,
-    deletedManifestBackupIds: prunedBackupIds,
-    requestsUsed,
-    plan,
-  };
 }

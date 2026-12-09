@@ -183,6 +183,53 @@ export function SecurityAndSettingsPage() {
           </div>
         </div>
       )}
+
+      {/* Owner-Only Read-Only Backup & Disaster Recovery Readiness */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0D1E35]">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <Lock className="h-4 w-4 text-slate-600 dark:text-slate-300" />
+            <h3 className="text-sm font-semibold">
+              Backup & Disaster Recovery Readiness (Owner Read-Only)
+            </h3>
+          </div>
+          <StatusBadge
+            value={securityContext?.backupReadiness?.configured ? 'configured' : 'unconfigured'}
+            tone="neutral"
+          />
+        </div>
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          {securityContext?.backupReadiness?.note ??
+            'No live authenticated backup status source is connected to the Worker runtime. Encrypted backups and isolated disaster recovery drills operate solely through the isolated operator tooling.'}
+        </p>
+        <div className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+          <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <span className="font-mono">BACKUP_REMOTE_ENABLED</span>
+            <StatusBadge
+              value={securityContext?.backupReadiness?.remoteBackupEnabled ? 'enabled' : 'disabled'}
+              tone="neutral"
+            />
+          </div>
+          <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <span className="font-mono">BACKUP_SCHEDULE_ENABLED</span>
+            <StatusBadge
+              value={securityContext?.backupReadiness?.scheduleEnabled ? 'enabled' : 'disabled'}
+              tone="neutral"
+            />
+          </div>
+          <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <span className="font-mono">BACKUP_RETENTION_ENABLED</span>
+            <StatusBadge
+              value={securityContext?.backupReadiness?.retentionEnabled ? 'enabled' : 'disabled'}
+              tone="neutral"
+            />
+          </div>
+          <div className="flex items-center justify-between rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <span className="font-mono">BROWSER_RESTORE_CONTROLS</span>
+            <StatusBadge value="disabled" tone="neutral" />
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

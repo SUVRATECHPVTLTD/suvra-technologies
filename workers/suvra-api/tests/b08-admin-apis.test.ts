@@ -240,6 +240,14 @@ describe('B08 Targeted Admin Backend Endpoints & Dev Role Switcher', () => {
         zeroTrustEnforced: boolean;
         runtimeFlags: { enablePricingPublication: boolean; devAuthBypass: boolean };
         limits: { assistantMaxDailyNeurons: number };
+        backupReadiness: {
+          statusSource: string;
+          configured: boolean;
+          remoteBackupEnabled: boolean;
+          scheduleEnabled: boolean;
+          retentionEnabled: boolean;
+          operatorMode: string;
+        };
       };
     };
     expect(secJson.data.environment).toBe('local');
@@ -247,6 +255,19 @@ describe('B08 Targeted Admin Backend Endpoints & Dev Role Switcher', () => {
     expect(secJson.data.runtimeFlags.enablePricingPublication).toBe(false);
     expect(secJson.data.runtimeFlags.devAuthBypass).toBe(true);
     expect(secJson.data.limits.assistantMaxDailyNeurons).toBe(8000);
+    expect(secJson.data.backupReadiness.statusSource).toBe('unconfigured_isolated_runner');
+    expect(secJson.data.backupReadiness.configured).toBe(false);
+    expect(secJson.data.backupReadiness.remoteBackupEnabled).toBe(false);
+    expect(secJson.data.backupReadiness.scheduleEnabled).toBe(false);
+    expect(secJson.data.backupReadiness.retentionEnabled).toBe(false);
+    expect(secJson.data.backupReadiness.operatorMode).toBe('isolated_cli_only');
+
+    const editorSecCtx = await app.request(
+      '/api/admin/security/context',
+      { headers: { 'X-Dev-Auth-Email': EDITOR_EMAIL } },
+      env
+    );
+    expect(editorSecCtx.status).toBe(403);
   });
 
   it('4. Rejects non-allowlisted X-Dev-Auth-Email, ignores dev header when ENFORCE_ZERO_TRUST=true, and allows admin CORS preflight', async () => {

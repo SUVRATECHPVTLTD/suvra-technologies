@@ -29,6 +29,11 @@ export function canonicalManifestPayload(manifest: BackupManifest): string {
   return JSON.stringify(stableSortJson(manifest));
 }
 
+export function computeManifestSha256(doc: SignedManifestDocument): string {
+  const canonical = JSON.stringify(stableSortJson({ manifest: doc.manifest, auth: doc.auth }));
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
 export function signManifestDocument(
   manifest: BackupManifest,
   key: ResolvedBackupKey

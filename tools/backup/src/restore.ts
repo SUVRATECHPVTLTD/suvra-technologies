@@ -1,15 +1,19 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { emitSanitizedAlert } from './alerting';
-import { decryptArtifact, sha256Hex } from './crypto';
+import { decryptArtifact, decryptFileStreaming, sha256Hex } from './crypto';
 import { inspectSqliteSnapshotDatabase } from './d1Snapshot';
 import type { KeyManager } from './keyManager';
+import { acquireExclusiveLock, type AcquiredLock } from './locking';
 import type { BackupLogger } from './logger';
-import { verifyManifestSignature, type EncryptedInventoryPayload } from './manifest';
+import { computeManifestSha256, verifyManifestSignature, type EncryptedInventoryPayload } from './manifest';
 import {
-  assertSafeIsolatedRestoreTarget,
+  createIsolatedRestoreTargetDir,
   createPrivateStagingDir,
+  lstatIfExists,
   resolveStrictlyInsideBase,
+  writeFileExclusiveOrAtomic,
   zeroAndRemoveDir,
 } from './pathSafety';
 import {
@@ -19,7 +23,7 @@ import {
 import { loadOperationalState, recordMonthlyRequests, saveOperationalState, upsertRunRecord } from './state';
 import { createLocalVaultDestination, type BackupStorageDestination } from './storageLocal';
 import { createOciObjectStorageDestination } from './storageOci';
-import type { BackupConfig, SignedManifestDocument } from './types';
+import type { BackupConfig, SignedManifestDocument, SignedSecurityReconciliationLedger } from './types';
 
 export class BackupRestoreError extends Error {
   readonly code: string;
@@ -38,14 +42,19 @@ export interface RestoreBackupOptions {
   targetDir: string;
   confirmIsolatedRestore: boolean;
   reconcile?: boolean;
+  reconciliationLedger?: SignedSecurityReconciliationLedger;
+  productionReauth?: boolean;
   erasedEnquiryIds?: string[];
   repoRoot?: string;
   repoMigrationsDir?: string;
   destinationOverride?: BackupStorageDestination;
+  activeLock?: AcquiredLock;
+  nowUtc?: string;
 }
 
 export interface RestoreBackupResult {
   backupId: string;
+  manifestSha256: string;
   targetDir: string;
   restoredSqlitePath: string;
   restoredPublicCmsFiles: number;
@@ -54,9 +63,38 @@ export interface RestoreBackupResult {
   schemaFingerprintMatch: boolean;
   tableCountMatch: boolean;
   preReconcileDigestsMatch: boolean;
+  dataRestoredIsolated: true;
+  productionActivationAllowed: boolean;
+  activationBlockedReason: string | null;
   reconciliationReport: PostRestoreReconciliationReport | null;
   verificationReceiptPath: string;
   elapsedMs: number;
+}
+
+async function downloadToFile(params: {
+  destination: BackupStorageDestination;
+  key: string;
+  outPath: string;
+  maxBytes: number;
+}): Promise<{ requestsUsed: number; byteSize: number; sha256: string }> {
+  if (params.destination.getObjectToFile) {
+    return params.destination.getObjectToFile(params.key, params.outPath, {
+      maxBytes: params.maxBytes,
+    });
+  }
+  const res = await params.destination.getObject(params.key);
+  if (res.data.length > params.maxBytes) {
+    throw new BackupRestoreError(
+      'MAX_RUN_BYTES_EXCEEDED',
+      `Restored blob "${params.key}" (${res.data.length} B) exceeds BACKUP_MAX_RUN_BYTES (${params.maxBytes} B).`
+    );
+  }
+  writeFileExclusiveOrAtomic(params.outPath, res.data, 0o600);
+  return {
+    requestsUsed: res.requestsUsed,
+    byteSize: res.data.length,
+    sha256: sha256Hex(res.data),
+  };
 }
 
 export async function restoreBackupToIsolatedTarget(
@@ -65,7 +103,6 @@ export async function restoreBackupToIsolatedTarget(
   const startedMs = Date.now();
   const { config, keyManager, logger, backupId } = options;
 
-  // Step 1 & 2: Explicit confirmation & isolated target path/symlink validation
   if (!options.confirmIsolatedRestore) {
     throw new BackupRestoreError(
       'RESTORE_CONFIRMATION_REQUIRED',
@@ -73,53 +110,84 @@ export async function restoreBackupToIsolatedTarget(
     );
   }
 
-  const safeTargetDir = assertSafeIsolatedRestoreTarget(
+  const protectedPaths = [
+    config.localVaultDir,
+    config.stateDir,
+    ...(config.keystorePath ? [config.keystorePath] : []),
+  ];
+  const safeTargetDir = createIsolatedRestoreTargetDir(
     options.targetDir,
-    options.repoRoot ?? process.cwd()
+    options.repoRoot ?? process.cwd(),
+    { protectedPaths }
   );
 
-  const destination: BackupStorageDestination =
-    options.destinationOverride ??
-    (config.storageProvider === 'oci'
-      ? createOciObjectStorageDestination({ config, logger })
-      : createLocalVaultDestination(config.localVaultDir));
+  const ownedLock = options.activeLock
+    ? null
+    : acquireExclusiveLock({
+        stateDir: config.stateDir,
+        runId: `restore-${backupId}-${crypto.randomUUID().slice(0, 8)}`,
+        operation: 'restore',
+      });
+  const lock = options.activeLock ?? ownedLock!;
 
-  const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
-  const stagingDir = createPrivateStagingDir('suvra-b09-restore-');
+  let stagingDir: string | null = null;
+  const inProgressMarkerPath = path.join(safeTargetDir, '.restore-in-progress.json');
   const repoMigrationsDir = path.resolve(
     options.repoMigrationsDir ?? path.join(process.cwd(), 'workers/suvra-api/migrations')
   );
   let requestsUsed = 0;
 
   try {
-    // Step 3 & 4: Fetch and verify manifest authenticity before mutating target
+    writeFileExclusiveOrAtomic(
+      inProgressMarkerPath,
+      JSON.stringify({ backupId, startedAtUtc: new Date().toISOString(), status: 'in_progress' }),
+      0o600
+    );
+
+    const destination: BackupStorageDestination =
+      options.destinationOverride ??
+      (config.storageProvider === 'oci'
+        ? createOciObjectStorageDestination({ config, logger })
+        : createLocalVaultDestination(config.localVaultDir));
+
+    const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
+    stagingDir = createPrivateStagingDir('suvra-b09-restore-');
+
+    // Fetch & authenticate manifest
     const manifestKey = `manifests/${backupId}.manifest.json`;
     const mRes = await destination.getObject(manifestKey);
     requestsUsed += mRes.requestsUsed;
     const signedDoc = JSON.parse(mRes.data.toString('utf8')) as SignedManifestDocument;
     const manifest = verifyManifestSignature(signedDoc, (kId) => keyManager.getKeyById(kId));
+    const manifestSha256 = computeManifestSha256(signedDoc);
 
-    // Step 5 & 6: Fetch, check ciphertext SHA-256, and decrypt D1 SQLite snapshot into restricted staging dir
+    // Fetch & stream-decrypt D1 snapshot
     const d1Ref = manifest.d1.encryptedSnapshot;
-    const d1Obj = await destination.getObject(d1Ref.vaultKey);
-    requestsUsed += d1Obj.requestsUsed;
-    if (sha256Hex(d1Obj.data) !== d1Ref.ciphertextSha256) {
+    const d1EncPath = path.join(stagingDir, 'd1.enc');
+    const dlD1 = await downloadToFile({
+      destination,
+      key: d1Ref.vaultKey,
+      outPath: d1EncPath,
+      maxBytes: config.maxRunBytes,
+    });
+    requestsUsed += dlD1.requestsUsed;
+    if (dlD1.sha256 !== d1Ref.ciphertextSha256) {
       throw new BackupRestoreError('D1_CIPHERTEXT_HASH_MISMATCH', 'D1 backup blob ciphertext SHA-256 mismatch.');
     }
 
-    const decD1 = decryptArtifact(d1Obj.data, {
+    const stagedDbPath = path.join(stagingDir, 'restored-d1.sqlite');
+    const decD1 = await decryptFileStreaming({
+      inputPath: d1EncPath,
+      outputPath: stagedDbPath,
       expectedArtifactId: d1Ref.opaqueId,
       expectedScope: 'd1',
       resolveKey: (kId) => keyManager.getKeyById(kId),
+      maxOutputBytes: config.maxRunBytes,
     });
     if (decD1.plaintextSha256 !== d1Ref.plaintextSha256) {
       throw new BackupRestoreError('D1_PLAINTEXT_HASH_MISMATCH', 'D1 backup plaintext SHA-256 mismatch.');
     }
 
-    const stagedDbPath = path.join(stagingDir, 'restored-d1.sqlite');
-    fs.writeFileSync(stagedDbPath, decD1.plaintext, { mode: 0o600 });
-
-    // Step 7 & 8: Inspect SQLite integrity, FKs, migrations, 22 tables, and fingerprint vs manifest
     const inspected = inspectSqliteSnapshotDatabase(stagedDbPath, repoMigrationsDir);
     const schemaFingerprintMatch = inspected.schemaFingerprintSha256 === manifest.d1.schemaFingerprintSha256;
     const tableCountMatch =
@@ -133,7 +201,6 @@ export async function restoreBackupToIsolatedTarget(
       );
     }
 
-    // Compare canonical pre-reconciliation row digests table-by-table
     const preMap = new Map(inspected.tableSummaries.map((t) => [t.tableName, t]));
     let preReconcileDigestsMatch = true;
     for (const expectedTable of manifest.d1.tableSummaries) {
@@ -154,7 +221,7 @@ export async function restoreBackupToIsolatedTarget(
       );
     }
 
-    // Prepare isolated target directories & copy verified D1 snapshot
+    // Prepare isolated target directories & write verified D1 SQLite
     const d1OutDir = path.join(safeTargetDir, 'd1');
     const r2PublicOutDir = path.join(safeTargetDir, 'r2', 'public_cms');
     const r2PrivateOutDir = path.join(safeTargetDir, 'r2', 'private_attachments');
@@ -168,16 +235,23 @@ export async function restoreBackupToIsolatedTarget(
     fs.copyFileSync(stagedDbPath, restoredSqlitePath);
     fs.chmodSync(restoredSqlitePath, 0o600);
 
-    // Step 9: Decrypt & restore R2 objects strictly inside isolated scope directories
+    // Fetch & verify encrypted R2 inventory + stream-decrypt each R2 media object
     const invRef = manifest.r2.encryptedInventory;
     const invObj = await destination.getObject(invRef.vaultKey);
     requestsUsed += invObj.requestsUsed;
+    if (sha256Hex(invObj.data) !== invRef.ciphertextSha256) {
+      throw new BackupRestoreError('INVENTORY_CIPHERTEXT_HASH_MISMATCH', 'R2 inventory ciphertext SHA-256 mismatch.');
+    }
     const decInv = decryptArtifact(invObj.data, {
       expectedArtifactId: invRef.opaqueId,
       expectedScope: 'manifest_inventory',
       resolveKey: (kId) => keyManager.getKeyById(kId),
+      maxOutputBytes: config.maxRunBytes,
     });
     const invPayload = JSON.parse(decInv.plaintext.toString('utf8')) as EncryptedInventoryPayload;
+    if (invPayload.entries.length !== manifest.r2.vaultArtifactIndex.length) {
+      throw new BackupRestoreError('INVENTORY_COUNT_MISMATCH', 'Restored inventory length differs from manifest index.');
+    }
 
     let restoredPublicCmsFiles = 0;
     let restoredPrivateFiles = 0;
@@ -193,28 +267,6 @@ export async function restoreBackupToIsolatedTarget(
         continue;
       }
 
-      const blobRes = await destination.getObject(entry.encryptedRef.vaultKey);
-      requestsUsed += blobRes.requestsUsed;
-      if (sha256Hex(blobRes.data) !== entry.encryptedRef.ciphertextSha256) {
-        throw new BackupRestoreError(
-          'R2_CIPHERTEXT_HASH_MISMATCH',
-          `R2 ciphertext SHA-256 mismatch for vault artifact ${entry.encryptedRef.opaqueId}.`
-        );
-      }
-
-      const decBlob = decryptArtifact(blobRes.data, {
-        expectedArtifactId: entry.encryptedRef.opaqueId,
-        expectedScope: entry.scope,
-        resolveKey: (kId) => keyManager.getKeyById(kId),
-      });
-      if (decBlob.plaintextSha256 !== entry.plaintextSha256) {
-        throw new BackupRestoreError(
-          'R2_PLAINTEXT_HASH_MISMATCH',
-          `R2 decrypted SHA-256 mismatch for object key ${entry.objectKey}.`
-        );
-      }
-
-      // Preserve withdrawn boundary: withdrawn objects never get placed into active public_cms restore path
       let targetBase: string;
       if (entry.lifecycleStatus === 'withdrawn') {
         targetBase = path.join(r2WithdrawnOutDir, entry.scope);
@@ -229,59 +281,125 @@ export async function restoreBackupToIsolatedTarget(
 
       const destPath = resolveStrictlyInsideBase(targetBase, entry.objectKey);
       fs.mkdirSync(path.dirname(destPath), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(destPath, decBlob.plaintext, { mode: 0o600 });
+
+      const blobEncPath = path.join(stagingDir, `r2-${crypto.randomUUID()}.enc`);
+      try {
+        const dlBlob = await downloadToFile({
+          destination,
+          key: entry.encryptedRef.vaultKey,
+          outPath: blobEncPath,
+          maxBytes: config.maxRunBytes,
+        });
+        requestsUsed += dlBlob.requestsUsed;
+        if (dlBlob.sha256 !== entry.encryptedRef.ciphertextSha256) {
+          throw new BackupRestoreError(
+            'R2_CIPHERTEXT_HASH_MISMATCH',
+            `R2 ciphertext SHA-256 mismatch for vault artifact ${entry.encryptedRef.opaqueId}.`
+          );
+        }
+
+        const decBlob = await decryptFileStreaming({
+          inputPath: blobEncPath,
+          outputPath: destPath,
+          expectedArtifactId: entry.encryptedRef.opaqueId,
+          expectedScope: entry.scope,
+          resolveKey: (kId) => keyManager.getKeyById(kId),
+          maxOutputBytes: config.maxRunBytes,
+        });
+        if (decBlob.plaintextSha256 !== entry.plaintextSha256) {
+          throw new BackupRestoreError(
+            'R2_PLAINTEXT_HASH_MISMATCH',
+            `R2 decrypted SHA-256 mismatch for object key ${entry.objectKey}.`
+          );
+        }
+      } finally {
+        const st = lstatIfExists(blobEncPath);
+        if (st && st.isFile() && !st.isSymbolicLink()) {
+          try {
+            fs.unlinkSync(blobEncPath);
+          } catch {
+            // Ignore temp cleanup
+          }
+        }
+      }
     }
 
-    // Step 10: Mandatory Post-Restore Security Reconciliation
+    // Fail-closed Post-Restore Security Reconciliation
     const reconciliationReport =
       options.reconcile === false
         ? null
         : runPostRestoreSecurityReconciliation({
             restoredSqlitePath,
+            ...(options.reconciliationLedger ? { reconciliationLedger: options.reconciliationLedger } : {}),
+            resolveKey: (kId) => keyManager.getKeyById(kId),
+            ...(options.productionReauth !== undefined ? { productionReauth: options.productionReauth } : {}),
             ...(options.erasedEnquiryIds ? { erasedEnquiryIds: options.erasedEnquiryIds } : {}),
+            ...(options.nowUtc ? { nowUtc: options.nowUtc } : {}),
           });
 
-    // Step 11: Write verification receipt & upgrade run assurance to fully_recoverable
+    const productionActivationAllowed = reconciliationReport?.productionActivationAllowed ?? false;
+    const activationBlockedReason = reconciliationReport
+      ? reconciliationReport.activationBlockedReason
+      : 'SECURITY_RECONCILIATION_BYPASSED_FORENSIC_MODE';
+
+    // Remove in-progress marker & emit final verification receipt
+    if (lstatIfExists(inProgressMarkerPath)) {
+      fs.unlinkSync(inProgressMarkerPath);
+    }
+
     const elapsedMs = Date.now() - startedMs;
     const verificationReceiptPath = path.join(safeTargetDir, 'restore-verification.json');
     const receipt = {
       backupId,
-      restoredAtUtc: new Date().toISOString(),
+      manifestSha256,
+      restoredAtUtc: options.nowUtc ?? new Date().toISOString(),
       elapsedMs,
       schemaFingerprintMatch,
       tableCountMatch,
       preReconcileDigestsMatch,
+      dataRestoredIsolated: true,
+      productionActivationAllowed,
+      activationBlockedReason,
       restoredPublicCmsFiles,
       restoredPrivateFiles,
       isolatedWithdrawnFiles,
       reconciliationReport,
     };
-    fs.writeFileSync(verificationReceiptPath, JSON.stringify(receipt, null, 2), { mode: 0o600 });
+    writeFileExclusiveOrAtomic(verificationReceiptPath, JSON.stringify(receipt, null, 2), 0o600);
 
-    const nowIso = new Date().toISOString();
+    const nowIso = options.nowUtc ?? new Date().toISOString();
     const run = state.runs.find((r) => r.backupId === backupId);
     if (run) {
       run.lastRestoreTestedAt = nowIso;
-      run.assuranceLevel = run.lastVerifiedAt ? 'fully_recoverable' : 'restore_tested';
+      run.restoreTestedManifestSha256 = manifestSha256;
+      run.restoreProductionActivationAllowed = productionActivationAllowed;
+      const verifiedSameManifest =
+        run.state === 'verified' &&
+        Boolean(run.lastVerifiedAt) &&
+        run.verifiedManifestSha256 === manifestSha256;
+      // Forensic bypass (--no-reconcile) must never elevate assurance to fully_recoverable
+      run.assuranceLevel =
+        options.reconcile !== false && verifiedSameManifest ? 'fully_recoverable' : 'restore_tested';
       run.updatedAt = nowIso;
       upsertRunRecord(state, { ...run });
     }
-    recordMonthlyRequests(state, requestsUsed, nowIso);
+    recordMonthlyRequests(state, requestsUsed, nowIso, config.mode);
     emitSanitizedAlert({
       stateDir: config.stateDir,
       state,
       severity: 'info',
       eventType: 'BACKUP_RESTORE_DRILL_PASSED',
       backupId,
-      message: `Isolated restore & security reconciliation completed for ${backupId} in ${elapsedMs} ms.`,
+      message: `Isolated restore completed for ${backupId} (activationAllowed=${productionActivationAllowed}, reason=${activationBlockedReason ?? 'approved'}).`,
       metadata: {
         elapsedMs,
         restoredPublicCmsFiles,
         restoredPrivateFiles,
         isolatedWithdrawnFiles,
+        productionActivationAllowed,
       },
     });
-    saveOperationalState(config.stateDir, state);
+    saveOperationalState(config.stateDir, state, lock);
 
     logger.info('BACKUP_RESTORE_COMPLETED', {
       backupId,
@@ -289,10 +407,12 @@ export async function restoreBackupToIsolatedTarget(
       restoredPublicCmsFiles,
       restoredPrivateFiles,
       isolatedWithdrawnFiles,
+      productionActivationAllowed,
     });
 
     return {
       backupId,
+      manifestSha256,
       targetDir: safeTargetDir,
       restoredSqlitePath,
       restoredPublicCmsFiles,
@@ -301,12 +421,23 @@ export async function restoreBackupToIsolatedTarget(
       schemaFingerprintMatch,
       tableCountMatch,
       preReconcileDigestsMatch,
+      dataRestoredIsolated: true,
+      productionActivationAllowed,
+      activationBlockedReason,
       reconciliationReport,
       verificationReceiptPath,
       elapsedMs,
     };
   } finally {
-    // Step 12: Deterministic staging cleanup
-    zeroAndRemoveDir(stagingDir);
+    if (stagingDir) {
+      try {
+        zeroAndRemoveDir(stagingDir);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+    if (ownedLock) {
+      ownedLock.release();
+    }
   }
 }

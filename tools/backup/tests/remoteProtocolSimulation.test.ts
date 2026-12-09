@@ -8,13 +8,13 @@ import { loadAndValidateBackupConfig } from '../src/config';
 import { createInMemoryKeyManager, generateRandomAes256KeyBase64 } from '../src/keyManager';
 import { createSanitizedLogger } from '../src/logger';
 import { runBackupPipeline } from '../src/orchestrator';
-import { zeroAndRemoveDir } from '../src/pathSafety';
+import { createPrivateStagingDir, zeroAndRemoveDir } from '../src/pathSafety';
 import { restoreBackupToIsolatedTarget } from '../src/restore';
 import { createOciObjectStorageDestination, OciStorageError } from '../src/storageOci';
 
 describe('Remote Cloud Adapter Simulation (D1 Export Poll, R2 Pagination, OCI Object Storage)', () => {
   test('exercises full HTTP D1 async polling, paginated R2 S3 listing, OCI transient retries & 403 fail-fast against loopback server', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-sim-test-'));
+    const tmp = createPrivateStagingDir('suvra-sim-test-');
 
     const migrationsDir = path.resolve(process.cwd(), 'workers/suvra-api/migrations');
     const migrationSql = fs

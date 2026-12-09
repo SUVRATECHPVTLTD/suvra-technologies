@@ -1,8 +1,20 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertNoSymlinksAlongPath } from './pathSafety';
-import type { BackupOperationalState, BackupRunRecord, BackupRunState, SanitizedAlertEvent } from './types';
+import type { AcquiredLock } from './locking';
+import {
+  assertNoSymlinksAlongPath,
+  lstatIfExists,
+  readFileNoFollow,
+  writeFileExclusiveOrAtomic,
+} from './pathSafety';
+import type {
+  BackupMode,
+  BackupOperationalState,
+  BackupRunRecord,
+  BackupRunState,
+  SanitizedAlertEvent,
+} from './types';
 
 export class OperationalStateError extends Error {
   readonly code: string;
@@ -22,10 +34,14 @@ export interface DedupeEntry {
   ciphertextBytes: number;
   plaintextBytes: number;
   verifiedBackupId: string;
+  verifiedManifestSha256?: string;
 }
 
 export interface ExtendedBackupOperationalState extends BackupOperationalState {
   dedupeIndex: Record<string, DedupeEntry>;
+  simulatedRequestsByMonth?: Record<string, number>;
+  legalHoldBackupIds?: string[];
+  incidentHoldBackupIds?: string[];
 }
 
 const VALID_STATE_TRANSITIONS: Record<BackupRunState, ReadonlyArray<BackupRunState>> = {
@@ -36,7 +52,7 @@ const VALID_STATE_TRANSITIONS: Record<BackupRunState, ReadonlyArray<BackupRunSta
   encrypted: ['uploaded', 'failed', 'incomplete', 'cancelled'],
   uploaded: ['verification_pending', 'verified', 'failed', 'incomplete'],
   verification_pending: ['verified', 'failed', 'incomplete'],
-  verified: ['verified'],
+  verified: ['verified', 'failed', 'incomplete'],
   failed: [],
   incomplete: [],
   skipped_budget: [],
@@ -64,10 +80,14 @@ export function loadOperationalState(
   assertNoSymlinksAlongPath(dir);
   const filePath = getStateFilePath(dir);
 
-  if (!fs.existsSync(filePath)) {
+  const st = lstatIfExists(filePath);
+  if (!st) {
     return {
       schemaVersion: '1.0.0',
       monthlyRequestsByMonth: {},
+      simulatedRequestsByMonth: {},
+      legalHoldBackupIds: [],
+      incidentHoldBackupIds: [],
       runs: [],
       alerts: [],
       dedupeIndex: {},
@@ -75,7 +95,7 @@ export function loadOperationalState(
   }
 
   assertNoSymlinksAlongPath(filePath);
-  const raw = fs.readFileSync(filePath, 'utf8');
+  const raw = readFileNoFollow(filePath, 16 * 1024 * 1024).toString('utf8');
   let parsed: ExtendedBackupOperationalState;
   try {
     parsed = JSON.parse(raw) as ExtendedBackupOperationalState;
@@ -98,35 +118,42 @@ export function loadOperationalState(
 
   return {
     ...parsed,
+    simulatedRequestsByMonth: parsed.simulatedRequestsByMonth ?? {},
+    legalHoldBackupIds: Array.isArray(parsed.legalHoldBackupIds) ? parsed.legalHoldBackupIds : [],
+    incidentHoldBackupIds: Array.isArray(parsed.incidentHoldBackupIds) ? parsed.incidentHoldBackupIds : [],
     dedupeIndex: parsed.dedupeIndex ?? {},
   };
 }
 
-export function saveOperationalState(stateDir: string, state: ExtendedBackupOperationalState): void {
+export function saveOperationalState(
+  stateDir: string,
+  state: ExtendedBackupOperationalState,
+  activeLock?: AcquiredLock
+): void {
+  if (activeLock) {
+    activeLock.verifyOwnership();
+  }
   const dir = path.resolve(stateDir);
   assertNoSymlinksAlongPath(dir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const filePath = getStateFilePath(dir);
-  assertNoSymlinksAlongPath(filePath);
-
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
-  const fd = fs.openSync(tmp, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600);
-  try {
-    fs.writeFileSync(fd, JSON.stringify(state, null, 2), 'utf8');
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  fs.renameSync(tmp, filePath);
+  writeFileExclusiveOrAtomic(filePath, JSON.stringify(state, null, 2), 0o600);
 }
 
 export function recordMonthlyRequests(
   state: ExtendedBackupOperationalState,
   requestsUsed: number,
-  nowIso: string = new Date().toISOString()
+  nowIso: string = new Date().toISOString(),
+  mode: BackupMode = 'local'
 ): void {
+  if (!Number.isFinite(requestsUsed) || requestsUsed <= 0) return;
   const monthKey = nowIso.slice(0, 7); // YYYY-MM UTC
-  state.monthlyRequestsByMonth[monthKey] = (state.monthlyRequestsByMonth[monthKey] ?? 0) + Math.max(0, requestsUsed);
+  const delta = Math.ceil(requestsUsed);
+  state.monthlyRequestsByMonth[monthKey] = (state.monthlyRequestsByMonth[monthKey] ?? 0) + delta;
+  if (mode !== 'remote') {
+    state.simulatedRequestsByMonth = state.simulatedRequestsByMonth ?? {};
+    state.simulatedRequestsByMonth[monthKey] = (state.simulatedRequestsByMonth[monthKey] ?? 0) + delta;
+  }
 }
 
 export function getMonthlyRequestsUsed(

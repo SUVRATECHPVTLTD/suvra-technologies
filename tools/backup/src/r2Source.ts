@@ -2,9 +2,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { validateR2S3EndpointUrl } from './config';
+import { sha256FileStreaming, sha256Hex } from './crypto';
 import type { D1MediaAssetSnapshotRow } from './d1Snapshot';
-import { sha256Hex } from './crypto';
-import { assertNoSymlinksAlongPath, PathSafetyError, resolveStrictlyInsideBase } from './pathSafety';
+import {
+  assertNoSymlinksAlongPath,
+  lstatIfExists,
+  PathSafetyError,
+  readFileNoFollow,
+  resolveStrictlyInsideBase,
+} from './pathSafety';
 import type { ConsistencyIssue, R2BucketScope } from './types';
 
 export interface R2ObjectMetadata {
@@ -24,6 +31,7 @@ export interface R2InventoryScanResult {
   consistencyStatus: 'consistent' | 'inconsistent';
   consistencyIssues: ConsistencyIssue[];
   apiRequestsUsed: number;
+  getObjectFilePath: (scope: R2BucketScope, objectKey: string) => string | null;
   readObjectBytes: (scope: R2BucketScope, objectKey: string) => Promise<Buffer>;
 }
 
@@ -35,6 +43,10 @@ export class R2SourceError extends Error {
     this.code = code;
   }
 }
+
+const DEFAULT_MAX_RUN_BYTES = 268_435_456;
+const O_NOFOLLOW_FLAG =
+  typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
 
 function inferContentTypeFromKey(key: string): string {
   const lower = key.toLowerCase();
@@ -83,7 +95,6 @@ export function isQuarantinedOrExcludedKey(
 function checkD1R2Consistency(params: {
   mediaAssets: D1MediaAssetSnapshotRow[];
   eligibleObjects: R2ObjectMetadata[];
-  excludedKeysByScope: Map<string, 'quarantined' | 'deleted_or_rejected'>;
 }): ConsistencyIssue[] {
   const issues: ConsistencyIssue[] = [];
   const presentMap = new Map<string, R2ObjectMetadata>();
@@ -91,7 +102,6 @@ function checkD1R2Consistency(params: {
     presentMap.set(`${obj.scope}:${obj.objectKey}`, obj);
   }
 
-  // Every active/withdrawn/in_review/validated media asset should exist in its matching R2 scope with matching SHA-256 and byteSize
   for (const asset of params.mediaAssets) {
     if (
       asset.lifecycleStatus === 'quarantined' ||
@@ -140,7 +150,9 @@ export async function scanLocalR2Sources(params: {
   fixtureR2Dir?: string;
   mediaAssets: D1MediaAssetSnapshotRow[];
   maxObjectsPerRun: number;
+  maxRunBytes?: number;
 }): Promise<R2InventoryScanResult> {
+  const maxRunBytes = params.maxRunBytes ?? DEFAULT_MAX_RUN_BYTES;
   const assetByScopeAndKey = new Map<string, D1MediaAssetSnapshotRow>();
   for (const asset of params.mediaAssets) {
     assetByScopeAndKey.set(`${asset.bucketScope}:${asset.objectKey}`, asset);
@@ -150,7 +162,7 @@ export async function scanLocalR2Sources(params: {
     scope: R2BucketScope;
     objectKey: string;
     byteSize: number;
-    readBytes: () => Buffer;
+    filePath: string;
   }> = [];
 
   if (params.fixtureR2Dir) {
@@ -158,24 +170,31 @@ export async function scanLocalR2Sources(params: {
     assertNoSymlinksAlongPath(root);
     for (const scope of ['public_cms', 'private_attachments'] as const) {
       const scopeRoot = path.join(root, scope);
-      if (!fs.existsSync(scopeRoot)) {
+      const scopeStat = lstatIfExists(scopeRoot);
+      if (!scopeStat) {
         continue;
+      }
+      if (scopeStat.isSymbolicLink() || !scopeStat.isDirectory()) {
+        throw new PathSafetyError(`Refusing non-directory or symlink R2 scope dir: "${scopeRoot}".`);
       }
       function walk(current: string) {
         for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
           const full = path.join(current, entry.name);
           assertNoSymlinksAlongPath(full);
-          if (entry.isDirectory()) {
+          const st = fs.lstatSync(full);
+          if (st.isSymbolicLink()) {
+            throw new PathSafetyError(`Refusing symlink in R2 fixture source: "${full}".`, 'SYMLINK_REJECTED');
+          }
+          if (st.isDirectory()) {
             walk(full);
-          } else if (entry.isFile()) {
+          } else if (st.isFile()) {
             const rel = path.relative(scopeRoot, full).split(path.sep).join('/');
             assertSafeObjectKey(rel);
-            const stat = fs.statSync(full);
             rawItems.push({
               scope,
               objectKey: rel,
-              byteSize: stat.size,
-              readBytes: () => fs.readFileSync(full),
+              byteSize: st.size,
+              filePath: full,
             });
           }
         }
@@ -184,9 +203,10 @@ export async function scanLocalR2Sources(params: {
     }
   } else if (params.persistToDir) {
     const persistRoot = path.resolve(params.persistToDir);
+    assertNoSymlinksAlongPath(persistRoot);
     const r2Root = path.join(persistRoot, 'v3', 'r2');
     const sqliteDir = path.join(r2Root, 'miniflare-R2BucketObject');
-    if (fs.existsSync(sqliteDir)) {
+    if (lstatIfExists(sqliteDir)) {
       const bucketNamesByScope: Record<R2BucketScope, string> = {
         public_cms: 'suvra-public-media-local',
         private_attachments: 'suvra-private-attachments-local',
@@ -196,6 +216,7 @@ export async function scanLocalR2Sources(params: {
           continue;
         }
         const dbPath = path.join(sqliteDir, fname);
+        assertNoSymlinksAlongPath(dbPath);
         const db = new DatabaseSync(dbPath, { readOnly: true });
         try {
           const tableExists = db
@@ -216,19 +237,19 @@ export async function scanLocalR2Sources(params: {
             let matchedBlobPath: string | undefined;
             for (const scope of ['public_cms', 'private_attachments'] as const) {
               const candidate = path.join(r2Root, bucketNamesByScope[scope], 'blobs', row.blob_id);
-              if (fs.existsSync(candidate)) {
+              const cStat = lstatIfExists(candidate);
+              if (cStat && !cStat.isSymbolicLink() && cStat.isFile()) {
                 matchedScope = scope;
                 matchedBlobPath = candidate;
                 break;
               }
             }
             if (matchedScope && matchedBlobPath) {
-              const finalBlobPath = matchedBlobPath;
               rawItems.push({
                 scope: matchedScope,
                 objectKey: row.key,
                 byteSize: row.size,
-                readBytes: () => fs.readFileSync(finalBlobPath),
+                filePath: matchedBlobPath,
               });
             }
           }
@@ -239,7 +260,7 @@ export async function scanLocalR2Sources(params: {
     }
   }
 
-  rawItems.sort((a, b) => `${a.scope}:${a.objectKey}`.localeCompare(`${b.scope}:${b.objectKey}`));
+  rawItems.sort((a, b) => `${a.scope}:${a.objectKey}`.localeCompare(`${a.scope}:${b.objectKey}`));
 
   if (rawItems.length > params.maxObjectsPerRun) {
     throw new R2SourceError(
@@ -249,30 +270,43 @@ export async function scanLocalR2Sources(params: {
   }
 
   const eligibleObjects: R2ObjectMetadata[] = [];
-  const excludedKeys = new Map<string, 'quarantined' | 'deleted_or_rejected'>();
-  const readerMap = new Map<string, () => Buffer>();
+  const fileMap = new Map<string, string>();
   let excludedQuarantinedCount = 0;
   let excludedDeletedOrRejectedCount = 0;
+  let cumulativeBytes = 0;
 
   for (const item of rawItems) {
     const asset = assetByScopeAndKey.get(`${item.scope}:${item.objectKey}`);
     const exclusion = isQuarantinedOrExcludedKey(item.objectKey, asset);
     if (exclusion.excluded) {
-      excludedKeys.set(`${item.scope}:${item.objectKey}`, exclusion.reason!);
       if (exclusion.reason === 'quarantined') excludedQuarantinedCount += 1;
       else excludedDeletedOrRejectedCount += 1;
       continue;
     }
 
-    const bytes = item.readBytes();
-    const actualSha256 = sha256Hex(bytes);
-    readerMap.set(`${item.scope}:${item.objectKey}`, item.readBytes);
+    // Enforce artifact size bounds BEFORE streaming SHA-256
+    if (item.byteSize > maxRunBytes) {
+      throw new R2SourceError(
+        'MAX_RUN_BYTES_EXCEEDED',
+        `R2 object "${item.objectKey}" (${item.byteSize} B) exceeds BACKUP_MAX_RUN_BYTES (${maxRunBytes} B).`
+      );
+    }
+    cumulativeBytes += item.byteSize;
+    if (cumulativeBytes > maxRunBytes) {
+      throw new R2SourceError(
+        'MAX_RUN_BYTES_EXCEEDED',
+        `Cumulative R2 bytes (${cumulativeBytes} B) exceed BACKUP_MAX_RUN_BYTES (${maxRunBytes} B).`
+      );
+    }
+
+    const digest = await sha256FileStreaming(item.filePath, maxRunBytes);
+    fileMap.set(`${item.scope}:${item.objectKey}`, item.filePath);
     eligibleObjects.push({
       scope: item.scope,
       objectKey: item.objectKey,
-      byteSize: bytes.length,
+      byteSize: digest.byteSize,
       contentType: inferContentTypeFromKey(item.objectKey),
-      sha256: actualSha256,
+      sha256: digest.sha256,
       mediaAssetId: asset?.id ?? null,
       lifecycleStatus: asset?.lifecycleStatus ?? null,
     });
@@ -281,7 +315,6 @@ export async function scanLocalR2Sources(params: {
   const consistencyIssues = checkD1R2Consistency({
     mediaAssets: params.mediaAssets,
     eligibleObjects,
-    excludedKeysByScope: excludedKeys,
   });
 
   return {
@@ -291,12 +324,13 @@ export async function scanLocalR2Sources(params: {
     consistencyStatus: consistencyIssues.length === 0 ? 'consistent' : 'inconsistent',
     consistencyIssues,
     apiRequestsUsed: 0,
+    getObjectFilePath: (scope, objectKey) => fileMap.get(`${scope}:${objectKey}`) ?? null,
     readObjectBytes: async (scope, objectKey) => {
-      const reader = readerMap.get(`${scope}:${objectKey}`);
-      if (!reader) {
-        throw new R2SourceError('OBJECT_NOT_FOUND', `Missing object reader for ${scope}:${objectKey}`);
+      const fPath = fileMap.get(`${scope}:${objectKey}`);
+      if (!fPath) {
+        throw new R2SourceError('OBJECT_NOT_FOUND', `Missing object file for ${scope}:${objectKey}`);
       }
-      return reader();
+      return readFileNoFollow(fPath, maxRunBytes);
     },
   };
 }
@@ -390,6 +424,115 @@ function parseS3ListObjectsXml(xmlText: string): {
   };
 }
 
+function combineSignals(timeoutMs: number, externalSignal?: AbortSignal): AbortSignal {
+  const tSig = AbortSignal.timeout(timeoutMs);
+  return externalSignal ? AbortSignal.any([tSig, externalSignal]) : tSig;
+}
+
+async function readBoundedXml(res: Response, maxBytes: number): Promise<string> {
+  const lenHeader = res.headers.get('content-length');
+  if (lenHeader) {
+    const declared = Number.parseInt(lenHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new R2SourceError('R2_LIST_TOO_LARGE', `R2 ListObjectsV2 XML exceeded ceiling (${maxBytes} B).`);
+    }
+  }
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new R2SourceError('R2_LIST_TOO_LARGE', `R2 ListObjectsV2 XML exceeded ceiling (${maxBytes} B).`);
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new R2SourceError('R2_LIST_TOO_LARGE', `R2 ListObjectsV2 XML exceeded ceiling (${maxBytes} B).`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
+async function streamResponseToTempFile(params: {
+  res: Response;
+  outPath: string;
+  maxBytes: number;
+  errorPrefix: string;
+}): Promise<{ sha256: string; byteSize: number }> {
+  const lenHeader = params.res.headers.get('content-length');
+  if (lenHeader) {
+    const declared = Number.parseInt(lenHeader, 10);
+    if (Number.isFinite(declared) && declared > params.maxBytes) {
+      throw new R2SourceError(
+        'MAX_RUN_BYTES_EXCEEDED',
+        `${params.errorPrefix} Content-Length (${declared} B) exceeds ceiling (${params.maxBytes} B).`
+      );
+    }
+  }
+
+  assertNoSymlinksAlongPath(params.outPath);
+  const fd = fs.openSync(
+    params.outPath,
+    fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | O_NOFOLLOW_FLAG,
+    0o600
+  );
+  const hash = crypto.createHash('sha256');
+  let byteSize = 0;
+
+  try {
+    if (!params.res.body) {
+      const buf = Buffer.from(await params.res.arrayBuffer());
+      if (buf.length > params.maxBytes) {
+        throw new R2SourceError('MAX_RUN_BYTES_EXCEEDED', `${params.errorPrefix} exceeds ceiling (${params.maxBytes} B).`);
+      }
+      hash.update(buf);
+      byteSize = buf.length;
+      if (buf.length > 0) {
+        fs.writeSync(fd, buf);
+      }
+    } else {
+      const reader = params.res.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          byteSize += value.byteLength;
+          if (byteSize > params.maxBytes) {
+            await reader.cancel();
+            throw new R2SourceError('MAX_RUN_BYTES_EXCEEDED', `${params.errorPrefix} stream exceeds ceiling (${params.maxBytes} B).`);
+          }
+          const chunk = Buffer.from(value);
+          hash.update(chunk);
+          let off = 0;
+          while (off < chunk.length) {
+            off += fs.writeSync(fd, chunk, off, chunk.length - off);
+          }
+        }
+      }
+    }
+    fs.fsyncSync(fd);
+    return { sha256: hash.digest('hex'), byteSize };
+  } catch (err) {
+    try {
+      fs.unlinkSync(params.outPath);
+    } catch {
+      // Ignore cleanup
+    }
+    throw err;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export async function scanRemoteS3R2Sources(params: {
   endpoint: string;
   buckets: Array<{ scope: R2BucketScope; bucketName: string }>;
@@ -397,12 +540,25 @@ export async function scanRemoteS3R2Sources(params: {
   secretAccessKey: string;
   mediaAssets: D1MediaAssetSnapshotRow[];
   maxObjectsPerRun: number;
+  maxRunBytes?: number;
   maxKeysPerPage?: number;
+  allowSimulationLoopback?: boolean;
+  stagingDir?: string;
+  requestTimeoutMs?: number;
+  signal?: AbortSignal;
+  onRequestAttempt?: () => void;
   fetchImpl?: typeof fetch;
 }): Promise<R2InventoryScanResult> {
+  const validatedEndpoint = validateR2S3EndpointUrl(
+    params.endpoint,
+    params.allowSimulationLoopback ?? false
+  );
+  const maxRunBytes = params.maxRunBytes ?? DEFAULT_MAX_RUN_BYTES;
+  const requestTimeoutMs = params.requestTimeoutMs ?? 30_000;
   const fetchFn = params.fetchImpl ?? fetch;
   const maxKeys = Math.min(250, Math.max(1, params.maxKeysPerPage ?? 100));
   const emptyHash = sha256Hex('');
+
   const assetByScopeAndKey = new Map<string, D1MediaAssetSnapshotRow>();
   for (const a of params.mediaAssets) {
     assetByScopeAndKey.set(`${a.bucketScope}:${a.objectKey}`, a);
@@ -410,20 +566,31 @@ export async function scanRemoteS3R2Sources(params: {
 
   let apiRequestsUsed = 0;
   const eligibleObjects: R2ObjectMetadata[] = [];
-  const excludedKeys = new Map<string, 'quarantined' | 'deleted_or_rejected'>();
   const cachedBytes = new Map<string, Buffer>();
+  const stagedFiles = new Map<string, string>();
   let excludedQuarantinedCount = 0;
   let excludedDeletedOrRejectedCount = 0;
+  let cumulativeBytes = 0;
+
+  if (params.stagingDir) {
+    assertNoSymlinksAlongPath(params.stagingDir);
+    fs.mkdirSync(path.join(params.stagingDir, 'r2-dl'), { recursive: true, mode: 0o700 });
+  }
 
   for (const { scope, bucketName } of params.buckets) {
     let continuationToken: string | undefined;
+    const seenTokens = new Set<string>();
     let guardPages = 0;
+
     do {
+      if (params.signal?.aborted) {
+        throw new R2SourceError('R2_SCAN_ABORTED', 'Remote R2 scan aborted.');
+      }
       guardPages += 1;
       if (guardPages > 1000) {
         throw new R2SourceError('R2_PAGINATION_LIMIT', 'Exceeded safe R2 pagination cap.');
       }
-      const url = new URL(`${params.endpoint.replace(/\/$/, '')}/${encodeURIComponent(bucketName)}`);
+      const url = new URL(`${validatedEndpoint}/${encodeURIComponent(bucketName)}`);
       url.searchParams.set('list-type', '2');
       url.searchParams.set('max-keys', String(maxKeys));
       if (continuationToken) {
@@ -441,11 +608,20 @@ export async function scanRemoteS3R2Sources(params: {
         amzDate,
       });
       apiRequestsUsed += 1;
-      const res = await fetchFn(url.toString(), { method: 'GET', headers });
+      params.onRequestAttempt?.();
+      const res = await fetchFn(url.toString(), {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: combineSignals(requestTimeoutMs, params.signal),
+      });
+      if (res.status >= 300 && res.status < 400) {
+        throw new R2SourceError('R2_REDIRECT_BLOCKED', `Disallowed redirect (${res.status}) on R2 ListObjectsV2.`);
+      }
       if (!res.ok) {
         throw new R2SourceError('R2_LIST_FAILED', `R2 ListObjectsV2 failed with HTTP ${res.status}.`);
       }
-      const xml = await res.text();
+      const xml = await readBoundedXml(res, 4 * 1024 * 1024);
       const page = parseS3ListObjectsXml(xml);
 
       for (const item of page.keys) {
@@ -456,15 +632,20 @@ export async function scanRemoteS3R2Sources(params: {
         const asset = assetByScopeAndKey.get(`${scope}:${item.key}`);
         const exclusion = isQuarantinedOrExcludedKey(item.key, asset);
         if (exclusion.excluded) {
-          excludedKeys.set(`${scope}:${item.key}`, exclusion.reason!);
           if (exclusion.reason === 'quarantined') excludedQuarantinedCount += 1;
           else excludedDeletedOrRejectedCount += 1;
           continue;
         }
 
-        // Download object bytes to compute exact SHA-256 (never trust S3 ETag as SHA-256!)
+        if (item.size > maxRunBytes || cumulativeBytes + item.size > maxRunBytes) {
+          throw new R2SourceError(
+            'MAX_RUN_BYTES_EXCEEDED',
+            `R2 object "${item.key}" exceeds BACKUP_MAX_RUN_BYTES (${maxRunBytes} B).`
+          );
+        }
+
         const objUrl = new URL(
-          `${params.endpoint.replace(/\/$/, '')}/${encodeURIComponent(bucketName)}/${item.key
+          `${validatedEndpoint}/${encodeURIComponent(bucketName)}/${item.key
             .split('/')
             .map((s) => encodeURIComponent(s))
             .join('/')}`
@@ -481,31 +662,75 @@ export async function scanRemoteS3R2Sources(params: {
           amzDate: objDate,
         });
         apiRequestsUsed += 1;
-        const objRes = await fetchFn(objUrl.toString(), { method: 'GET', headers: objHeaders });
+        params.onRequestAttempt?.();
+        const objRes = await fetchFn(objUrl.toString(), {
+          method: 'GET',
+          headers: objHeaders,
+          redirect: 'manual',
+          signal: combineSignals(requestTimeoutMs, params.signal),
+        });
+        if (objRes.status >= 300 && objRes.status < 400) {
+          throw new R2SourceError('R2_REDIRECT_BLOCKED', `Disallowed redirect (${objRes.status}) on R2 GET object.`);
+        }
         if (!objRes.ok) {
           throw new R2SourceError('R2_GET_FAILED', `R2 GET object failed (${objRes.status}) for ${scope}.`);
         }
-        const buf = Buffer.from(await objRes.arrayBuffer());
-        cachedBytes.set(`${scope}:${item.key}`, buf);
+
+        const remainingAllowed = maxRunBytes - cumulativeBytes;
+        let objectSha256 = '';
+        let objectSize = 0;
+
+        if (params.stagingDir) {
+          const tempOutPath = path.join(params.stagingDir, 'r2-dl', `${scope}-${crypto.randomUUID()}.bin`);
+          const dl = await streamResponseToTempFile({
+            res: objRes,
+            outPath: tempOutPath,
+            maxBytes: remainingAllowed,
+            errorPrefix: `R2 object "${item.key}"`,
+          });
+          objectSha256 = dl.sha256;
+          objectSize = dl.byteSize;
+          stagedFiles.set(`${scope}:${item.key}`, tempOutPath);
+        } else {
+          const buf = Buffer.from(await objRes.arrayBuffer());
+          if (buf.length > remainingAllowed) {
+            throw new R2SourceError('MAX_RUN_BYTES_EXCEEDED', `R2 object exceeds BACKUP_MAX_RUN_BYTES (${maxRunBytes} B).`);
+          }
+          objectSha256 = sha256Hex(buf);
+          objectSize = buf.length;
+          cachedBytes.set(`${scope}:${item.key}`, buf);
+        }
+
+        cumulativeBytes += objectSize;
         eligibleObjects.push({
           scope,
           objectKey: item.key,
-          byteSize: buf.length,
+          byteSize: objectSize,
           contentType: objRes.headers.get('content-type') || inferContentTypeFromKey(item.key),
-          sha256: sha256Hex(buf),
+          sha256: objectSha256,
           mediaAssetId: asset?.id ?? null,
           lifecycleStatus: asset?.lifecycleStatus ?? null,
         });
       }
 
-      continuationToken = page.isTruncated ? page.nextContinuationToken : undefined;
+      if (page.isTruncated && page.nextContinuationToken) {
+        if (seenTokens.has(page.nextContinuationToken)) {
+          throw new R2SourceError(
+            'R2_REPEATED_CONTINUATION_TOKEN',
+            'R2 pagination returned a repeated NextContinuationToken.'
+          );
+        }
+        seenTokens.add(page.nextContinuationToken);
+        continuationToken = page.nextContinuationToken;
+      } else {
+        continuationToken = undefined;
+      }
     } while (continuationToken);
   }
 
   const consistencyIssues = checkD1R2Consistency({
     mediaAssets: params.mediaAssets,
     eligibleObjects,
-    excludedKeysByScope: excludedKeys,
   });
 
   return {
@@ -515,7 +740,12 @@ export async function scanRemoteS3R2Sources(params: {
     consistencyStatus: consistencyIssues.length === 0 ? 'consistent' : 'inconsistent',
     consistencyIssues,
     apiRequestsUsed,
+    getObjectFilePath: (scope, objectKey) => stagedFiles.get(`${scope}:${objectKey}`) ?? null,
     readObjectBytes: async (scope, objectKey) => {
+      const fPath = stagedFiles.get(`${scope}:${objectKey}`);
+      if (fPath) {
+        return readFileNoFollow(fPath, maxRunBytes);
+      }
       const found = cachedBytes.get(`${scope}:${objectKey}`);
       if (!found) {
         throw new R2SourceError('OBJECT_NOT_FOUND', `Cached object bytes missing for ${scope}:${objectKey}`);

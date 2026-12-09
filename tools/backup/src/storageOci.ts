@@ -1,6 +1,9 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { validateBucketName, validateOciEndpointUrl, validateOciRegion } from './config';
-import { sha256Hex } from './crypto';
+import { sha256FileStreaming, sha256Hex } from './crypto';
 import type { BackupLogger } from './logger';
+import { assertNoSymlinksAlongPath, lstatIfExists, PathSafetyError } from './pathSafety';
 import { buildAwsSigV4Headers } from './r2Source';
 import type { BackupStorageDestination, StoredObjectStat } from './storageLocal';
 import type { BackupConfig } from './types';
@@ -19,6 +22,9 @@ export class OciStorageError extends Error {
     }
   }
 }
+
+const O_NOFOLLOW_FLAG =
+  typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
 
 function isRetryableHttpStatus(status: number): boolean {
   return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
@@ -48,8 +54,9 @@ function parseListObjectsXml(xmlText: string): {
     const keyMatch = /<Key>([\s\S]*?)<\/Key>/.exec(block);
     const sizeMatch = /<Size>(\d+)<\/Size>/.exec(block);
     if (keyMatch?.[1]) {
+      const safeKey = normalizeSafeVaultKey(keyMatch[1]);
       keys.push({
-        key: keyMatch[1],
+        key: safeKey,
         byteSize: sizeMatch?.[1] ? Number.parseInt(sizeMatch[1], 10) : 0,
       });
     }
@@ -63,11 +70,51 @@ function parseListObjectsXml(xmlText: string): {
   };
 }
 
+function combineSignals(timeoutMs: number, externalSignal?: AbortSignal): AbortSignal {
+  const tSig = AbortSignal.timeout(timeoutMs);
+  return externalSignal ? AbortSignal.any([tSig, externalSignal]) : tSig;
+}
+
+async function readBoundedResponseBuffer(res: Response, maxBytes: number): Promise<Buffer> {
+  const lenHeader = res.headers.get('content-length');
+  if (lenHeader) {
+    const declared = Number.parseInt(lenHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new OciStorageError('OCI_RESPONSE_TOO_LARGE', `OCI response Content-Length (${declared} B) exceeds limit (${maxBytes} B).`);
+    }
+  }
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > maxBytes) {
+      throw new OciStorageError('OCI_RESPONSE_TOO_LARGE', `OCI response (${buf.length} B) exceeds limit (${maxBytes} B).`);
+    }
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new OciStorageError('OCI_RESPONSE_TOO_LARGE', `OCI streamed response exceeded limit (${maxBytes} B).`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  }
+  return Buffer.concat(chunks, total);
+}
+
 export function createOciObjectStorageDestination(params: {
   config: BackupConfig;
   logger: BackupLogger;
   fetchImpl?: typeof fetch;
   retryBaseDelayMs?: number;
+  onRequestAttempt?: () => void;
+  signal?: AbortSignal;
 }): BackupStorageDestination {
   const { config, logger } = params;
   if (config.mode === 'remote' && !config.remoteEnabled) {
@@ -97,17 +144,23 @@ export function createOciObjectStorageDestination(params: {
 
   const fetchFn = params.fetchImpl ?? fetch;
   const retryBaseDelayMs = params.retryBaseDelayMs ?? 15;
+  const requestTimeoutMs = config.requestTimeoutMs ?? 30_000;
 
   async function requestWithRetry(
     method: 'PUT' | 'GET' | 'HEAD' | 'DELETE',
     url: URL,
-    body?: Buffer
+    options?: { body?: Buffer; payloadHash?: string; externalSignal?: AbortSignal }
   ): Promise<{ response: Response; attempts: number }> {
-    const payloadHash = sha256Hex(body ?? Buffer.alloc(0));
+    const payloadHash = options?.payloadHash ?? sha256Hex(options?.body ?? Buffer.alloc(0));
+    const effSignal = options?.externalSignal ?? params.signal;
     let attempts = 0;
 
     for (let attempt = 0; attempt <= config.maxRetries; attempt += 1) {
+      if (effSignal?.aborted) {
+        throw new OciStorageError('OCI_ABORTED', `OCI ${method} operation cancelled.`, false);
+      }
       attempts += 1;
+      params.onRequestAttempt?.();
       const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '');
       const headers = buildAwsSigV4Headers({
         method,
@@ -123,12 +176,23 @@ export function createOciObjectStorageDestination(params: {
       try {
         const res = await fetchFn(url.toString(), {
           method,
+          redirect: 'manual',
+          signal: combineSignals(requestTimeoutMs, effSignal),
           headers: {
             ...headers,
-            ...(body ? { 'Content-Type': 'application/octet-stream' } : {}),
+            ...(options?.body ? { 'Content-Type': 'application/octet-stream' } : {}),
           },
-          ...(body ? { body: new Uint8Array(body) } : {}),
+          ...(options?.body ? { body: new Uint8Array(options.body) } : {}),
         });
+
+        if (res.status >= 300 && res.status < 400) {
+          throw new OciStorageError(
+            'OCI_REDIRECT_BLOCKED',
+            `Disallowed redirect HTTP ${res.status} on OCI ${method}; refusing credential forwarding.`,
+            false,
+            res.status
+          );
+        }
 
         if (res.status === 401 || res.status === 403 || res.status === 400) {
           throw new OciStorageError(
@@ -165,9 +229,17 @@ export function createOciObjectStorageDestination(params: {
           await new Promise((r) => setTimeout(r, delay));
           continue;
         }
-        throw err instanceof OciStorageError
-          ? err
-          : new OciStorageError('OCI_NETWORK_ERROR', (err as Error).message, true);
+        if (err instanceof OciStorageError) {
+          throw err;
+        }
+        if (method === 'PUT') {
+          throw new OciStorageError(
+            'OCI_UPLOAD_UNCERTAIN',
+            `OCI PUT terminated unexpectedly (${(err as Error).message}); remote object state is uncertain until verified.`,
+            true
+          );
+        }
+        throw new OciStorageError('OCI_NETWORK_ERROR', (err as Error).message, true);
       }
     }
 
@@ -188,11 +260,29 @@ export function createOciObjectStorageDestination(params: {
     vaultLabel: `oci://${region}/${bucket}`,
 
     async putObject(key, data) {
-      const { response, attempts } = await requestWithRetry('PUT', buildObjectUrl(key), data);
+      if (data.length > config.maxRunBytes) {
+        throw new OciStorageError('OCI_PAYLOAD_TOO_LARGE', `Object (${data.length} B) exceeds BACKUP_MAX_RUN_BYTES.`);
+      }
+      const { response, attempts } = await requestWithRetry('PUT', buildObjectUrl(key), { body: data });
       if (!response.ok) {
         throw new OciStorageError('OCI_PUT_FAILED', `OCI PUT failed (${response.status}).`, false, response.status);
       }
       return { requestsUsed: attempts, byteSize: data.length };
+    },
+
+    async putObjectFromFile(key, filePath, signal) {
+      const digest = await sha256FileStreaming(filePath, config.maxRunBytes);
+      assertNoSymlinksAlongPath(filePath);
+      const body = fs.readFileSync(filePath);
+      const { response, attempts } = await requestWithRetry('PUT', buildObjectUrl(key), {
+        body,
+        payloadHash: digest.sha256,
+        ...(signal ? { externalSignal: signal } : {}),
+      });
+      if (!response.ok) {
+        throw new OciStorageError('OCI_PUT_FAILED', `OCI PUT failed (${response.status}).`, false, response.status);
+      }
+      return { requestsUsed: attempts, byteSize: digest.byteSize };
     },
 
     async getObject(key) {
@@ -203,8 +293,90 @@ export function createOciObjectStorageDestination(params: {
       if (!response.ok) {
         throw new OciStorageError('OCI_GET_FAILED', `OCI GET failed (${response.status}).`, false, response.status);
       }
-      const buf = Buffer.from(await response.arrayBuffer());
+      const buf = await readBoundedResponseBuffer(response, config.maxRunBytes + 4 * 1024 * 1024);
       return { data: buf, requestsUsed: attempts };
+    },
+
+    async getObjectToFile(key, outPath, options) {
+      const maxBytes = options?.maxBytes ?? config.maxRunBytes + 4 * 1024 * 1024;
+      const { response, attempts } = await requestWithRetry('GET', buildObjectUrl(key), {
+        ...(options?.signal ? { externalSignal: options.signal } : {}),
+      });
+      if (response.status === 404) {
+        throw new OciStorageError('OCI_OBJECT_NOT_FOUND', `OCI object not found.`, false, 404);
+      }
+      if (!response.ok) {
+        throw new OciStorageError('OCI_GET_FAILED', `OCI GET failed (${response.status}).`, false, response.status);
+      }
+
+      const lenHeader = response.headers.get('content-length');
+      if (lenHeader) {
+        const declared = Number.parseInt(lenHeader, 10);
+        if (Number.isFinite(declared) && declared > maxBytes) {
+          throw new OciStorageError('OCI_RESPONSE_TOO_LARGE', `OCI object exceeds limit (${maxBytes} B).`);
+        }
+      }
+
+      assertNoSymlinksAlongPath(outPath);
+      const existing = lstatIfExists(outPath);
+      if (existing?.isSymbolicLink() || (existing && existing.nlink > 1)) {
+        throw new PathSafetyError(`Refusing unsafe output path: "${outPath}".`);
+      }
+
+      const fd = fs.openSync(
+        outPath,
+        fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | O_NOFOLLOW_FLAG,
+        0o600
+      );
+      const hash = crypto.createHash('sha256');
+      let byteSize = 0;
+
+      try {
+        if (!response.body) {
+          const buf = Buffer.from(await response.arrayBuffer());
+          if (buf.length > maxBytes) {
+            throw new OciStorageError('OCI_RESPONSE_TOO_LARGE', `OCI object exceeded limit (${maxBytes} B).`);
+          }
+          hash.update(buf);
+          byteSize = buf.length;
+          if (buf.length > 0) fs.writeSync(fd, buf);
+        } else {
+          const reader = response.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              byteSize += value.byteLength;
+              if (byteSize > maxBytes) {
+                await reader.cancel();
+                throw new OciStorageError('OCI_RESPONSE_TOO_LARGE', `OCI object stream exceeded limit (${maxBytes} B).`);
+              }
+              const chunk = Buffer.from(value);
+              hash.update(chunk);
+              let off = 0;
+              while (off < chunk.length) {
+                off += fs.writeSync(fd, chunk, off, chunk.length - off);
+              }
+            }
+          }
+        }
+        fs.fsyncSync(fd);
+      } catch (err) {
+        try {
+          fs.unlinkSync(outPath);
+        } catch {
+          // Ignore cleanup
+        }
+        throw err;
+      } finally {
+        fs.closeSync(fd);
+      }
+
+      return {
+        byteSize,
+        requestsUsed: attempts,
+        sha256: hash.digest('hex'),
+      };
     },
 
     async headObject(key) {
@@ -234,6 +406,7 @@ export function createOciObjectStorageDestination(params: {
       const keys: StoredObjectStat[] = [];
       let requestsUsed = 0;
       let token: string | undefined;
+      const seenTokens = new Set<string>();
       let pages = 0;
       do {
         pages += 1;
@@ -250,10 +423,21 @@ export function createOciObjectStorageDestination(params: {
         if (!response.ok) {
           throw new OciStorageError('OCI_LIST_FAILED', `OCI ListObjectsV2 failed (${response.status}).`);
         }
-        const xml = await response.text();
-        const parsed = parseListObjectsXml(xml);
+        const xmlBuf = await readBoundedResponseBuffer(response, 4 * 1024 * 1024);
+        const parsed = parseListObjectsXml(xmlBuf.toString('utf8'));
         keys.push(...parsed.keys);
-        token = parsed.isTruncated ? parsed.nextToken : undefined;
+        if (parsed.isTruncated && parsed.nextToken) {
+          if (seenTokens.has(parsed.nextToken)) {
+            throw new OciStorageError(
+              'OCI_REPEATED_CONTINUATION_TOKEN',
+              'OCI ListObjectsV2 returned repeated NextContinuationToken.'
+            );
+          }
+          seenTokens.add(parsed.nextToken);
+          token = parsed.nextToken;
+        } else {
+          token = undefined;
+        }
       } while (token);
 
       return { keys, requestsUsed };

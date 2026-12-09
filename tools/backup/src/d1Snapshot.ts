@@ -60,7 +60,8 @@ export interface D1MediaAssetSnapshotRow {
 export interface D1SnapshotResult {
   snapshotSqlitePath: string;
   databaseLabel: string;
-  snapshotBytes: Buffer;
+  snapshotByteSize: number;
+  snapshotBytes?: Buffer;
   migrationCount: number;
   migrations: MigrationRecordDigest[];
   schemaFingerprintSha256: string;
@@ -70,6 +71,7 @@ export interface D1SnapshotResult {
   hasTranscriptTable: boolean;
   tableSummaries: TableClassification[];
   mediaAssets: D1MediaAssetSnapshotRow[];
+  apiRequestsUsed?: number;
 }
 
 export class D1SnapshotError extends Error {
@@ -146,7 +148,8 @@ function sqlLiteralPath(filePath: string): string {
 export function inspectSqliteSnapshotDatabase(
   sqlitePath: string,
   repoMigrationsDir: string
-): Omit<D1SnapshotResult, 'snapshotSqlitePath' | 'databaseLabel' | 'snapshotBytes'> {
+): Omit<D1SnapshotResult, 'snapshotSqlitePath' | 'databaseLabel' | 'snapshotBytes' | 'snapshotByteSize'> {
+  assertNoSymlinksAlongPath(sqlitePath);
   const db = new DatabaseSync(sqlitePath, { readOnly: true });
   try {
     const integrity = db.prepare('PRAGMA integrity_check').all() as Array<Record<string, unknown>>;
@@ -276,16 +279,28 @@ export function createConsistentLocalD1Snapshot(params: {
   stagingDir: string;
   repoMigrationsDir: string;
   databaseLabel?: string;
+  maxRunBytes?: number;
 }): D1SnapshotResult {
   assertNoSymlinksAlongPath(params.sourceSqlitePath);
   assertNoSymlinksAlongPath(params.stagingDir);
+
+  const srcStat = fs.lstatSync(params.sourceSqlitePath);
+  if (srcStat.isSymbolicLink() || !srcStat.isFile()) {
+    throw new D1SnapshotError('INVALID_D1_SOURCE', 'Local D1 SQLite source must be a regular non-symlink file.');
+  }
+  if (params.maxRunBytes !== undefined && srcStat.size > params.maxRunBytes) {
+    throw new D1SnapshotError(
+      'MAX_RUN_BYTES_EXCEEDED',
+      `Local D1 source (${srcStat.size} B) exceeds BACKUP_MAX_RUN_BYTES (${params.maxRunBytes} B).`
+    );
+  }
 
   const snapshotSqlitePath = path.join(params.stagingDir, 'd1-snapshot.sqlite');
   if (fs.existsSync(snapshotSqlitePath)) {
     fs.unlinkSync(snapshotSqlitePath);
   }
 
-  // Open source read-only or standard handle and run VACUUM INTO for transactional WAL-safe point-in-time copy
+  // Open source read-only handle and run VACUUM INTO for transactional WAL-safe point-in-time copy
   const srcDb = new DatabaseSync(params.sourceSqlitePath, { readOnly: true });
   try {
     srcDb.exec(`VACUUM INTO ${sqlLiteralPath(snapshotSqlitePath)}`);
@@ -294,6 +309,14 @@ export function createConsistentLocalD1Snapshot(params: {
   }
 
   fs.chmodSync(snapshotSqlitePath, 0o600);
+  const snapStat = fs.lstatSync(snapshotSqlitePath);
+  if (params.maxRunBytes !== undefined && snapStat.size > params.maxRunBytes) {
+    throw new D1SnapshotError(
+      'MAX_RUN_BYTES_EXCEEDED',
+      `D1 snapshot (${snapStat.size} B) exceeds BACKUP_MAX_RUN_BYTES (${params.maxRunBytes} B).`
+    );
+  }
+
   const metadata = inspectSqliteSnapshotDatabase(snapshotSqlitePath, params.repoMigrationsDir);
   if (!metadata.allVerifiedTablesPresent) {
     throw new D1SnapshotError(
@@ -308,12 +331,10 @@ export function createConsistentLocalD1Snapshot(params: {
     );
   }
 
-  const snapshotBytes = fs.readFileSync(snapshotSqlitePath);
-
   return {
     snapshotSqlitePath,
     databaseLabel: params.databaseLabel ?? 'suvra-d1-local',
-    snapshotBytes,
+    snapshotByteSize: snapStat.size,
     ...metadata,
   };
 }

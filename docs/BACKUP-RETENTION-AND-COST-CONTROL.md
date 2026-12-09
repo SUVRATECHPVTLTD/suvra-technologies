@@ -16,22 +16,24 @@
 
 ---
 
-## 2. Fail-Closed Preflight & Threshold Alerts (`costPreflight.ts`)
+## 2. Fail-Closed Preflight & Execution-Time Request Accounting (`costPreflight.ts`)
 
-Before creating snapshots or uploading ciphertext:
-- **Overlap Buffer**: Multiplies projected new upload bytes by `1.15x` and projected API calls by `1.25x + 5` retries.
-- **Threshold Alerts**:
-  - `>= 70%` projected storage (`>= 7 GB`): Emits `STORAGE_WARNING_70` (`warning`).
-  - `>= 90%` projected storage (`>= 9 GB`): Emits `STORAGE_CRITICAL_90` (`critical`).
-- **Hard Stop (`skipped_budget`)**: Refuses run (`exitCode = 2`) if projected storage exceeds `BACKUP_MAX_STORAGE_BYTES`, monthly requests exceed `BACKUP_MAX_MONTHLY_REQUESTS`, estimated bytes exceed `BACKUP_MAX_RUN_BYTES`, objects exceed `BACKUP_MAX_OBJECTS_PER_RUN`, or vault usage cannot be queried (`PREFLIGHT_UNAVAILABLE_USAGE`).
+Before creating snapshots or executing any remote API calls:
+- **Pre-Network Budget Gate**: `checkPreNetworkBudgetGate` executes BEFORE provider discovery, listing, HEAD, or upload requests and aborts immediately (`PRE_NETWORK_REQUEST_BUDGET_EXHAUSTED`) if monthly headroom is exhausted.
+- **Retry & Attempt Accounting**: Every provider attempt—including `429`/`503` retries, listing pagination, D1 async `/export` polling, and integrity reads—is tracked via `onRequestAttempt` and persisted conservatively in `monthlyRequestsByMonth` (while remaining explicitly distinct from OCI account-wide billing telemetry).
+- **Finite Non-Negative Validation**: Invalid (`NaN`, `Infinity`, `< 0`) estimates are rejected cleanly (`INVALID_COST_ESTIMATE`).
+- **Overlap Buffer & Threshold Alerts**: Applies `1.15x` projected storage overlap and `1.25x + 5` request headroom; emits `STORAGE_WARNING_70` (`>= 70%`) and `STORAGE_CRITICAL_90` (`>= 90%`).
 
 ---
 
-## 3. Retention & Reference-Counted Dedupe Pruning (`retention.ts`)
+## 3. Authenticated Retention & Reference-Counted Dedupe Pruning (`retention.ts`)
 
-1. Evaluates only `verified` runs sorted newest-first using UTC day (`YYYY-MM-DD`) and ISO week (`YYYY-Www`) buckets, recording both UTC and IST (`UTC+05:30`) timestamps.
+1. Evaluates verified recovery points sorted newest-first using UTC day (`YYYY-MM-DD`) and ISO week (`YYYY-Www`) buckets, recording both UTC and IST (`UTC+05:30`) timestamps.
 2. Keeps newest `1` verified snapshot per distinct day up to `14` days, and newest `1` verified snapshot per distinct ISO week up to `4` weeks.
-3. **Protected Invariants**:
-   - **Last Verified Protection**: The newest verified backup (`protectedLastVerifiedBackupId`) is **never** eligible for pruning even if older than `14` days.
-   - **Reference-Counted Dedupe Protection**: `vaultKeysToDelete` includes only blobs referenced by pruned runs that are **not referenced by any kept run**. Shared deduplicated R2 media blobs remain intact while older manifests expire safely.
-   - **Dry-Run Default**: `cli.ts prune` defaults to `dryRun: true` (`executed: false`). Remote execution is blocked fail-closed unless `BACKUP_RETENTION_ENABLED="true"`.
+3. **B09-R2 Hardened Retention Invariants**:
+   - **Authenticated Manifest Authority**: Retention cross-checks HMAC-SHA256-signed vault manifests directly rather than trusting poisoned/stale `backup-state.json` `referencedVaultKeys` indexes (`RETENTION_MANIFEST_AUTH_FAILED` fails closed on tamper or missing key).
+   - **Dual Hold & Last-Verified Protection**: Always preserves `protectedLastVerifiedBackupId`, `legalHoldBackupIds`, `incidentHoldBackupIds`, and any unrelated destination objects.
+   - **Stale Plan Digest Binding**: `--execute` optionally enforces `expectedPlanDigestSha256` (`RETENTION_STALE_PLAN`) and runs under the shared exclusive lease lock.
+   - **Partial Failure Resilience**: If deletion fails mid-batch, state updates retain unremoved manifest records cleanly (`partialFailure: true`, accurately reporting `deletedKeys` vs `deletedManifestBackupIds`).
+   - **Reference-Counted Dedupe Protection**: `vaultKeysToDelete` includes only blobs referenced solely by pruned runs and never referenced by any retained manifest.
+   - **Dry-Run Default**: `cli.ts prune` defaults to `dryRun: true`; remote pruning stays disabled (`BACKUP_RETENTION_ENABLED="false"`).

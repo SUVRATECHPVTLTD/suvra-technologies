@@ -19,6 +19,7 @@ export type BackupRunState =
 export type AssuranceLevel =
   | 'none'
   | 'uploaded'
+  | 'shallow_checked'
   | 'integrity_verified'
   | 'restore_tested'
   | 'fully_recoverable';
@@ -52,6 +53,8 @@ export interface BackupConfig {
   maxObjectsPerRun: number;
   maxConcurrentTransfers: number;
   maxRetries: number;
+  requestTimeoutMs?: number;
+  runTimeoutMs?: number;
   localVaultDir: string;
   stateDir: string;
   keystorePath?: string;
@@ -178,6 +181,28 @@ export interface SignedManifestDocument {
   };
 }
 
+export interface SecurityReconciliationLedger {
+  ledgerFormatVersion: '1.0.0';
+  ledgerId: string;
+  generatedAtUtc: string;
+  sourceEnvironment: 'local' | 'staging' | 'production';
+  deactivatedAdminIds: string[];
+  deactivatedAdminEmails: string[];
+  explicitOwnerReauthorizedAdminIds: string[];
+  revokedClientAuthorizationIds: string[];
+  erasedEnquiryIds: string[];
+  legalHoldBackupIds?: string[];
+}
+
+export interface SignedSecurityReconciliationLedger {
+  ledger: SecurityReconciliationLedger;
+  auth: {
+    algorithm: 'hmac-sha256';
+    keyId: string;
+    macHex: string;
+  };
+}
+
 export interface BackupRunRecord {
   runId: string;
   backupId: string;
@@ -189,6 +214,10 @@ export interface BackupRunRecord {
   updatedAt: string;
   completedAt?: string;
   manifestVaultKey?: string;
+  verifiedManifestSha256?: string;
+  restoreTestedManifestSha256?: string;
+  restoreProductionActivationAllowed?: boolean;
+  legalHold?: boolean;
   errorCode?: string;
   errorMessage?: string;
   totalCiphertextBytes: number;
@@ -203,6 +232,9 @@ export interface BackupRunRecord {
 export interface BackupOperationalState {
   schemaVersion: '1.0.0';
   monthlyRequestsByMonth: Record<string, number>;
+  simulatedRequestsByMonth?: Record<string, number>;
+  legalHoldBackupIds?: string[];
+  incidentHoldBackupIds?: string[];
   runs: BackupRunRecord[];
   alerts: SanitizedAlertEvent[];
   lastSuccessAt?: string;

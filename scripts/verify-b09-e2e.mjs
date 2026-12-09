@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,10 +16,59 @@ import {
 
 const REPO_ROOT = process.cwd();
 const CLI_ENTRY = path.resolve(REPO_ROOT, 'tools/backup/src/cli.ts');
+const B09_RECOVERY_WORKER_PORT = 8792;
+const B09_RECOVERY_WORKER_URL = `http://127.0.0.1:${B09_RECOVERY_WORKER_PORT}`;
 
 function logPass(num, title, detail = '') {
   const suffix = detail ? ` — ${detail}` : '';
   console.log(`[PASS] Scenario ${String(num).padStart(2, '0')}: ${title}${suffix}`);
+}
+
+async function waitForHttpOk(url, timeoutMs = 35_000) {
+  const start = Date.now();
+  let lastErr;
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return;
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`Timed out waiting for ${url}: ${lastErr?.message ?? 'unknown error'}`);
+}
+
+async function stopChildProcess(proc) {
+  if (!proc || proc.killed || !proc.pid) return;
+  try {
+    process.kill(-proc.pid, 'SIGTERM');
+  } catch {
+    try {
+      proc.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+  }
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-proc.pid, 'SIGKILL');
+      } catch {
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+      }
+      resolve();
+    }, 1500);
+    proc.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 function runCli(args, envOverrides = {}, expectFailure = false) {
@@ -83,7 +132,7 @@ function findFilesRecursive(dir, predicate) {
 }
 
 async function main() {
-  console.log('=== Suvra Technologies — B09 30-Scenario End-to-End Verification ===');
+  console.log('=== Suvra Technologies — B09-R2 34-Scenario End-to-End Verification ===');
 
   // Scenario 01: Capture default .wrangler/state SHA-256 fingerprint before run
   const defaultStateBefore = captureDefaultStateSnapshot();
@@ -95,6 +144,8 @@ async function main() {
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-b09-e2e-'));
   let isolatedPersistDir = null;
+  let rehydratedPersistDir = null;
+  let recoveryWorkerProc = null;
 
   try {
     const vaultDir = path.join(workDir, 'vault');
@@ -211,8 +262,10 @@ async function main() {
 
       db.prepare(
         `INSERT INTO admin_identities (id, provider, provider_subject, issuer, verified_email, role, is_active, created_at, updated_at)
-         VALUES ('adm-b09-revoked', 'cloudflare_access', 'sub-b09-rev', 'https://suvra.cloudflareaccess.com', 'revoked-admin@suvra.example', 'editor', 0, ?, ?)`
-      ).run(synNow, synNow);
+         VALUES
+           ('adm-b09-owner', 'cloudflare_access', 'sub-b09-own', 'https://suvra.cloudflareaccess.com', 'owner@suvra.example', 'owner', 1, ?, ?),
+           ('adm-b09-revoked', 'cloudflare_access', 'sub-b09-rev', 'https://suvra.cloudflareaccess.com', 'revoked-admin@suvra.example', 'editor', 0, ?, ?)`
+      ).run(synNow, synNow, synNow, synNow);
 
       db.prepare(
         `INSERT INTO enquiries (
@@ -277,21 +330,47 @@ async function main() {
       db.prepare(
         `INSERT INTO media_assets (
           id, bucket_scope, category, storage_tier, object_key, quarantine_key,
-          original_filename_sanitized, declared_mime_type, file_extension, byte_size, sha256,
+          original_filename_sanitized, declared_mime_type, sniffed_mime_type, file_extension, byte_size, sha256,
           lifecycle_status, validation_status, screening_status, approved_by_actor, approved_at,
           created_by_actor, created_at, updated_at
         ) VALUES
           ('asset-b09-pub', 'public_cms', 'cms_article_cover', 'standard', 'articles/b09-hero.png', NULL,
-           'b09-hero.png', 'image/png', 'png', ?, ?, 'approved', 'passed', 'passed_synthetic_local', 'owner', ?, 'owner', ?, ?),
+           'b09-hero.png', 'image/png', 'image/png', 'png', ?, ?, 'approved', 'passed', 'passed_synthetic_local', 'owner', ?, 'owner', ?, ?),
           ('asset-b09-wth', 'public_cms', 'cms_article_cover', 'standard', 'articles/b09-withdrawn.png', NULL,
-           'b09-withdrawn.png', 'image/png', 'png', ?, ?, 'withdrawn', 'passed', 'passed_synthetic_local', 'owner', ?, 'owner', ?, ?),
+           'b09-withdrawn.png', 'image/png', 'image/png', 'png', ?, ?, 'withdrawn', 'passed', 'passed_synthetic_local', 'owner', ?, 'owner', ?, ?),
           ('asset-b09-prv', 'private_attachments', 'client_authorization_evidence', 'standard', 'evidence/b09-nda-proof.pdf', NULL,
-           'b09-nda-proof.pdf', 'application/pdf', 'pdf', ?, ?, 'approved', 'passed', 'passed_synthetic_local', 'owner', ?, 'owner', ?, ?)`
+           'b09-nda-proof.pdf', 'application/pdf', 'application/pdf', 'pdf', ?, ?, 'approved', 'passed', 'passed_synthetic_local', 'owner', ?, 'owner', ?, ?)`
       ).run(
         pubHeroBytes.length, pubHeroSha, synNow, synNow, synNow,
         pubWithdrawnBytes.length, pubWithdrawnSha, synNow, synNow, synNow,
         prvNdaBytes.length, prvNdaSha, synNow, synNow, synNow
       );
+
+      // Valid concept case study referencing asset-b09-pub so rehydrated Worker HTTP GET /api/media/asset-b09-pub verifies end-to-end delivery
+      db.prepare(
+        `INSERT INTO cms_case_studies (
+          id, slug, status, project_classification, is_concept, version, current_revision_id, published_revision_id,
+          published_at, created_by_actor, updated_by_actor, created_at, updated_at
+        ) VALUES (
+          'cs-b09-valid', 'b09-valid-concept-case', 'published', 'concept_demonstration', 1, 1,
+          'csrev-b09-valid', 'csrev-b09-valid', ?, 'owner', 'owner', ?, ?
+        )`
+      ).run(synNow, synNow, synNow);
+
+      db.prepare(
+        `INSERT INTO cms_case_study_revisions (
+          id, case_study_id, revision_number, title, category, display_label, summary, challenge, approach,
+          implementation_json, intended_outcomes_json, stack_json, client_authorization_id, media_asset_id,
+          seo_title, seo_description, canonical_path, review_status, change_summary, content_hash,
+          created_by_actor, approved_by_actor, approved_at, created_at, updated_at
+        ) VALUES (
+          'csrev-b09-valid', 'cs-b09-valid', 1, 'B09 Valid Concept Case', 'Web Platforms', 'Concept Demonstration',
+          'Valid concept case study for isolated rehydration verification.', 'Challenge text.', 'Approach text.',
+          '["Workers"]', '["Availability"]', '["TypeScript"]', NULL, 'asset-b09-pub',
+          'B09 Valid Concept Case', 'SEO description for B09 valid concept case.', '/case-studies/b09-valid-concept-case',
+          'approved', 'Initial', ?, 'owner', 'owner', ?, ?, ?
+        )`
+      ).run('e'.repeat(64), synNow, synNow, synNow);
     } finally {
       db.close();
     }
@@ -700,13 +779,276 @@ async function main() {
     assert.equal(verifyAfterRestore.assuranceLevel, 'fully_recoverable');
     logPass(27, 'verify after restore drill confirmed fully_recoverable assurance status');
 
-    // Scenario 28: Staging temp directories verified empty/cleaned after success and failure runs
+    // Scenario 28: Populated protected-state fixture remains byte-identical across safety rejections
+    const populatedProtectedDir = path.join(workDir, 'populated-protected-state');
+    fs.mkdirSync(path.join(populatedProtectedDir, 'd1'), { recursive: true });
+    fs.mkdirSync(path.join(populatedProtectedDir, 'r2'), { recursive: true });
+    const protectedSqliteFile = path.join(populatedProtectedDir, 'd1', 'local-populated.sqlite');
+    const protectedR2File = path.join(populatedProtectedDir, 'r2', 'hero-sentinel.bin');
+    fs.copyFileSync(d1SqlitePath, protectedSqliteFile);
+    fs.writeFileSync(protectedR2File, pubHeroBytes);
+    const protectedSqliteHashBefore = crypto.createHash('sha256').update(fs.readFileSync(protectedSqliteFile)).digest('hex');
+    const protectedR2HashBefore = crypto.createHash('sha256').update(fs.readFileSync(protectedR2File)).digest('hex');
+
+    runBunInline(`
+      import assert from 'node:assert/strict';
+      import { assertSafeIsolatedRestoreTarget, PathSafetyError, zeroAndRemoveDir } from './tools/backup/src/pathSafety.ts';
+      const target = ${JSON.stringify(populatedProtectedDir)};
+      assert.throws(
+        () => assertSafeIsolatedRestoreTarget(target, process.cwd(), { protectedPaths: [target] }),
+        PathSafetyError
+      );
+      assert.throws(() => zeroAndRemoveDir(target), PathSafetyError);
+    `);
+    assert.equal(
+      crypto.createHash('sha256').update(fs.readFileSync(protectedSqliteFile)).digest('hex'),
+      protectedSqliteHashBefore
+    );
+    assert.equal(
+      crypto.createHash('sha256').update(fs.readFileSync(protectedR2File)).digest('hex'),
+      protectedR2HashBefore
+    );
+    logPass(28, 'Populated protected-state fixture preserved byte-identical across restore & cleanup rejections');
+
+    // Scenario 29: Signed reconciliation ledger + --production-reauth CLI gate (blocks missing ledger; unlocks authorized recovery)
+    const ledgerPath = path.join(workDir, 'signed-reconciliation-ledger.json');
+    runBunInline(
+      `
+      import fs from 'node:fs';
+      import { loadOrCreateFileKeyManager } from './tools/backup/src/keyManager.ts';
+      import { signSecurityReconciliationLedger } from './tools/backup/src/reconcile.ts';
+      const km = loadOrCreateFileKeyManager(${JSON.stringify(keyFile)}, { createIfMissing: false });
+      const signed = signSecurityReconciliationLedger({
+        ledgerFormatVersion: '1.0.0',
+        ledgerId: 'b09-e2e-ledger-01',
+        generatedAtUtc: '2026-12-08T05:00:00.000Z',
+        sourceEnvironment: 'local',
+        deactivatedAdminIds: ['adm-b09-revoked'],
+        deactivatedAdminEmails: ['revoked-admin@suvra.example'],
+        explicitOwnerReauthorizedAdminIds: ['adm-b09-owner'],
+        revokedClientAuthorizationIds: ['ca-b09-revoked'],
+        erasedEnquiryIds: ['enq-b09-dpdp'],
+      }, km.getActiveKey());
+      fs.writeFileSync(${JSON.stringify(ledgerPath)}, JSON.stringify(signed, null, 2), { mode: 0o600 });
+    `,
+      baseEnv
+    );
+
+    const blockedProdTarget = path.join(workDir, 'restore-blocked-no-ledger');
+    const blockedProdJson = JSON.parse(
+      runCli(
+        ['restore', '--backup-id', bkp1.run.backupId, '--target', blockedProdTarget, '--confirm-isolated-restore', '--production-reauth', '--json'],
+        baseEnv
+      ).stdout
+    );
+    assert.equal(blockedProdJson.productionActivationAllowed, false);
+    assert.equal(blockedProdJson.activationBlockedReason, 'CURRENT_RECONCILIATION_LEDGER_UNAVAILABLE');
+
+    const allowedProdTarget = path.join(workDir, 'restore-allowed-signed-ledger');
+    const allowedProdJson = JSON.parse(
+      runCli(
+        [
+          'restore',
+          '--backup-id',
+          bkp1.run.backupId,
+          '--target',
+          allowedProdTarget,
+          '--confirm-isolated-restore',
+          '--reconciliation-ledger',
+          ledgerPath,
+          '--production-reauth',
+          '--json',
+        ],
+        baseEnv
+      ).stdout
+    );
+    assert.equal(allowedProdJson.productionActivationAllowed, true);
+    logPass(29, 'Signed reconciliation ledger & --production-reauth CLI activation gate verified');
+
+    // Scenario 30: Real isolated Miniflare/Wrangler application recovery (rehydrated D1 + R2 served via wrangler dev --local)
+    rehydratedPersistDir = createIsolatedPersistDir('suvra-b09-rehydrated-');
+    execFileSync(
+      'bun',
+      [
+        'x',
+        '--cwd',
+        'workers/suvra-api',
+        'wrangler',
+        'd1',
+        'migrations',
+        'apply',
+        'DB',
+        '--local',
+        '--persist-to',
+        rehydratedPersistDir,
+        '--force',
+      ],
+      { cwd: REPO_ROOT, stdio: 'pipe' }
+    );
+    const rehydratedSqliteTarget = locatePersistD1Sqlite(rehydratedPersistDir);
+    for (const suffix of ['-wal', '-shm']) {
+      if (fs.existsSync(`${rehydratedSqliteTarget}${suffix}`)) {
+        fs.rmSync(`${rehydratedSqliteTarget}${suffix}`, { force: true });
+      }
+    }
+    fs.copyFileSync(allowedProdJson.restoredSqlitePath, rehydratedSqliteTarget);
+
+    for (const [objPath, filePath] of [
+      ['suvra-public-media-local/articles/b09-hero.png', path.join(allowedProdTarget, 'r2', 'public_cms', 'articles', 'b09-hero.png')],
+      ['suvra-private-attachments-local/evidence/b09-nda-proof.pdf', path.join(allowedProdTarget, 'r2', 'private_attachments', 'evidence', 'b09-nda-proof.pdf')],
+    ]) {
+      execFileSync(
+        'bun',
+        [
+          'x',
+          '--cwd',
+          'workers/suvra-api',
+          'wrangler',
+          'r2',
+          'object',
+          'put',
+          objPath,
+          '--file',
+          filePath,
+          '--local',
+          '--persist-to',
+          rehydratedPersistDir,
+        ],
+        { cwd: REPO_ROOT, stdio: 'pipe' }
+      );
+    }
+
+    const wranglerVars = [
+      'APP_ENV:local',
+      'ENABLE_ENQUIRY_INTAKE:true',
+      'ENABLE_PUBLIC_CMS_API:true',
+      'ENABLE_PRICING_PUBLICATION:false',
+      'ENABLE_MEDIA_STORAGE:true',
+      'ENABLE_PUBLIC_MEDIA_DELIVERY:true',
+      'ENABLE_PRIVATE_ATTACHMENTS:true',
+      'ENABLE_ASSISTANT_AI:false',
+      'ASSISTANT_PROVIDER_MODE:disabled',
+      'ENFORCE_TURNSTILE:false',
+      'ENABLE_DEV_TURNSTILE_BYPASS:true',
+      'ENFORCE_ZERO_TRUST:false',
+      'DEV_AUTH_BYPASS:true',
+      'DEV_AUTH_EMAIL:owner@suvra.example',
+      'ADMIN_OWNER_EMAILS:owner@suvra.example',
+      'ADMIN_EDITOR_EMAILS:revoked-admin@suvra.example',
+      'ALLOWED_ORIGINS:http://localhost:3000',
+      'ADMIN_ALLOWED_ORIGINS:http://localhost:3001',
+      'MEDIA_SIGNING_SECRET:b09-e2e-rehydrated-signing-secret-32c!',
+      'IP_HASH_SALT:b09-e2e-rehydrated-salt-16ch',
+    ];
+    const workerArgs = [
+      'x',
+      '--cwd',
+      'workers/suvra-api',
+      'wrangler',
+      'dev',
+      '--local',
+      '--persist-to',
+      rehydratedPersistDir,
+      '--port',
+      String(B09_RECOVERY_WORKER_PORT),
+      '--ip',
+      '127.0.0.1',
+    ];
+    for (const v of wranglerVars) {
+      workerArgs.push('--var', v);
+    }
+    recoveryWorkerProc = spawn('bun', workerArgs, { cwd: REPO_ROOT, stdio: 'ignore', detached: true });
+    await waitForHttpOk(`${B09_RECOVERY_WORKER_URL}/api/health`);
+
+    const rHealth = await fetch(`${B09_RECOVERY_WORKER_URL}/api/health`);
+    assert.equal(rHealth.status, 200);
+
+    const rCsList = await fetch(`${B09_RECOVERY_WORKER_URL}/api/case-studies`);
+    assert.equal(rCsList.status, 200);
+    const rCsText = await rCsList.text();
+    assert.equal(rCsText.includes('b09-valid-concept-case'), true);
+    assert.equal(rCsText.includes('b09-revoked-client-case'), false);
+
+    const rCsRevoked = await fetch(`${B09_RECOVERY_WORKER_URL}/api/case-studies/b09-revoked-client-case`);
+    assert.equal(rCsRevoked.status, 404);
+
+    const rPubMedia = await fetch(`${B09_RECOVERY_WORKER_URL}/api/media/asset-b09-pub`);
+    assert.equal(rPubMedia.status, 200);
+    const rPubMediaSha = crypto.createHash('sha256').update(Buffer.from(await rPubMedia.arrayBuffer())).digest('hex');
+    assert.equal(rPubMediaSha, pubHeroSha);
+
+    const rWthMedia = await fetch(`${B09_RECOVERY_WORKER_URL}/api/media/asset-b09-wth`);
+    assert.equal(rWthMedia.status, 404);
+
+    const rPrvPublicMedia = await fetch(`${B09_RECOVERY_WORKER_URL}/api/media/asset-b09-prv`);
+    assert.equal(rPrvPublicMedia.status, 404);
+
+    const rRevokedAdmin = await fetch(`${B09_RECOVERY_WORKER_URL}/api/admin/overview`, {
+      headers: { 'X-Dev-Auth-Email': 'revoked-admin@suvra.example' },
+    });
+    assert.equal(rRevokedAdmin.status, 403);
+
+    const rOwnerAdmin = await fetch(`${B09_RECOVERY_WORKER_URL}/api/admin/overview`, {
+      headers: { 'X-Dev-Auth-Email': 'owner@suvra.example' },
+    });
+    assert.equal(rOwnerAdmin.status, 200);
+    const rOverviewJson = await rOwnerAdmin.json();
+    assert.equal(rOverviewJson.data.assistant.aiBackendEnabled, false);
+
+    const rTokRes = await fetch(`${B09_RECOVERY_WORKER_URL}/api/admin/media/asset-b09-prv/download-token`, {
+      method: 'POST',
+      headers: {
+        'X-Dev-Auth-Email': 'owner@suvra.example',
+        Origin: 'http://localhost:3001',
+      },
+    });
+    assert.equal(rTokRes.status, 200);
+    const rTokJson = await rTokRes.json();
+    const rPrvDl = await fetch(`${B09_RECOVERY_WORKER_URL}/api/admin/media/asset-b09-prv/download`, {
+      headers: {
+        'X-Dev-Auth-Email': 'owner@suvra.example',
+        'X-Download-Token': rTokJson.data.downloadToken,
+      },
+    });
+    assert.equal(rPrvDl.status, 200);
+    const rPrvDlSha = crypto.createHash('sha256').update(Buffer.from(await rPrvDl.arrayBuffer())).digest('hex');
+    assert.equal(rPrvDlSha, prvNdaSha);
+
+    await stopChildProcess(recoveryWorkerProc);
+    recoveryWorkerProc = null;
+    cleanupIsolatedPersistDir(rehydratedPersistDir);
+    rehydratedPersistDir = null;
+    logPass(30, 'Real isolated Wrangler Worker HTTP application recovery verified against restored D1+R2');
+
+    // Scenario 31: --shallow check strictly limits assurance to shallow_checked + corrupt same-size dedupe auto-repair via CLI
+    const shallowCliRes = JSON.parse(runCli(['verify', '--backup-id', bkp1.run.backupId, '--shallow', '--json'], baseEnv).stdout);
+    assert.equal(shallowCliRes.verified, true);
+    assert.equal(shallowCliRes.assuranceLevel, 'shallow_checked');
+
+    // Flip 1 byte in a vault R2 blob (same exact size) -> backup repairs dedupe cleanly, while deep verify of bkp1 fails & downgrades
+    const corruptPubVaultKey = bkp1.manifest.r2.vaultArtifactIndex.find((x) => x.scope === 'public_cms').vaultKey;
+    const corruptPubPath = path.join(vaultDir, corruptPubVaultKey);
+    const sameSizeBuf = Buffer.from(fs.readFileSync(corruptPubPath));
+    sameSizeBuf[sameSizeBuf.length - 4] ^= 0x40;
+    fs.writeFileSync(corruptPubPath, sameSizeBuf);
+
+    const bkp3Repair = JSON.parse(runCli(['backup', '--persist-to', isolatedPersistDir, '--json'], baseEnv).stdout);
+    assert.equal(bkp3Repair.run.state, 'verified');
+    assert.equal(bkp3Repair.manifest.r2.dedupeReusedCount, 2);
+
+    const bkp1CorruptVerify = runCli(['verify', '--backup-id', bkp1.run.backupId, '--json'], baseEnv, true);
+    const bkp1CorruptJson = JSON.parse(bkp1CorruptVerify.stdout);
+    assert.equal(bkp1CorruptJson.verified, false);
+    assert.equal(bkp1CorruptJson.assuranceLevel, 'none');
+    logPass(31, '--shallow assurance ceiling & same-size corrupt dedupe detection/repair verified via CLI');
+
+    // Scenario 32: Staging temp directories verified empty/cleaned after success and failure runs
     const afterStagingDirs = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith(tmpStagingPrefix));
     const leftoverStaging = afterStagingDirs.filter((n) => !beforeStagingDirs.has(n));
     assert.equal(leftoverStaging.length, 0, `Leftover staging directories found: ${leftoverStaging.join(', ')}`);
-    logPass(28, 'Zero leftover backup/restore staging directories remain in os.tmpdir()');
+    logPass(32, 'Zero leftover backup/restore staging directories remain in os.tmpdir()');
 
-    // Scenario 29: dist/ and dist-admin/ production build isolation check
+    // Scenario 33: dist/ and dist-admin/ production build isolation check
     if (!fs.existsSync(path.join(REPO_ROOT, 'dist', 'assets'))) {
       execFileSync('bun', ['run', 'build'], { cwd: REPO_ROOT, stdio: 'pipe' });
     }
@@ -730,18 +1072,22 @@ async function main() {
         assert.equal(content.includes(forbidden), false, `Forbidden backup symbol "${forbidden}" leaked into ${bf}`);
       }
     }
-    logPass(29, 'Production dist/ and dist-admin/ bundles contain zero backup code, keys, manifests, or OCI secrets');
+    logPass(33, 'Production dist/ and dist-admin/ bundles contain zero backup code, keys, manifests, or OCI secrets');
   } finally {
+    await stopChildProcess(recoveryWorkerProc);
+    if (rehydratedPersistDir) {
+      cleanupIsolatedPersistDir(rehydratedPersistDir);
+    }
     if (isolatedPersistDir) {
       cleanupIsolatedPersistDir(isolatedPersistDir);
     }
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 
-  // Scenario 30: Final default .wrangler/state SHA-256 sentinel check
+  // Scenario 34: Final default .wrangler/state SHA-256 sentinel check
   assertDefaultStateUnchanged(defaultStateBefore);
-  logPass(30, 'Final .wrangler/state SHA-256 sentinel confirmed zero mutation and all disposable test artifacts cleaned');
-  console.log('=== ALL 30/30 B09 E2E SCENARIOS PASSED ===');
+  logPass(34, 'Final .wrangler/state SHA-256 sentinel confirmed zero mutation and all disposable test artifacts cleaned');
+  console.log('=== ALL 34/34 B09-R2 E2E SCENARIOS PASSED ===');
 }
 
 main().catch((err) => {

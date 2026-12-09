@@ -27,6 +27,41 @@ export interface PreflightDecision {
   maxObjectsPerRun: number;
 }
 
+function isValidNonNegativeFinite(val: unknown): val is number {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0;
+}
+
+export function checkPreNetworkBudgetGate(params: {
+  config: BackupConfig;
+  state: ExtendedBackupOperationalState;
+  estimatedInitialDiscoveryRequests?: number;
+  nowIso?: string;
+}): { allowed: boolean; reasonCode?: string; reasonMessage?: string; currentMonthlyRequests: number } {
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const currentMonthlyRequests = getMonthlyRequestsUsed(params.state, nowIso);
+  const reserve = params.estimatedInitialDiscoveryRequests ?? 3;
+
+  if (!isValidNonNegativeFinite(reserve)) {
+    return {
+      allowed: false,
+      reasonCode: 'INVALID_COST_ESTIMATE',
+      reasonMessage: 'Pre-network gate rejected invalid initial request reserve estimate.',
+      currentMonthlyRequests,
+    };
+  }
+
+  if (currentMonthlyRequests + reserve > params.config.maxMonthlyRequests) {
+    return {
+      allowed: false,
+      reasonCode: 'PRE_NETWORK_REQUEST_BUDGET_EXHAUSTED',
+      reasonMessage: `Pre-network gate blocked execution: monthly requests (${currentMonthlyRequests} + ${reserve}) exceed ceiling (${params.config.maxMonthlyRequests}).`,
+      currentMonthlyRequests,
+    };
+  }
+
+  return { allowed: true, currentMonthlyRequests };
+}
+
 export function evaluateCostPreflight(params: {
   config: BackupConfig;
   state: ExtendedBackupOperationalState;
@@ -36,29 +71,34 @@ export function evaluateCostPreflight(params: {
 }): PreflightDecision {
   const { config, state, currentVaultBytes, estimate } = params;
   const nowIso = params.nowIso ?? new Date().toISOString();
+  const currentMonthlyRequests = getMonthlyRequestsUsed(state, nowIso);
 
-  if (!Number.isFinite(currentVaultBytes) || currentVaultBytes < 0) {
+  if (
+    !isValidNonNegativeFinite(currentVaultBytes) ||
+    !isValidNonNegativeFinite(estimate.estimatedNewUploadBytes) ||
+    !isValidNonNegativeFinite(estimate.estimatedObjectCount) ||
+    !isValidNonNegativeFinite(estimate.estimatedApiRequests)
+  ) {
     return {
       allowed: false,
-      reasonCode: 'PREFLIGHT_UNAVAILABLE_USAGE',
-      reasonMessage: 'Fail closed: current vault storage usage is unavailable.',
-      currentStorageBytes: -1,
+      reasonCode: 'INVALID_COST_ESTIMATE',
+      reasonMessage: 'Fail closed: numeric storage or request estimate is NaN, negative, or non-finite.',
+      currentStorageBytes: Number.isFinite(currentVaultBytes) ? currentVaultBytes : -1,
       projectedStorageBytes: -1,
       maxStorageBytes: config.maxStorageBytes,
       storageUtilizationRatio: 1,
       warning70Triggered: true,
       critical90Triggered: true,
-      currentMonthlyRequests: 0,
-      projectedMonthlyRequests: 0,
+      currentMonthlyRequests,
+      projectedMonthlyRequests: currentMonthlyRequests,
       maxMonthlyRequests: config.maxMonthlyRequests,
-      estimatedRunBytes: estimate.estimatedNewUploadBytes,
+      estimatedRunBytes: Number.isFinite(estimate.estimatedNewUploadBytes) ? estimate.estimatedNewUploadBytes : -1,
       maxRunBytes: config.maxRunBytes,
-      estimatedObjectCount: estimate.estimatedObjectCount,
+      estimatedObjectCount: Number.isFinite(estimate.estimatedObjectCount) ? estimate.estimatedObjectCount : -1,
       maxObjectsPerRun: config.maxObjectsPerRun,
     };
   }
 
-  const currentMonthlyRequests = getMonthlyRequestsUsed(state, nowIso);
   // Conservative headroom: +15% overlap buffer on bytes & +25% + 5 retry buffer on requests
   const projectedStorageBytes =
     currentVaultBytes + Math.ceil(estimate.estimatedNewUploadBytes * 1.15);

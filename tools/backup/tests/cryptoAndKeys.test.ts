@@ -12,7 +12,7 @@ import {
   loadOrCreateFileKeyManager,
 } from '../src/keyManager';
 import { ManifestAuthError, signManifestDocument, verifyManifestSignature } from '../src/manifest';
-import { PathSafetyError, zeroAndRemoveDir } from '../src/pathSafety';
+import { createPrivateStagingDir, PathSafetyError, zeroAndRemoveDir } from '../src/pathSafety';
 import type { BackupManifest } from '../src/types';
 
 describe('AES-256-GCM Encryption, Chunk Ordering & Key Rotation', () => {
@@ -176,7 +176,7 @@ describe('AES-256-GCM Encryption, Chunk Ordering & Key Rotation', () => {
   });
 
   test('supports file keystore rotation while retaining older key decryption & rejecting shared vault custody', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-km-test-'));
+    const tmp = createPrivateStagingDir('suvra-km-test-');
     try {
       const vaultDir = path.join(tmp, 'vault');
       const keystoreInVault = path.join(vaultDir, 'keys.json');

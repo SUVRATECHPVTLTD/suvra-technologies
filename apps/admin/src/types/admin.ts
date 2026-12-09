@@ -75,6 +75,15 @@ export interface SecurityContextData {
     assistantMaxConcurrentAi: number;
     enquiryRetentionDays: number | null;
   };
+  backupReadiness?: {
+    statusSource: 'unconfigured_isolated_runner';
+    configured: boolean;
+    remoteBackupEnabled: boolean;
+    scheduleEnabled: boolean;
+    retentionEnabled: boolean;
+    operatorMode: 'isolated_cli_only';
+    note: string;
+  };
 }
 
 export interface StorageBucketCounter {

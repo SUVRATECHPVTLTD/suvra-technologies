@@ -3,11 +3,13 @@ import { evaluateCostPreflight } from './costPreflight';
 import { createInMemoryKeyManager, loadOrCreateFileKeyManager, type KeyManager } from './keyManager';
 import { createSanitizedLogger } from './logger';
 import { runBackupPipeline } from './orchestrator';
+import { readFileNoFollow } from './pathSafety';
 import { restoreBackupToIsolatedTarget } from './restore';
 import { buildRetentionPlan, executeRetentionPrune } from './retention';
-import { loadOperationalState, recordMonthlyRequests, saveOperationalState } from './state';
+import { loadOperationalState } from './state';
 import { generateOperationalStatus, renderOperationalReportMarkdown } from './status';
 import { createLocalVaultDestination } from './storageLocal';
+import type { SignedSecurityReconciliationLedger } from './types';
 import { verifyBackupArtifactSet } from './verify';
 
 interface ParsedArgs {
@@ -103,6 +105,8 @@ async function main() {
           maxMonthlyRequests: config.maxMonthlyRequests,
           maxRunBytes: config.maxRunBytes,
           maxObjectsPerRun: config.maxObjectsPerRun,
+          requestTimeoutMs: config.requestTimeoutMs,
+          runTimeoutMs: config.runTimeoutMs,
         };
         process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         break;
@@ -160,6 +164,7 @@ async function main() {
           reusedCiphertextBytes: r.reusedCiphertextBytes,
           lastVerifiedAt: r.lastVerifiedAt ?? null,
           lastRestoreTestedAt: r.lastRestoreTestedAt ?? null,
+          restoreProductionActivationAllowed: r.restoreProductionActivationAllowed ?? false,
         }));
         process.stdout.write(`${JSON.stringify({ count: items.length, recoveryPoints: items }, null, 2)}\n`);
         break;
@@ -192,6 +197,15 @@ async function main() {
         }
         const km = resolveKeyManager(config.keystorePath, config.localVaultDir, config.encryptionKeyId, false);
         const confirm = flags['confirm-isolated-restore'] === true;
+        const ledgerPath = getStringFlag(flags, 'reconciliation-ledger');
+        let reconciliationLedger: SignedSecurityReconciliationLedger | undefined;
+        if (ledgerPath) {
+          reconciliationLedger = JSON.parse(
+            readFileNoFollow(ledgerPath, 2 * 1024 * 1024).toString('utf8')
+          ) as SignedSecurityReconciliationLedger;
+        }
+        const productionReauth = flags['production-reauth'] === true;
+
         const result = await restoreBackupToIsolatedTarget({
           config,
           keyManager: km,
@@ -200,6 +214,8 @@ async function main() {
           targetDir: target,
           confirmIsolatedRestore: confirm,
           reconcile: flags['no-reconcile'] === true ? false : true,
+          ...(reconciliationLedger ? { reconciliationLedger } : {}),
+          productionReauth,
         });
         process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         break;
@@ -210,6 +226,8 @@ async function main() {
         const nowUtc = getStringFlag(flags, 'now');
         const plan = buildRetentionPlan({
           runs: state.runs,
+          legalHoldBackupIds: state.legalHoldBackupIds,
+          incidentHoldBackupIds: state.incidentHoldBackupIds,
           ...(nowUtc ? { nowUtc } : {}),
         });
         process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
@@ -219,19 +237,19 @@ async function main() {
       case 'prune': {
         const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
         const dest = createLocalVaultDestination(config.localVaultDir);
+        const km = resolveKeyManager(config.keystorePath, config.localVaultDir, config.encryptionKeyId, false);
         const execute = flags.execute === true && flags['dry-run'] !== true;
         const nowUtc = getStringFlag(flags, 'now');
+        const expectedDigest = getStringFlag(flags, 'plan-digest');
         const result = await executeRetentionPrune({
           config,
           state,
           destination: dest,
+          keyManager: km,
           dryRun: !execute,
+          ...(expectedDigest ? { expectedPlanDigestSha256: expectedDigest } : {}),
           ...(nowUtc ? { nowUtc } : {}),
         });
-        if (result.executed) {
-          recordMonthlyRequests(state, result.requestsUsed);
-          saveOperationalState(config.stateDir, state);
-        }
         process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
         break;
       }

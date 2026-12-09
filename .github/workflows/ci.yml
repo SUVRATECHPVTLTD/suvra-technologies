@@ -222,7 +222,7 @@ jobs:
           rm -rf workers/suvra-api/dist-check workers/suvra-api/dist-check-staging workers/suvra-api/dist-check-prod
 
   verify-backups:
-    name: Backup Tooling Typecheck, Crypto/Simulation Tests & 30-Scenario E2E
+    name: Backup Tooling Typecheck, R2 Security Hardening & 34-Scenario E2E
     runs-on: ubuntu-latest
 
     steps:
@@ -261,12 +261,12 @@ jobs:
       - name: Backup TypeScript typecheck
         run: bun x tsc -p tools/backup/tsconfig.json --noEmit
 
-      - name: Backup unit, integration & HTTP protocol simulation tests
+      - name: Backup unit, integration, R2 26-control security & HTTP protocol simulation tests
         run: bun test tools/backup/tests
 
       - name: Validate sanitized default backup configuration via CLI
         run: bun run tools/backup/src/cli.ts validate-config --json
 
-      - name: Execute 30-scenario B09 isolated E2E verification suite
+      - name: Execute 34-scenario B09-R2 isolated E2E verification suite (including isolated Worker recovery)
         run: node scripts/verify-b09-e2e.mjs
 

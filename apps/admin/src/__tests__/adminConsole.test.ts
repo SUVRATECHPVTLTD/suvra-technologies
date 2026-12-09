@@ -88,5 +88,10 @@ describe('Suvra Admin Console formatting & safety utilities', () => {
       expect(content).not.toMatch(/dangerouslySetInnerHTML/);
       expect(content).not.toMatch(/TURNSTILE_SECRET_KEY|MEDIA_SIGNING_SECRET|CLOUDFLARE_ACCESS_AUD/);
     }
+
+    const secPage = fs.readFileSync(path.join(srcRoot, 'pages/SecurityAndSettingsPage.tsx'), 'utf8');
+    expect(secPage).toContain("can('security:inspect')");
+    expect(secPage).toContain('Backup & Disaster Recovery Readiness (Owner Read-Only)');
+    expect(secPage).not.toMatch(/executeRestore|downloadBackup|confirmIsolatedRestore/i);
   });
 });

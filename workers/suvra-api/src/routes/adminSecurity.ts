@@ -119,6 +119,15 @@ export function createAdminSecurityRoutes(deps: AdminSecurityRoutesDeps): Hono<A
               assistantMaxConcurrentAi: config.assistantMaxConcurrentAi,
               enquiryRetentionDays: config.enquiryRetentionDays ?? null,
             },
+            backupReadiness: {
+              statusSource: 'unconfigured_isolated_runner',
+              configured: false,
+              remoteBackupEnabled: false,
+              scheduleEnabled: false,
+              retentionEnabled: false,
+              operatorMode: 'isolated_cli_only',
+              note: 'Encrypted backups execute via the isolated operator runner; no live vault status feed is connected to Worker runtime.',
+            },
           },
         },
         200
