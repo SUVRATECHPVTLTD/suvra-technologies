@@ -17,7 +17,11 @@ import {
   sha256FileStreaming,
   sha256Hex,
 } from '../src/crypto';
-import { createInMemoryKeyManager, generateRandomAes256KeyBase64 } from '../src/keyManager';
+import {
+  createInMemoryAuthorizationAuthority,
+  createInMemoryKeyManager,
+  generateRandomAes256KeyBase64,
+} from '../src/keyManager';
 import { acquireExclusiveLock, BackupLockError } from '../src/locking';
 import { createSanitizedLogger } from '../src/logger';
 import { computeManifestSha256, signManifestDocument } from '../src/manifest';
@@ -312,19 +316,36 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
       assert.equal(activeWithoutLedger.c, 0);
       dbNoLedger.close();
 
-      // Tests #1 & #2: Verified signed reconciliation ledger deactivates post-snapshot admin, revokes post-snapshot client auth (+ AI KB), reauthorizes ONLY explicit owner, & erases DPDP except legal_hold=1
+      // Tests #1 & #2: Verified signed reconciliation ledger deactivates post-snapshot admin, revokes post-snapshot client auth (+ AI KB), reauthorizes ONLY explicit active owner, & erases DPDP except legal_hold=1
+      const authAuthority = createInMemoryAuthorizationAuthority();
+      const bkpRunRecord = loadOperationalState(stateDir).runs.find((r) => r.backupId === bkp.run.backupId)!;
+      const manifestSha = bkpRunRecord.verifiedManifestSha256!;
+      const ledgerNow = '2026-12-08T02:10:00.000Z';
+      const ledgerExpires = '2026-12-08T06:10:00.000Z';
       const ledger: SecurityReconciliationLedger = {
-        ledgerFormatVersion: '1.0.0',
+        ledgerFormatVersion: '2.0.0',
         ledgerId: 'ledger-20261209-01',
+        ledgerRevision: 1,
+        issuedAtUtc: ledgerNow,
+        expiresAtUtc: ledgerExpires,
         generatedAtUtc: now,
         sourceEnvironment: 'local',
+        targetEnvironment: 'local',
+        targetBackupId: bkp.run.backupId,
+        targetManifestSha256: manifestSha,
         deactivatedAdminIds: ['adm-editor-live-at-snap'],
         deactivatedAdminEmails: ['old-owner@suvra.example'],
+        approvedOwnerIdentities: [
+          { id: 'adm-owner', email: 'owner@suvra.example', role: 'owner', status: 'active' },
+        ],
         explicitOwnerReauthorizedAdminIds: ['adm-owner', 'adm-editor-live-at-snap'], // deactivatedAdminIds MUST override reauth list!
         revokedClientAuthorizationIds: ['ca-post-rev'],
         erasedEnquiryIds: ['enq-erase', 'enq-legal-hold'],
       };
-      const signedLedger = signSecurityReconciliationLedger(ledger, km.getActiveKey());
+      const signedLedger = signSecurityReconciliationLedger(
+        ledger,
+        authAuthority.getActiveSigningKey('local')
+      );
 
       // Tamper check on signed ledger rejects immediately
       const badLedger = JSON.parse(JSON.stringify(signedLedger)) as typeof signedLedger;
@@ -339,6 +360,8 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
             targetDir: path.join(tmp, 'restore-bad-ledger'),
             confirmIsolatedRestore: true,
             reconciliationLedger: badLedger,
+            authorizationAuthority: authAuthority,
+            nowUtc: ledgerNow,
           }),
         SecurityReconciliationError
       );
@@ -352,7 +375,9 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
         targetDir: targetWithLedger,
         confirmIsolatedRestore: true,
         reconciliationLedger: signedLedger,
+        authorizationAuthority: authAuthority,
         productionReauth: true,
+        nowUtc: ledgerNow,
       });
       assert.equal(resWithLedger.productionActivationAllowed, true);
       assert.equal(resWithLedger.activationBlockedReason, null);
@@ -1129,19 +1154,31 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
       });
 
       // Restore with signed reconciliation ledger (owner active, post-revoked admin & client auth disabled)
+      const authAuthority = createInMemoryAuthorizationAuthority();
+      const bkpManifestSha = loadOperationalState(stateDir).runs.find((r) => r.backupId === bkp.run.backupId)!.verifiedManifestSha256!;
+      const ledgerNow = '2026-12-08T04:10:00.000Z';
       const signedLedger = signSecurityReconciliationLedger(
         {
-          ledgerFormatVersion: '1.0.0',
+          ledgerFormatVersion: '2.0.0',
           ledgerId: 'ledger-app-recovery-1',
+          ledgerRevision: 1,
+          issuedAtUtc: ledgerNow,
+          expiresAtUtc: '2026-12-08T08:10:00.000Z',
           generatedAtUtc: now,
           sourceEnvironment: 'local',
+          targetEnvironment: 'local',
+          targetBackupId: bkp.run.backupId,
+          targetManifestSha256: bkpManifestSha,
           deactivatedAdminIds: ['adm-editor-live-at-snap'],
           deactivatedAdminEmails: [],
+          approvedOwnerIdentities: [
+            { id: 'adm-owner', email: 'owner@suvra.example', role: 'owner', status: 'active' },
+          ],
           explicitOwnerReauthorizedAdminIds: ['adm-owner'],
           revokedClientAuthorizationIds: ['ca-post-rev'],
           erasedEnquiryIds: ['enq-erase'],
         },
-        km.getActiveKey()
+        authAuthority.getActiveSigningKey('local')
       );
 
       const restoreTarget = path.join(tmp, 'isolated-app-restore');
@@ -1153,7 +1190,9 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
         targetDir: restoreTarget,
         confirmIsolatedRestore: true,
         reconciliationLedger: signedLedger,
+        authorizationAuthority: authAuthority,
         productionReauth: true,
+        nowUtc: ledgerNow,
       });
 
       // Test #26: Mount the REAL Worker Hono application against restored D1 SQLite & restored R2 directories

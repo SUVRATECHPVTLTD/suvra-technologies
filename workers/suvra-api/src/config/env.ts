@@ -45,7 +45,7 @@ const DEFAULT_ASSISTANT_MAX_CONTEXT_TURNS = 4;
 const RawEnvSchema = z.object({
   APP_ENV: z.enum(['local', 'staging', 'production']).default('local'),
   APP_NAME: z.string().trim().min(1).max(64).default('suvra-api'),
-  APP_VERSION: z.string().trim().min(1).max(40).default('0.7.0-b07'),
+  APP_VERSION: z.string().trim().min(1).max(40).default('0.10.0-b10'),
   ALLOWED_ORIGINS: z.string().optional(),
   ADMIN_ALLOWED_ORIGINS: z.string().optional(),
   ENABLE_ASSISTANT_AI: z.enum(['true', 'false']).default('false'),

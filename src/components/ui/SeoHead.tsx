@@ -39,8 +39,12 @@ export function SeoHead({
       ? title
       : `${title} — ${SITE_CONFIG.companyName}`;
 
+    const normalizedPath =
+      pathname === '/' ? '/' : pathname.replace(/\/+$/, '') || '/';
     const origin = resolveSiteOrigin();
-    const canonicalUrl = origin ? `${origin}${pathname}` : '';
+    const canIndex = !noIndex && isProductionIndexingAllowed(origin);
+    const canonicalUrl =
+      SITE_CONFIG.siteUrl && canIndex ? `${SITE_CONFIG.siteUrl}${normalizedPath}` : '';
     const ogImageUrl = origin ? `${origin}${BRAND_ASSETS.ogImage}` : BRAND_ASSETS.ogImage;
     const siteIconUrl = origin ? `${origin}${BRAND_ASSETS.siteIcon512}` : BRAND_ASSETS.siteIcon512;
 
@@ -54,7 +58,6 @@ export function SeoHead({
     upsertMeta('name', 'twitter:description', description);
     upsertMeta('name', 'twitter:image', ogImageUrl);
 
-    const canIndex = !noIndex && isProductionIndexingAllowed(origin);
     upsertMeta('name', 'robots', canIndex ? 'index, follow' : 'noindex, nofollow');
 
     if (SITE_CONFIG.googleSiteVerification) {

@@ -234,13 +234,14 @@ async function run() {
 
     adminPreviewProc = spawn(
       'bun',
-      ['x', '--cwd', 'apps/admin', 'vite', 'preview', '--port', '4174', '--strictPort', '--host', '127.0.0.1'],
+      ['x', '--cwd', 'apps/admin', 'vite', 'preview', '--mode', 'e2e', '--port', '4174', '--strictPort', '--host', '127.0.0.1'],
       {
         stdio: 'ignore',
         detached: true,
         env: {
           ...process.env,
           VITE_API_PROXY_TARGET: B08_WORKER_URL,
+          VITE_ADMIN_BUILD_PROFILE: 'e2e',
           VITE_ADMIN_OUT_DIR: '../../dist-admin-e2e',
         },
       }

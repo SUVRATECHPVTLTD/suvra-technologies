@@ -812,23 +812,42 @@ async function main() {
 
     // Scenario 29: Signed reconciliation ledger + --production-reauth CLI gate (blocks missing ledger; unlocks authorized recovery)
     const ledgerPath = path.join(workDir, 'signed-reconciliation-ledger.json');
+    const authKeyFile = path.join(keyDir, 'reconcile-auth.keystore.json');
     runBunInline(
       `
       import fs from 'node:fs';
-      import { loadOrCreateFileKeyManager } from './tools/backup/src/keyManager.ts';
+      import { loadOrCreateAuthorizationKeystore } from './tools/backup/src/keyManager.ts';
       import { signSecurityReconciliationLedger } from './tools/backup/src/reconcile.ts';
-      const km = loadOrCreateFileKeyManager(${JSON.stringify(keyFile)}, { createIfMissing: false });
+      import { loadOperationalState } from './tools/backup/src/state.ts';
+      const auth = loadOrCreateAuthorizationKeystore(${JSON.stringify(authKeyFile)}, {
+        createIfMissing: true,
+        environment: 'local',
+        vaultDirForCustodyCheck: ${JSON.stringify(vaultDir)},
+        backupKeystorePathForCustodyCheck: ${JSON.stringify(keyFile)},
+      });
+      const st = loadOperationalState(${JSON.stringify(stateDir)});
+      const run = st.runs.find((r) => r.backupId === ${JSON.stringify(bkp1.run.backupId)});
+      const issuedAt = new Date(Date.now() - 1000).toISOString();
+      const expiresAt = new Date(Date.now() + 3600_000).toISOString();
       const signed = signSecurityReconciliationLedger({
-        ledgerFormatVersion: '1.0.0',
+        ledgerFormatVersion: '2.0.0',
         ledgerId: 'b09-e2e-ledger-01',
-        generatedAtUtc: '2026-12-08T05:00:00.000Z',
+        ledgerRevision: 1,
+        issuedAtUtc: issuedAt,
+        expiresAtUtc: expiresAt,
         sourceEnvironment: 'local',
+        targetEnvironment: 'local',
+        targetBackupId: ${JSON.stringify(bkp1.run.backupId)},
+        targetManifestSha256: run.verifiedManifestSha256,
         deactivatedAdminIds: ['adm-b09-revoked'],
         deactivatedAdminEmails: ['revoked-admin@suvra.example'],
+        approvedOwnerIdentities: [
+          { id: 'adm-b09-owner', email: 'owner@suvra.example', role: 'owner', status: 'active' },
+        ],
         explicitOwnerReauthorizedAdminIds: ['adm-b09-owner'],
         revokedClientAuthorizationIds: ['ca-b09-revoked'],
         erasedEnquiryIds: ['enq-b09-dpdp'],
-      }, km.getActiveKey());
+      }, auth.getActiveSigningKey('local'));
       fs.writeFileSync(${JSON.stringify(ledgerPath)}, JSON.stringify(signed, null, 2), { mode: 0o600 });
     `,
       baseEnv
@@ -856,6 +875,8 @@ async function main() {
           '--confirm-isolated-restore',
           '--reconciliation-ledger',
           ledgerPath,
+          '--auth-key-file',
+          authKeyFile,
           '--production-reauth',
           '--json',
         ],

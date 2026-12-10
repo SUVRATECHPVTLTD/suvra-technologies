@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { emitSanitizedAlert } from './alerting';
+import { checkPreNetworkBudgetGate, validateRemoteProviderAuthorization } from './costPreflight';
 import { decryptArtifact, decryptFileStreaming, sha256Hex } from './crypto';
 import { inspectSqliteSnapshotDatabase } from './d1Snapshot';
-import type { KeyManager } from './keyManager';
+import type { AuthorizationAuthority, KeyManager } from './keyManager';
 import { acquireExclusiveLock, type AcquiredLock } from './locking';
 import type { BackupLogger } from './logger';
 import { computeManifestSha256, verifyManifestSignature, type EncryptedInventoryPayload } from './manifest';
@@ -20,10 +21,24 @@ import {
   runPostRestoreSecurityReconciliation,
   type PostRestoreReconciliationReport,
 } from './reconcile';
-import { loadOperationalState, recordMonthlyRequests, saveOperationalState, upsertRunRecord } from './state';
+import {
+  loadOperationalState,
+  recordConsumedReconciliationLedger,
+  recordMonthlyRequests,
+  saveOperationalState,
+  upsertRunRecord,
+} from './state';
 import { createLocalVaultDestination, type BackupStorageDestination } from './storageLocal';
 import { createOciObjectStorageDestination } from './storageOci';
-import type { BackupConfig, SignedManifestDocument, SignedSecurityReconciliationLedger } from './types';
+import type {
+  BackupConfig,
+  RemoteProviderUsageEvidence,
+  RestoreAssuranceEvidence,
+  RuntimeEnvironment,
+  SignedManifestDocument,
+  SignedSecurityReconciliationLedger,
+  TrustedAdminRosterEntry,
+} from './types';
 
 export class BackupRestoreError extends Error {
   readonly code: string;
@@ -43,6 +58,12 @@ export interface RestoreBackupOptions {
   confirmIsolatedRestore: boolean;
   reconcile?: boolean;
   reconciliationLedger?: SignedSecurityReconciliationLedger;
+  authorizationAuthority?: AuthorizationAuthority;
+  targetEnvironment?: RuntimeEnvironment;
+  expectedSourceEnvironment?: RuntimeEnvironment;
+  trustedCurrentAdminRoster?: TrustedAdminRosterEntry[];
+  remoteProviderUsageEvidence?: RemoteProviderUsageEvidence;
+  requireProviderEvidence?: boolean;
   productionReauth?: boolean;
   erasedEnquiryIds?: string[];
   repoRoot?: string;
@@ -54,6 +75,8 @@ export interface RestoreBackupOptions {
 
 export interface RestoreBackupResult {
   backupId: string;
+  restoreRunId: string;
+  restoreReconciled: boolean;
   manifestSha256: string;
   targetDir: string;
   restoredSqlitePath: string;
@@ -67,6 +90,7 @@ export interface RestoreBackupResult {
   productionActivationAllowed: boolean;
   activationBlockedReason: string | null;
   reconciliationReport: PostRestoreReconciliationReport | null;
+  evidence: RestoreAssuranceEvidence;
   verificationReceiptPath: string;
   elapsedMs: number;
 }
@@ -102,6 +126,8 @@ export async function restoreBackupToIsolatedTarget(
 ): Promise<RestoreBackupResult> {
   const startedMs = Date.now();
   const { config, keyManager, logger, backupId } = options;
+  const restoreRunId = `rst-${crypto.randomUUID().slice(0, 12)}`;
+  const nowIso = options.nowUtc ?? new Date().toISOString();
 
   if (!options.confirmIsolatedRestore) {
     throw new BackupRestoreError(
@@ -138,9 +164,32 @@ export async function restoreBackupToIsolatedTarget(
   let requestsUsed = 0;
 
   try {
+    const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
+
+    // Pre-network budget & remote provider authorization gate BEFORE any destination I/O
+    const preNetGate = checkPreNetworkBudgetGate({
+      config,
+      state,
+      estimatedInitialDiscoveryRequests: 3,
+      ...(options.remoteProviderUsageEvidence
+        ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
+        : {}),
+      ...(options.requireProviderEvidence !== undefined
+        ? { requireProviderEvidence: options.requireProviderEvidence }
+        : {}),
+      operation: 'restore',
+      nowIso,
+    });
+    if (!preNetGate.allowed) {
+      throw new BackupRestoreError(
+        preNetGate.reasonCode ?? 'PRE_NETWORK_REQUEST_BUDGET_EXHAUSTED',
+        preNetGate.reasonMessage ?? 'Restore blocked by pre-network budget/provider gate.'
+      );
+    }
+
     writeFileExclusiveOrAtomic(
       inProgressMarkerPath,
-      JSON.stringify({ backupId, startedAtUtc: new Date().toISOString(), status: 'in_progress' }),
+      JSON.stringify({ backupId, restoreRunId, startedAtUtc: nowIso, status: 'in_progress' }),
       0o600
     );
 
@@ -150,7 +199,6 @@ export async function restoreBackupToIsolatedTarget(
         ? createOciObjectStorageDestination({ config, logger })
         : createLocalVaultDestination(config.localVaultDir));
 
-    const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
     stagingDir = createPrivateStagingDir('suvra-b09-restore-');
 
     // Fetch & authenticate manifest
@@ -160,6 +208,28 @@ export async function restoreBackupToIsolatedTarget(
     const signedDoc = JSON.parse(mRes.data.toString('utf8')) as SignedManifestDocument;
     const manifest = verifyManifestSignature(signedDoc, (kId) => keyManager.getKeyById(kId));
     const manifestSha256 = computeManifestSha256(signedDoc);
+
+    const estimatedDownloadRequests = 3 + manifest.r2.vaultArtifactIndex.length;
+    const providerAuth = validateRemoteProviderAuthorization({
+      config,
+      state,
+      projectedRunBytes: 0,
+      projectedRunRequests: requestsUsed + estimatedDownloadRequests,
+      ...(options.remoteProviderUsageEvidence
+        ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
+        : {}),
+      ...(options.requireProviderEvidence !== undefined
+        ? { requireProviderEvidence: options.requireProviderEvidence }
+        : {}),
+      operation: 'restore',
+      nowIso,
+    });
+    if (!providerAuth.allowed) {
+      throw new BackupRestoreError(
+        providerAuth.reasonCode ?? 'REMOTE_AUTHORIZATION_FAILED',
+        providerAuth.reasonMessage ?? 'Remote restore authorization check failed.'
+      );
+    }
 
     // Fetch & stream-decrypt D1 snapshot
     const d1Ref = manifest.d1.encryptedSnapshot;
@@ -324,18 +394,51 @@ export async function restoreBackupToIsolatedTarget(
       }
     }
 
+    const restoreReconciled = options.reconcile !== false;
+    const defaultEnv: RuntimeEnvironment = config.mode === 'remote' ? 'production' : 'local';
+    const targetEnvironment: RuntimeEnvironment = options.targetEnvironment ?? defaultEnv;
+    const expectedSourceEnvironment: RuntimeEnvironment =
+      options.expectedSourceEnvironment ?? (manifest.mode === 'remote' ? 'production' : 'local');
+
     // Fail-closed Post-Restore Security Reconciliation
-    const reconciliationReport =
-      options.reconcile === false
-        ? null
-        : runPostRestoreSecurityReconciliation({
-            restoredSqlitePath,
-            ...(options.reconciliationLedger ? { reconciliationLedger: options.reconciliationLedger } : {}),
-            resolveKey: (kId) => keyManager.getKeyById(kId),
-            ...(options.productionReauth !== undefined ? { productionReauth: options.productionReauth } : {}),
-            ...(options.erasedEnquiryIds ? { erasedEnquiryIds: options.erasedEnquiryIds } : {}),
-            ...(options.nowUtc ? { nowUtc: options.nowUtc } : {}),
-          });
+    const reconciliationReport = !restoreReconciled
+      ? null
+      : runPostRestoreSecurityReconciliation({
+          restoredSqlitePath,
+          ...(options.reconciliationLedger ? { reconciliationLedger: options.reconciliationLedger } : {}),
+          ...(options.authorizationAuthority
+            ? {
+                resolveAuthKey: (kId: string, expectedEnv: RuntimeEnvironment) =>
+                  options.authorizationAuthority!.verifyAuthorityKey(kId, expectedEnv),
+              }
+            : {}),
+          expectedSourceEnvironment,
+          expectedTargetEnvironment: targetEnvironment,
+          expectedBackupId: backupId,
+          expectedManifestSha256: manifestSha256,
+          ...(state.reconciliationSecurity ? { antiRollbackState: state.reconciliationSecurity } : {}),
+          ...(options.trustedCurrentAdminRoster
+            ? { trustedCurrentAdminRoster: options.trustedCurrentAdminRoster }
+            : {}),
+          ...(options.productionReauth !== undefined ? { productionReauth: options.productionReauth } : {}),
+          ...(options.erasedEnquiryIds ? { erasedEnquiryIds: options.erasedEnquiryIds } : {}),
+          nowUtc: nowIso,
+        });
+
+    if (
+      reconciliationReport?.currentLedgerVerified &&
+      reconciliationReport.currentLedgerId &&
+      reconciliationReport.ledgerRevision
+    ) {
+      recordConsumedReconciliationLedger({
+        state,
+        environment: targetEnvironment,
+        ledgerId: reconciliationReport.currentLedgerId,
+        ledgerRevision: reconciliationReport.ledgerRevision,
+        backupId,
+        consumedAtUtc: nowIso,
+      });
+    }
 
     const productionActivationAllowed = reconciliationReport?.productionActivationAllowed ?? false;
     const activationBlockedReason = reconciliationReport
@@ -347,12 +450,37 @@ export async function restoreBackupToIsolatedTarget(
       fs.unlinkSync(inProgressMarkerPath);
     }
 
+    const run = state.runs.find((r) => r.backupId === backupId);
+    const verifiedSameManifest =
+      Boolean(run) &&
+      run!.state === 'verified' &&
+      Boolean(run!.lastVerifiedAt) &&
+      run!.verifiedManifestSha256 === manifestSha256;
+
+    const evidence: RestoreAssuranceEvidence = {
+      artifactIntegrityVerified: verifiedSameManifest,
+      ...(run?.lastVerifiedAt ? { artifactIntegrityVerifiedAt: run.lastVerifiedAt } : {}),
+      ...(run?.verifiedManifestSha256 ? { artifactIntegrityManifestSha256: run.verifiedManifestSha256 } : {}),
+      isolatedRestoreVerified: true,
+      isolatedRestoreVerifiedAt: nowIso,
+      isolatedRestoreManifestSha256: manifestSha256,
+      isolatedRestoreRunId: restoreRunId,
+      reconciliationApplied: restoreReconciled,
+      ...(reconciliationReport?.currentLedgerId
+        ? { reconciliationLedgerId: reconciliationReport.currentLedgerId }
+        : {}),
+      applicationRecoveryVerified: false,
+      productionReopeningAuthorized: productionActivationAllowed,
+    };
+
     const elapsedMs = Date.now() - startedMs;
     const verificationReceiptPath = path.join(safeTargetDir, 'restore-verification.json');
     const receipt = {
       backupId,
+      restoreRunId,
+      restoreReconciled,
       manifestSha256,
-      restoredAtUtc: options.nowUtc ?? new Date().toISOString(),
+      restoredAtUtc: nowIso,
       elapsedMs,
       schemaFingerprintMatch,
       tableCountMatch,
@@ -363,23 +491,23 @@ export async function restoreBackupToIsolatedTarget(
       restoredPublicCmsFiles,
       restoredPrivateFiles,
       isolatedWithdrawnFiles,
+      evidence,
       reconciliationReport,
     };
     writeFileExclusiveOrAtomic(verificationReceiptPath, JSON.stringify(receipt, null, 2), 0o600);
 
-    const nowIso = options.nowUtc ?? new Date().toISOString();
-    const run = state.runs.find((r) => r.backupId === backupId);
     if (run) {
       run.lastRestoreTestedAt = nowIso;
       run.restoreTestedManifestSha256 = manifestSha256;
+      run.restoreRunId = restoreRunId;
+      run.restoreReconciled = restoreReconciled;
       run.restoreProductionActivationAllowed = productionActivationAllowed;
-      const verifiedSameManifest =
-        run.state === 'verified' &&
-        Boolean(run.lastVerifiedAt) &&
-        run.verifiedManifestSha256 === manifestSha256;
-      // Forensic bypass (--no-reconcile) must never elevate assurance to fully_recoverable
+      run.evidence = evidence;
+      // Forensic bypass (--no-reconcile) MUST NEVER elevate assurance to fully_recoverable
       run.assuranceLevel =
-        options.reconcile !== false && verifiedSameManifest ? 'fully_recoverable' : 'restore_tested';
+        restoreReconciled && verifiedSameManifest && evidence.reconciliationApplied
+          ? 'fully_recoverable'
+          : 'restore_tested';
       run.updatedAt = nowIso;
       upsertRunRecord(state, { ...run });
     }
@@ -390,9 +518,10 @@ export async function restoreBackupToIsolatedTarget(
       severity: 'info',
       eventType: 'BACKUP_RESTORE_DRILL_PASSED',
       backupId,
-      message: `Isolated restore completed for ${backupId} (activationAllowed=${productionActivationAllowed}, reason=${activationBlockedReason ?? 'approved'}).`,
+      message: `Isolated restore completed for ${backupId} (reconciled=${restoreReconciled}, activationAllowed=${productionActivationAllowed}, reason=${activationBlockedReason ?? 'approved'}).`,
       metadata: {
         elapsedMs,
+        restoreReconciled,
         restoredPublicCmsFiles,
         restoredPrivateFiles,
         isolatedWithdrawnFiles,
@@ -403,6 +532,8 @@ export async function restoreBackupToIsolatedTarget(
 
     logger.info('BACKUP_RESTORE_COMPLETED', {
       backupId,
+      restoreRunId,
+      restoreReconciled,
       elapsedMs,
       restoredPublicCmsFiles,
       restoredPrivateFiles,
@@ -412,6 +543,8 @@ export async function restoreBackupToIsolatedTarget(
 
     return {
       backupId,
+      restoreRunId,
+      restoreReconciled,
       manifestSha256,
       targetDir: safeTargetDir,
       restoredSqlitePath,
@@ -425,6 +558,7 @@ export async function restoreBackupToIsolatedTarget(
       productionActivationAllowed,
       activationBlockedReason,
       reconciliationReport,
+      evidence,
       verificationReceiptPath,
       elapsedMs,
     };

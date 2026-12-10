@@ -13,6 +13,8 @@ import type {
   BackupOperationalState,
   BackupRunRecord,
   BackupRunState,
+  ReconciliationAntiRollbackState,
+  RuntimeEnvironment,
   SanitizedAlertEvent,
 } from './types';
 
@@ -42,6 +44,7 @@ export interface ExtendedBackupOperationalState extends BackupOperationalState {
   simulatedRequestsByMonth?: Record<string, number>;
   legalHoldBackupIds?: string[];
   incidentHoldBackupIds?: string[];
+  reconciliationSecurity?: ReconciliationAntiRollbackState;
 }
 
 const VALID_STATE_TRANSITIONS: Record<BackupRunState, ReadonlyArray<BackupRunState>> = {
@@ -72,6 +75,13 @@ export function getStateFilePath(stateDir: string): string {
   return path.join(path.resolve(stateDir), 'backup-state.json');
 }
 
+function defaultReconciliationSecurity(): ReconciliationAntiRollbackState {
+  return {
+    highestAcceptedRevisionByEnv: {},
+    consumedProductionLedgerIds: {},
+  };
+}
+
 export function loadOperationalState(
   stateDir: string,
   options?: { failOnCorrupt?: boolean }
@@ -88,6 +98,7 @@ export function loadOperationalState(
       simulatedRequestsByMonth: {},
       legalHoldBackupIds: [],
       incidentHoldBackupIds: [],
+      reconciliationSecurity: defaultReconciliationSecurity(),
       runs: [],
       alerts: [],
       dedupeIndex: {},
@@ -116,11 +127,24 @@ export function loadOperationalState(
     throw new OperationalStateError('INVALID_OPERATIONAL_STATE', 'Backup state file schema invalid.');
   }
 
+  const rawRec = parsed.reconciliationSecurity;
+  const reconciliationSecurity: ReconciliationAntiRollbackState = {
+    highestAcceptedRevisionByEnv:
+      rawRec && typeof rawRec.highestAcceptedRevisionByEnv === 'object' && rawRec.highestAcceptedRevisionByEnv !== null
+        ? { ...rawRec.highestAcceptedRevisionByEnv }
+        : {},
+    consumedProductionLedgerIds:
+      rawRec && typeof rawRec.consumedProductionLedgerIds === 'object' && rawRec.consumedProductionLedgerIds !== null
+        ? { ...rawRec.consumedProductionLedgerIds }
+        : {},
+  };
+
   return {
     ...parsed,
     simulatedRequestsByMonth: parsed.simulatedRequestsByMonth ?? {},
     legalHoldBackupIds: Array.isArray(parsed.legalHoldBackupIds) ? parsed.legalHoldBackupIds : [],
     incidentHoldBackupIds: Array.isArray(parsed.incidentHoldBackupIds) ? parsed.incidentHoldBackupIds : [],
+    reconciliationSecurity,
     dedupeIndex: parsed.dedupeIndex ?? {},
   };
 }
@@ -187,6 +211,27 @@ export function appendAlertToState(
   if (state.alerts.length > 200) {
     state.alerts = state.alerts.slice(-200);
   }
+}
+
+export function recordConsumedReconciliationLedger(params: {
+  state: ExtendedBackupOperationalState;
+  environment: RuntimeEnvironment;
+  ledgerId: string;
+  ledgerRevision: number;
+  backupId: string;
+  consumedAtUtc: string;
+}): void {
+  params.state.reconciliationSecurity = params.state.reconciliationSecurity ?? defaultReconciliationSecurity();
+  const currentMax = params.state.reconciliationSecurity.highestAcceptedRevisionByEnv[params.environment] ?? 0;
+  if (params.ledgerRevision > currentMax) {
+    params.state.reconciliationSecurity.highestAcceptedRevisionByEnv[params.environment] = params.ledgerRevision;
+  }
+  params.state.reconciliationSecurity.consumedProductionLedgerIds[params.ledgerId] = {
+    consumedAtUtc: params.consumedAtUtc,
+    backupId: params.backupId,
+    environment: params.environment,
+    revision: params.ledgerRevision,
+  };
 }
 
 export function computeKeyedDedupeFingerprint(params: {

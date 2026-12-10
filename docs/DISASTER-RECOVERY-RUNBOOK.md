@@ -2,7 +2,7 @@
 
 - **Recovery Time Objective (RTO)**: `<= 4 hours`
 - **Recovery Point Objective (RPO)**: `<= 24 hours`
-- **Owner Authority**: Reopening restored bindings to production traffic requires explicit Owner (`Ravi Ranjan`) authorization via a current HMAC-signed `SignedSecurityReconciliationLedger` + `--production-reauth`. Without it, `restore` succeeds into an isolated non-serving target (`productionActivationAllowed: false`, `CURRENT_RECONCILIATION_LEDGER_UNAVAILABLE` / `OWNER_PRODUCTION_REAUTH_REQUIRED`).
+- **Owner Authority (`B10.1` Enforced)**: Reopening restored bindings to production traffic requires explicit **active Owner (`Ravi Ranjan`)** authorization via a fresh, non-expired, anti-rollback HMAC-signed `SignedSecurityReconciliationLedger` signed by a **separate authorization signing authority** (`--production-reauth`). Without it—or when `--no-reconcile` is used—`restore` stays strictly isolated or forensic-only (`productionActivationAllowed: false`, never upgradeable via later deep `verify`). See `docs/B10-OCI-BACKUP-ACTIVATION-GUIDE.md`.
 
 ---
 

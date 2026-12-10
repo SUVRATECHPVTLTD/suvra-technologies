@@ -3,7 +3,7 @@
 
 APP_ENV="local"
 APP_NAME="suvra-api"
-APP_VERSION="0.7.0-b07"
+APP_VERSION="0.10.0-b10"
 ALLOWED_ORIGINS="http://localhost:3000,http://127.0.0.1:3000"
 ADMIN_ALLOWED_ORIGINS="http://localhost:3000"
 ENABLE_ASSISTANT_AI="false"

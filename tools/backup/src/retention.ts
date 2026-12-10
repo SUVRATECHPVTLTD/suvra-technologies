@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { checkPreNetworkBudgetGate, validateRemoteProviderAuthorization } from './costPreflight';
 import { sha256Hex } from './crypto';
 import type { KeyManager } from './keyManager';
 import { acquireExclusiveLock, type AcquiredLock } from './locking';
@@ -9,7 +10,13 @@ import {
   type ExtendedBackupOperationalState,
 } from './state';
 import type { BackupStorageDestination } from './storageLocal';
-import type { BackupConfig, BackupManifest, BackupRunRecord, SignedManifestDocument } from './types';
+import type {
+  BackupConfig,
+  BackupManifest,
+  BackupRunRecord,
+  RemoteProviderUsageEvidence,
+  SignedManifestDocument,
+} from './types';
 
 export const DAILY_RETENTION_COUNT = 14;
 export const WEEKLY_RETENTION_COUNT = 4;
@@ -321,6 +328,8 @@ export async function executeRetentionPrune(params: {
   dryRun?: boolean;
   maxDeleteBatch?: number;
   expectedPlanDigestSha256?: string;
+  remoteProviderUsageEvidence?: RemoteProviderUsageEvidence;
+  requireProviderEvidence?: boolean;
   activeLock?: AcquiredLock;
   nowUtc?: string;
 }): Promise<PruneResult> {
@@ -345,6 +354,26 @@ export async function executeRetentionPrune(params: {
     throw new RetentionAuthError(
       'MISSING_KEY_MANAGER',
       'Fail-closed retention guard: authenticated pruning requires a KeyManager to verify retained manifests.'
+    );
+  }
+
+  const preNetGate = checkPreNetworkBudgetGate({
+    config: params.config,
+    state: params.state,
+    estimatedInitialDiscoveryRequests: 2 + params.state.runs.length,
+    ...(params.remoteProviderUsageEvidence
+      ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
+      : {}),
+    ...(params.requireProviderEvidence !== undefined
+      ? { requireProviderEvidence: params.requireProviderEvidence }
+      : {}),
+    operation: 'prune',
+    nowIso: nowUtc,
+  });
+  if (!preNetGate.allowed) {
+    throw new RetentionAuthError(
+      preNetGate.reasonCode ?? 'PRE_NETWORK_REQUEST_BUDGET_EXHAUSTED',
+      preNetGate.reasonMessage ?? 'Retention blocked by pre-network budget/provider gate.'
     );
   }
 
@@ -407,23 +436,28 @@ export async function executeRetentionPrune(params: {
       };
     }
 
-    // Re-validate plan & lock immediately before destructive deletions
-    activeLock?.verifyOwnership();
-    const recheckedPlan = buildRetentionPlan({
-      runs: params.state.runs,
-      legalHoldBackupIds: params.state.legalHoldBackupIds,
-      incidentHoldBackupIds: params.state.incidentHoldBackupIds,
-      authenticatedManifests,
-      nowUtc,
+    // Re-validate plan & budget headroom before destructive deletions
+    const batchKeys = plan.vaultKeysToDelete.slice(0, maxBatch);
+    const deleteGate = validateRemoteProviderAuthorization({
+      config: params.config,
+      state: params.state,
+      projectedRunBytes: 0,
+      projectedRunRequests: requestsUsed + batchKeys.length,
+      ...(params.remoteProviderUsageEvidence
+        ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
+        : {}),
+      ...(params.requireProviderEvidence !== undefined
+        ? { requireProviderEvidence: params.requireProviderEvidence }
+        : {}),
+      operation: 'prune',
+      nowIso: nowUtc,
     });
-    if (recheckedPlan.planDigestSha256 !== plan.planDigestSha256) {
+    if (!deleteGate.allowed) {
       throw new RetentionAuthError(
-        'RETENTION_STALE_PLAN',
-        'Operational state or holds changed between planning and deletion execution; aborting prune.'
+        deleteGate.reasonCode ?? 'REMOTE_AUTHORIZATION_FAILED',
+        deleteGate.reasonMessage ?? 'Retention delete batch blocked by budget/provider gate.'
       );
     }
-
-    const batchKeys = plan.vaultKeysToDelete.slice(0, maxBatch);
     const deletedKeys: string[] = [];
     const failedDeletes: Array<{ key: string; error: string }> = [];
 

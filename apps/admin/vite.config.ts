@@ -1,7 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import path from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
+import { validateAdminBuildOutDir } from './buildPathSafety.ts';
 
 export default defineConfig(({ command, mode }) => {
   const rootDir = import.meta.dirname;
@@ -13,11 +13,7 @@ export default defineConfig(({ command, mode }) => {
   const buildProfile = (env.VITE_ADMIN_BUILD_PROFILE || process.env.VITE_ADMIN_BUILD_PROFILE || '').trim();
   const localDevAuthFlag = (env.VITE_ENABLE_LOCAL_DEV_AUTH || process.env.VITE_ENABLE_LOCAL_DEV_AUTH || '').trim();
   const devAuthRequested = localDevAuthFlag === 'true';
-
-  const prodPublicDir = path.resolve(rootDir, '../../dist');
-  const prodAdminDir = path.resolve(rootDir, '../../dist-admin');
   const configuredOutDirRaw = (env.VITE_ADMIN_OUT_DIR || process.env.VITE_ADMIN_OUT_DIR || '').trim();
-  const outDir = configuredOutDirRaw ? path.resolve(rootDir, configuredOutDirRaw) : prodAdminDir;
 
   if (isBuild && !isE2eMode) {
     if (devAuthRequested) {
@@ -43,17 +39,13 @@ export default defineConfig(({ command, mode }) => {
         'SECURITY BUILD ERROR: E2E build mode requires an explicit non-production VITE_ADMIN_OUT_DIR.'
       );
     }
-    if (
-      outDir === prodPublicDir ||
-      outDir === prodAdminDir ||
-      outDir.startsWith(`${prodPublicDir}${path.sep}`) ||
-      outDir.startsWith(`${prodAdminDir}${path.sep}`)
-    ) {
-      throw new Error(
-        `SECURITY BUILD ERROR: E2E build output directory (${outDir}) must not target production dist/ or dist-admin/.`
-      );
-    }
   }
+
+  const outDir = validateAdminBuildOutDir({
+    configuredOutDirRaw,
+    adminRoot: rootDir,
+    isE2eMode,
+  });
 
   const requestedDevHost = (env.VITE_DEV_HOST || process.env.VITE_DEV_HOST || '127.0.0.1').trim() || '127.0.0.1';
   const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1']);

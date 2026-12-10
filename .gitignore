@@ -1,11 +1,15 @@
 node_modules/
 build/
 dist/
+dist-admin/
+dist-admin-e2e/
+dist-*-e2e/
 coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+!.env.*.example
 .tmp-*
 .tmp-audit/
 
@@ -14,15 +18,20 @@ coverage/
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
+!.dev.vars.*.example
 workers/**/.wrangler/
 workers/**/node_modules/
 workers/**/dist/
 workers/**/dist-check/
+workers/**/dist-check*/
 workers/**/coverage/
 *.sqlite
+*.sqlite*
 *.sqlite-wal
 *.sqlite-shm
 *.db
+*.db-wal
+*.db-shm
 *.sql.gz
 *.sql.zst
 *.dump
@@ -31,13 +40,22 @@ workers/**/coverage/
 *.pem
 *.key
 
-# Phase B09 Isolated Backup & DR Tooling artifacts
+# Phase B09 / B10 Isolated Backup, Keystore & Reconciliation Artifacts
 tools/backup/.env*
 !tools/backup/.env.example
 tools/backup/vault/
 tools/backup/.backup-state/
 tools/backup/.staging/
+.backup-state/
+*.backup-state/
+.suvra-backup-vault*
 *.suvra-backup-vault/
-*.keystore.json
+*.suvra-backup-vault*
+*.keystore
+*.keystore.*
+*reconciliation*ledger*.json
+*.reconciliation.json
+*.ledger.json
 *.enc
+
 

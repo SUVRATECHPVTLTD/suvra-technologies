@@ -181,13 +181,40 @@ export interface SignedManifestDocument {
   };
 }
 
+export type RuntimeEnvironment = 'local' | 'staging' | 'production';
+
+export interface ApprovedOwnerIdentityRecord {
+  id: string;
+  email: string;
+  role: 'owner';
+  status: 'active';
+}
+
+export interface TrustedAdminRosterEntry {
+  id: string;
+  email: string;
+  role: 'owner' | 'editor';
+  isActive: boolean;
+  revoked: boolean;
+  environment: RuntimeEnvironment;
+}
+
 export interface SecurityReconciliationLedger {
-  ledgerFormatVersion: '1.0.0';
+  ledgerFormatVersion: '2.0.0';
   ledgerId: string;
-  generatedAtUtc: string;
-  sourceEnvironment: 'local' | 'staging' | 'production';
+  ledgerRevision: number;
+  issuedAtUtc: string;
+  expiresAtUtc: string;
+  /** @deprecated Kept optional only for trace clarity; equals issuedAtUtc in v2. */
+  generatedAtUtc?: string;
+  sourceEnvironment: RuntimeEnvironment;
+  targetEnvironment: RuntimeEnvironment;
+  targetBackupId: string;
+  targetManifestSha256: string;
   deactivatedAdminIds: string[];
   deactivatedAdminEmails: string[];
+  approvedOwnerIdentities: ApprovedOwnerIdentityRecord[];
+  /** Kept alongside approvedOwnerIdentities for audit traceability; never grants access alone without active Owner match. */
   explicitOwnerReauthorizedAdminIds: string[];
   revokedClientAuthorizationIds: string[];
   erasedEnquiryIds: string[];
@@ -198,9 +225,40 @@ export interface SignedSecurityReconciliationLedger {
   ledger: SecurityReconciliationLedger;
   auth: {
     algorithm: 'hmac-sha256';
-    keyId: string;
+    authorizationKeyId: string;
+    signerPurpose: 'reconciliation_authorization';
+    environment: RuntimeEnvironment;
     macHex: string;
   };
+}
+
+export interface RestoreAssuranceEvidence {
+  artifactIntegrityVerified: boolean;
+  artifactIntegrityVerifiedAt?: string;
+  artifactIntegrityManifestSha256?: string;
+  isolatedRestoreVerified: boolean;
+  isolatedRestoreVerifiedAt?: string;
+  isolatedRestoreManifestSha256?: string;
+  isolatedRestoreRunId?: string;
+  reconciliationApplied: boolean;
+  reconciliationLedgerId?: string;
+  applicationRecoveryVerified?: boolean;
+  productionReopeningAuthorized: boolean;
+}
+
+export interface RemoteProviderUsageEvidence {
+  evidenceFormatVersion: '1.0.0';
+  provider: 'oci' | 'cloudflare';
+  accountId: string;
+  destinationIdentity: string;
+  alwaysFreeEligibleVerified: boolean;
+  explicitRemoteActivationApproved: boolean;
+  capturedAtUtc: string;
+  expiresAtUtc: string;
+  accountWideStorageBytesUsed: number;
+  accountWideMonthlyRequestsUsed: number;
+  accountStorageAllowanceBytes: number;
+  accountMonthlyRequestAllowance: number;
 }
 
 export interface BackupRunRecord {
@@ -216,7 +274,10 @@ export interface BackupRunRecord {
   manifestVaultKey?: string;
   verifiedManifestSha256?: string;
   restoreTestedManifestSha256?: string;
+  restoreRunId?: string;
+  restoreReconciled?: boolean;
   restoreProductionActivationAllowed?: boolean;
+  evidence?: RestoreAssuranceEvidence;
   legalHold?: boolean;
   errorCode?: string;
   errorMessage?: string;
@@ -229,12 +290,26 @@ export interface BackupRunRecord {
   lastRestoreTestedAt?: string;
 }
 
+export interface ReconciliationAntiRollbackState {
+  highestAcceptedRevisionByEnv: Partial<Record<RuntimeEnvironment, number>>;
+  consumedProductionLedgerIds: Record<
+    string,
+    {
+      consumedAtUtc: string;
+      backupId: string;
+      environment: RuntimeEnvironment;
+      revision: number;
+    }
+  >;
+}
+
 export interface BackupOperationalState {
   schemaVersion: '1.0.0';
   monthlyRequestsByMonth: Record<string, number>;
   simulatedRequestsByMonth?: Record<string, number>;
   legalHoldBackupIds?: string[];
   incidentHoldBackupIds?: string[];
+  reconciliationSecurity?: ReconciliationAntiRollbackState;
   runs: BackupRunRecord[];
   alerts: SanitizedAlertEvent[];
   lastSuccessAt?: string;

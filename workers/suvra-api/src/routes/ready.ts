@@ -15,9 +15,9 @@ export function createReadyRoutes(deps?: ReadyRoutesDeps): Hono<AppContextEnv> {
   routes.get('/ready', async (c) => {
     const config = c.get('runtimeConfig');
     const readiness = await probeDatabaseReadiness(c.env?.DB, config.appEnv);
+    const sink = c.get('requestAuditSink') ?? deps?.auditSink;
 
     if (!readiness.ready) {
-      const sink = c.get('requestAuditSink') ?? deps?.auditSink;
       await recordSecurityAuditEvent(sink, {
         requestId: c.get('requestId'),
         eventCategory: 'system',
@@ -34,6 +34,54 @@ export function createReadyRoutes(deps?: ReadyRoutesDeps): Hono<AppContextEnv> {
         503,
         'SERVICE_UNAVAILABLE',
         'Database readiness check failed.'
+      );
+    }
+
+    // Distinguish disabled optional capabilities from enabled-but-unprovisioned dependencies.
+    if (
+      config.enableMediaStorage &&
+      (!c.env?.PUBLIC_MEDIA_BUCKET || !c.env?.PRIVATE_ATTACHMENTS_BUCKET)
+    ) {
+      await recordSecurityAuditEvent(sink, {
+        requestId: c.get('requestId'),
+        eventCategory: 'system',
+        eventType: 'DB_READINESS_FAILED',
+        targetCategory: 'system',
+        target: 'r2.buckets',
+        outcome: 'error',
+        reasonCode: 'ENABLED_MEDIA_BINDINGS_MISSING',
+        ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
+      });
+
+      return jsonErrorResponse(
+        c,
+        503,
+        'SERVICE_UNAVAILABLE',
+        'Enabled media storage dependencies are unavailable.'
+      );
+    }
+
+    if (
+      config.enableAssistantAi &&
+      config.assistantProviderMode === 'workers_ai' &&
+      (!c.env?.AI || typeof c.env.AI.run !== 'function')
+    ) {
+      await recordSecurityAuditEvent(sink, {
+        requestId: c.get('requestId'),
+        eventCategory: 'system',
+        eventType: 'DB_READINESS_FAILED',
+        targetCategory: 'system',
+        target: 'ai.binding',
+        outcome: 'error',
+        reasonCode: 'ENABLED_AI_BINDING_MISSING',
+        ...(c.get('clientIpHash') ? { ipHash: c.get('clientIpHash') } : {}),
+      });
+
+      return jsonErrorResponse(
+        c,
+        503,
+        'SERVICE_UNAVAILABLE',
+        'Enabled AI inference dependencies are unavailable.'
       );
     }
 

@@ -1,5 +1,7 @@
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://api.suvratechnologies.in http://127.0.0.1:8787 http://localhost:8787; connect-src 'self' https://api.suvratechnologies.in https://*.cloudflareaccess.com http://127.0.0.1:8787 http://localhost:8787; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none';
+  # NOTE: Prefer same-origin Admin API gateway routing in production (B10.5) so connect-src/img-src
+  # remain strictly bounded to 'self' and verified Cloudflare Access team domains without inventing hostnames.
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: http://127.0.0.1:8787 http://localhost:8787; connect-src 'self' https://*.cloudflareaccess.com http://127.0.0.1:8787 http://localhost:8787; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none';
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer

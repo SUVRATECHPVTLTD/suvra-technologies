@@ -1,15 +1,19 @@
 /*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self' mailto: https://wa.me; object-src 'none';
+  X-Frame-Options: SAMEORIGIN
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
   X-XSS-Protection: 0
+  X-Robots-Tag: noindex, nofollow
 
-# Preview / Staging Protection Note:
-# While deploying on temporary *.pages.dev or *.workers.dev staging hosts before purchasing the official
-# production domain, keep search indexing disabled via X-Robots-Tag and preview robots.txt.
-# When attaching the custom verified domain in production (with ALLOW_INDEXING=true),
-# remove or conditionally override X-Robots-Tag for indexable HTML routes and add Content-Security-Policy
-# with `frame-ancestors 'self'` at the Cloudflare edge.
+# Security Header & Preview Protection Policy:
+# 1. `script-src` omits `'unsafe-inline'` and `'unsafe-eval'` cleanly via `/theme-init.js` externalization.
+# 2. `style-src` retains `'unsafe-inline'` intentionally as a narrow documented exception for Google Fonts
+#    and runtime motion/layout attributes without injecting inline JavaScript.
+# 3. Preview/staging builds keep `X-Robots-Tag: noindex, nofollow` across `/*`. Verified production custom-domain
+#    builds generated with `ALLOW_INDEXING=true` remove the global preview `X-Robots-Tag` while preserving
+#    `noindex, nofollow` on unpublished legal draft routes and unindexed preview hostnames.
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
@@ -20,7 +24,26 @@
 /icons/*
   Cache-Control: public, max-age=604800
 
+/theme-init.js
+  Cache-Control: public, max-age=86400
+
 /index.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+/privacy-policy
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: public, max-age=0, must-revalidate
+
+/terms-and-conditions
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: public, max-age=0, must-revalidate
+
+/refund-policy
+  X-Robots-Tag: noindex, nofollow
+  Cache-Control: public, max-age=0, must-revalidate
+
+/cookie-policy
+  X-Robots-Tag: noindex, nofollow
   Cache-Control: public, max-age=0, must-revalidate
 
 /robots.txt

@@ -20,10 +20,11 @@ Do **NOT** set `BACKUP_REMOTE_ENABLED="true"`, `BACKUP_SCHEDULE_ENABLED="true"`,
 - [ ] Confirm backup runner operates from a **single dedicated scheduler host** (matching B09-R2 single-host advisory PID+lease lock boundaries) or upgrade `locking.ts` to shared distributed leases before running multi-host automation.
 - [ ] Verify remote D1 database (`suvra-d1-prod`) contains all `6` migrations (`0000`–`0005`) and `22` verified tables.
 
-### 3. Key Custody & Security Reconciliation Preparation
+### 3. Key Custody & Security Reconciliation Preparation (`B10-A Hardened`)
 - [ ] Generate production `AES-256-GCM` master key outside repository and outside OCI vault storage (`0o600` offline/secret-manager custody).
+- [ ] Provision **separate authorization signing authority** (`BACKUP_AUTH_SIGNING_KEYSTORE_PATH` / `BACKUP_AUTH_SIGNING_KEY`) distinct from both vault storage and AES encryption keys (`docs/B10-OCI-BACKUP-ACTIVATION-GUIDE.md`).
 - [ ] Document offline Owner recovery copy of keystore so vault compromises alone cannot decrypt data, and OCI lockouts cannot lose the encryption key.
-- [ ] Establish secure off-snapshot export/storage for the HMAC-signed **`SignedSecurityReconciliationLedger`** (recording current active Owner IDs, deactivated admins, revoked client authorizations, and DPDP erasure IDs) needed for `--production-reauth` recovery gating.
+- [ ] Establish secure off-snapshot export/storage for the HMAC-signed **`SignedSecurityReconciliationLedger`** (bounded freshness TTL + anti-rollback seq + active Owner identity binding) needed for `--production-reauth` recovery gating.
 - [ ] Verify Cloudflare Turnstile & Cloudflare Zero Trust Access (`admin.<domain>`, `/api/admin/*`) are active before production intake goes live.
 
 ### 4. First Staging Dry-Run & Isolated Restore Drill

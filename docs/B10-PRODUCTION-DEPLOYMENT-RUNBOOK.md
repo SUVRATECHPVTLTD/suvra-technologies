@@ -1,0 +1,31 @@
+# Suvra Technologies — B10 Production Deployment Runbook
+
+**Phase**: `B10-B Production Cutover` (BLOCKED WITHOUT EXPLICIT OWNER SIGN-OFF PER GATE)  
+**Dependency Order (Section 73)**: Follow Stages 1–15 sequentially; optional AI (`GATE-12`), R2 (`GATE-09`), and CMS/Pricing (`GATE-08`) remain safely disabled for a baseline static website launch.
+
+---
+
+## 1. Pre-Cutover Mandatory Gates
+
+1. Staging (`docs/B10-STAGING-DEPLOYMENT-RUNBOOK.md`) verified green with zero unapproved `workers.dev` or staging identifiers copied into production configs.
+2. Owner purchased official domain and verified Cloudflare DNS + Strict TLS + DNSSEC (`docs/B10-DOMAIN-DNS-TLS-GUIDE.md`).
+3. Separate production D1 (`suvra-d1-production`), API Worker secrets, and Cloudflare Zero Trust Access application (`admin.<official-domain>`) configured.
+4. Release configuration validator passes 14/14 checks across **staging vs production isolation**:
+
+```bash
+node scripts/validate-production-release.mjs \
+  --target production \
+  --env-file workers/suvra-api/.dev.vars.production \
+  --peer-env-file workers/suvra-api/.dev.vars.staging \
+  --check-deploy-refusal
+```
+
+## 2. Production Deployment Sequence
+
+1. **Provision & Migrate Production D1**: Apply `0000`–`0005` (`wrangler d1 migrations apply DB --env production --remote`) + seed **non-demo clean baseline** (`assistant_config.ai_backend_enabled = 0`, 14 `services_pricing` as `Custom Pricing` with `is_published = 0`).
+2. **Deploy Production API Worker (`suvra-api`)**: Push secrets via `wrangler secret put ... --env production`, confirm `DEV_AUTH_BYPASS="false"`, `ENABLE_DEV_TURNSTILE_BYPASS="false"`, `ENFORCE_ZERO_TRUST="true"`, `ENFORCE_TURNSTILE="true"`, then `wrangler deploy --env production`.
+3. **Deploy Production Admin Console (`dist-admin/`)**: Build clean (`bun run --cwd apps/admin build` — never E2E mode) and deploy strictly behind Cloudflare Zero Trust Access (`GATE-06`).
+4. **Deploy Production Public Website (`www`, `dist/`)**:
+   - Initially deploy with `ALLOW_INDEXING=false` until post-deploy verification confirms canonical URL, TLS, CSP, headers, and legal approvals (`GATE-05`).
+   - Once legal & Owner indexing approvals (`GATE-13`) are signed, rebuild with `SITE_URL=https://<official-domain>`, `VITE_SITE_URL=https://<official-domain>`, `ALLOW_INDEXING=true`, `VITE_ALLOW_INDEXING=true`, `OWNER_INDEXING_APPROVED=true`, and verify `dist/_headers` removes `X-Robots-Tag: noindex, nofollow`.
+5. **Post-Deploy Verification**: Verify HTTP `200` on public routes, `<meta name="robots" content="index, follow" />` ONLY on custom domain, `noindex` preserved on `*.workers.dev`, `GET /api/ready` = `200`, `admin` login via Access, and external `lighthouse`/`@axe-core/cli` scans.

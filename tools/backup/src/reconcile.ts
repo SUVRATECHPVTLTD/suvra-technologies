@@ -1,10 +1,17 @@
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { ResolvedBackupKey } from './keyManager';
+import type { ResolvedAuthorizationKey } from './keyManager';
 import type {
+  ReconciliationAntiRollbackState,
+  RuntimeEnvironment,
   SecurityReconciliationLedger,
   SignedSecurityReconciliationLedger,
+  TrustedAdminRosterEntry,
 } from './types';
+
+export const MAX_RECONCILIATION_LIST_ITEMS = 500;
+export const DEFAULT_MAX_LEDGER_TTL_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_MAX_CLOCK_SKEW_MS = 60 * 1000;
 
 export class SecurityReconciliationError extends Error {
   readonly code: string;
@@ -29,13 +36,190 @@ function stableSortJson(value: unknown): unknown {
   return value;
 }
 
+const VALID_ENVIRONMENTS: ReadonlySet<string> = new Set(['local', 'staging', 'production']);
+const SAFE_ID_REGEX = /^[a-zA-Z0-9._:@-]{1,128}$/;
+const SAFE_EMAIL_REGEX = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
+const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/;
+
+function assertValidStringArray(
+  arr: unknown,
+  fieldName: string,
+  pattern: RegExp,
+  maxItems = MAX_RECONCILIATION_LIST_ITEMS
+): asserts arr is string[] {
+  if (!Array.isArray(arr)) {
+    throw new SecurityReconciliationError(
+      'INVALID_RECONCILIATION_LEDGER_SCHEMA',
+      `Ledger field "${fieldName}" must be an array.`
+    );
+  }
+  if (arr.length > maxItems) {
+    throw new SecurityReconciliationError(
+      'LEDGER_SIZE_LIMIT_EXCEEDED',
+      `Ledger field "${fieldName}" exceeds bounded maximum (${maxItems}).`
+    );
+  }
+  for (let i = 0; i < arr.length; i += 1) {
+    const val = arr[i];
+    if (
+      typeof val !== 'string' ||
+      val.length === 0 ||
+      val.length > 254 ||
+      CONTROL_CHARS_REGEX.test(val) ||
+      !pattern.test(val.trim())
+    ) {
+      throw new SecurityReconciliationError(
+        'INVALID_LEDGER_ITEM_FORMAT',
+        `Ledger field "${fieldName}[${i}]" failed identifier/format validation.`
+      );
+    }
+  }
+}
+
+function parseUtcTimestampMs(value: unknown, fieldName: string): number {
+  if (typeof value !== 'string' || !value.endsWith('Z') || CONTROL_CHARS_REGEX.test(value)) {
+    throw new SecurityReconciliationError(
+      'INVALID_LEDGER_TIMESTAMP',
+      `Ledger timestamp "${fieldName}" must be an ISO-8601 UTC string ending in "Z".`
+    );
+  }
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) {
+    throw new SecurityReconciliationError(
+      'INVALID_LEDGER_TIMESTAMP',
+      `Ledger timestamp "${fieldName}" is not a valid date.`
+    );
+  }
+  return ms;
+}
+
+export function validateLedgerSchema(ledger: SecurityReconciliationLedger): void {
+  if (!ledger || typeof ledger !== 'object') {
+    throw new SecurityReconciliationError(
+      'MALFORMED_RECONCILIATION_LEDGER',
+      'Security reconciliation ledger object is missing.'
+    );
+  }
+  if (ledger.ledgerFormatVersion !== '2.0.0') {
+    throw new SecurityReconciliationError(
+      'INVALID_RECONCILIATION_LEDGER_SCHEMA',
+      `Unsupported reconciliation ledgerFormatVersion "${String((ledger as { ledgerFormatVersion?: unknown }).ledgerFormatVersion)}"; expected "2.0.0".`
+    );
+  }
+  if (
+    typeof ledger.ledgerId !== 'string' ||
+    !SAFE_ID_REGEX.test(ledger.ledgerId) ||
+    ledger.ledgerId.length < 3 ||
+    typeof ledger.ledgerRevision !== 'number' ||
+    !Number.isInteger(ledger.ledgerRevision) ||
+    ledger.ledgerRevision < 1
+  ) {
+    throw new SecurityReconciliationError(
+      'INVALID_RECONCILIATION_LEDGER_SCHEMA',
+      'Ledger requires valid ledgerId and integer ledgerRevision >= 1.'
+    );
+  }
+  if (
+    !VALID_ENVIRONMENTS.has(ledger.sourceEnvironment) ||
+    !VALID_ENVIRONMENTS.has(ledger.targetEnvironment)
+  ) {
+    throw new SecurityReconciliationError(
+      'INVALID_LEDGER_ENVIRONMENT',
+      'Ledger sourceEnvironment and targetEnvironment must each be local, staging, or production.'
+    );
+  }
+  if (
+    typeof ledger.targetBackupId !== 'string' ||
+    !SAFE_ID_REGEX.test(ledger.targetBackupId) ||
+    typeof ledger.targetManifestSha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(ledger.targetManifestSha256)
+  ) {
+    throw new SecurityReconciliationError(
+      'INVALID_LEDGER_MANIFEST_BINDING',
+      'Ledger must bind explicitly to targetBackupId and 64-char hex targetManifestSha256.'
+    );
+  }
+
+  parseUtcTimestampMs(ledger.issuedAtUtc, 'issuedAtUtc');
+  parseUtcTimestampMs(ledger.expiresAtUtc, 'expiresAtUtc');
+
+  assertValidStringArray(ledger.deactivatedAdminIds, 'deactivatedAdminIds', SAFE_ID_REGEX);
+  assertValidStringArray(ledger.deactivatedAdminEmails, 'deactivatedAdminEmails', SAFE_EMAIL_REGEX);
+  assertValidStringArray(
+    ledger.explicitOwnerReauthorizedAdminIds,
+    'explicitOwnerReauthorizedAdminIds',
+    SAFE_ID_REGEX
+  );
+  assertValidStringArray(
+    ledger.revokedClientAuthorizationIds,
+    'revokedClientAuthorizationIds',
+    SAFE_ID_REGEX
+  );
+  assertValidStringArray(ledger.erasedEnquiryIds, 'erasedEnquiryIds', SAFE_ID_REGEX);
+  if (ledger.legalHoldBackupIds !== undefined) {
+    assertValidStringArray(ledger.legalHoldBackupIds, 'legalHoldBackupIds', SAFE_ID_REGEX);
+  }
+
+  if (!Array.isArray(ledger.approvedOwnerIdentities)) {
+    throw new SecurityReconciliationError(
+      'INVALID_RECONCILIATION_LEDGER_SCHEMA',
+      'Ledger approvedOwnerIdentities must be an array.'
+    );
+  }
+  if (ledger.approvedOwnerIdentities.length > MAX_RECONCILIATION_LIST_ITEMS) {
+    throw new SecurityReconciliationError(
+      'LEDGER_SIZE_LIMIT_EXCEEDED',
+      `Ledger approvedOwnerIdentities exceeds bounded maximum (${MAX_RECONCILIATION_LIST_ITEMS}).`
+    );
+  }
+  for (let i = 0; i < ledger.approvedOwnerIdentities.length; i += 1) {
+    const owner = ledger.approvedOwnerIdentities[i];
+    if (
+      !owner ||
+      typeof owner !== 'object' ||
+      typeof owner.id !== 'string' ||
+      !SAFE_ID_REGEX.test(owner.id) ||
+      typeof owner.email !== 'string' ||
+      !SAFE_EMAIL_REGEX.test(owner.email.trim()) ||
+      CONTROL_CHARS_REGEX.test(owner.email) ||
+      owner.role !== 'owner' ||
+      owner.status !== 'active'
+    ) {
+      throw new SecurityReconciliationError(
+        'INVALID_APPROVED_OWNER_RECORD',
+        `Ledger approvedOwnerIdentities[${i}] must declare active role='owner' with valid id and email.`
+      );
+    }
+  }
+}
+
 export function signSecurityReconciliationLedger(
   ledger: SecurityReconciliationLedger,
-  key: ResolvedBackupKey
+  authKey: ResolvedAuthorizationKey
 ): SignedSecurityReconciliationLedger {
-  const canonical = `suvra-b09-reconciliation-ledger-v1|${JSON.stringify(stableSortJson(ledger))}`;
+  validateLedgerSchema(ledger);
+  if (authKey.purpose !== 'reconciliation_authorization') {
+    throw new SecurityReconciliationError(
+      'INVALID_AUTHORIZATION_KEY',
+      'Ledger signing requires a dedicated reconciliation_authorization key.'
+    );
+  }
+  if (authKey.status === 'revoked' || authKey.status !== 'active') {
+    throw new SecurityReconciliationError(
+      'AUTHORIZATION_KEY_UNUSABLE',
+      `Authorization key "${authKey.authorizationKeyId}" status "${authKey.status}" cannot sign ledgers.`
+    );
+  }
+  if (authKey.environment !== ledger.targetEnvironment) {
+    throw new SecurityReconciliationError(
+      'LEDGER_AUTH_ENVIRONMENT_MISMATCH',
+      `Authorization key "${authKey.authorizationKeyId}" (${authKey.environment}) does not match ledger targetEnvironment (${ledger.targetEnvironment}).`
+    );
+  }
+
+  const canonical = `suvra-b10-reconciliation-ledger-v2|${JSON.stringify(stableSortJson(ledger))}`;
   const macHex = crypto
-    .createHmac('sha256', key.manifestMacKey)
+    .createHmac('sha256', authKey.hmacKey)
     .update(canonical, 'utf8')
     .digest('hex');
 
@@ -43,15 +227,29 @@ export function signSecurityReconciliationLedger(
     ledger,
     auth: {
       algorithm: 'hmac-sha256',
-      keyId: key.keyId,
+      authorizationKeyId: authKey.authorizationKeyId,
+      signerPurpose: 'reconciliation_authorization',
+      environment: authKey.environment,
       macHex,
     },
   };
 }
 
+export interface VerifyLedgerOptions {
+  expectedSourceEnvironment?: RuntimeEnvironment;
+  expectedTargetEnvironment: RuntimeEnvironment;
+  expectedBackupId: string;
+  expectedManifestSha256: string;
+  nowUtc?: string;
+  maxTtlMs?: number;
+  maxClockSkewMs?: number;
+  antiRollbackState?: ReconciliationAntiRollbackState;
+}
+
 export function verifySecurityReconciliationLedger(
   doc: SignedSecurityReconciliationLedger,
-  resolveKey: (keyId: string) => ResolvedBackupKey
+  resolveAuthKey: (authorizationKeyId: string, expectedEnv: RuntimeEnvironment) => ResolvedAuthorizationKey,
+  options: VerifyLedgerOptions
 ): SecurityReconciliationLedger {
   if (!doc || typeof doc !== 'object' || !doc.ledger || !doc.auth) {
     throw new SecurityReconciliationError(
@@ -59,33 +257,110 @@ export function verifySecurityReconciliationLedger(
       'Signed security reconciliation ledger is incomplete.'
     );
   }
+
   const l = doc.ledger;
+  validateLedgerSchema(l);
+
   if (
-    l.ledgerFormatVersion !== '1.0.0' ||
-    typeof l.ledgerId !== 'string' ||
-    !l.ledgerId.trim() ||
-    !Array.isArray(l.deactivatedAdminIds) ||
-    !Array.isArray(l.deactivatedAdminEmails) ||
-    !Array.isArray(l.explicitOwnerReauthorizedAdminIds) ||
-    !Array.isArray(l.revokedClientAuthorizationIds) ||
-    !Array.isArray(l.erasedEnquiryIds)
+    doc.auth.algorithm !== 'hmac-sha256' ||
+    doc.auth.signerPurpose !== 'reconciliation_authorization' ||
+    typeof doc.auth.authorizationKeyId !== 'string' ||
+    !SAFE_ID_REGEX.test(doc.auth.authorizationKeyId) ||
+    !VALID_ENVIRONMENTS.has(doc.auth.environment) ||
+    !/^[a-f0-9]{64}$/.test(doc.auth.macHex)
   ) {
     throw new SecurityReconciliationError(
-      'INVALID_RECONCILIATION_LEDGER_SCHEMA',
-      'Security reconciliation ledger schema validation failed.'
-    );
-  }
-  if (doc.auth.algorithm !== 'hmac-sha256' || !/^[a-f0-9]{64}$/.test(doc.auth.macHex)) {
-    throw new SecurityReconciliationError(
       'INVALID_LEDGER_AUTH',
-      'Security reconciliation ledger authentication metadata is invalid.'
+      'Security reconciliation ledger authorization metadata is invalid.'
     );
   }
 
-  const key = resolveKey(doc.auth.keyId);
-  const canonical = `suvra-b09-reconciliation-ledger-v1|${JSON.stringify(stableSortJson(l))}`;
+  // Freshness & bounded validity window checks
+  const issuedMs = parseUtcTimestampMs(l.issuedAtUtc, 'issuedAtUtc');
+  const expiresMs = parseUtcTimestampMs(l.expiresAtUtc, 'expiresAtUtc');
+  const nowMs = parseUtcTimestampMs(options.nowUtc ?? new Date().toISOString(), 'nowUtc');
+  const maxTtlMs = options.maxTtlMs ?? DEFAULT_MAX_LEDGER_TTL_MS;
+  const maxClockSkewMs = options.maxClockSkewMs ?? DEFAULT_MAX_CLOCK_SKEW_MS;
+
+  if (expiresMs <= issuedMs) {
+    throw new SecurityReconciliationError(
+      'INVALID_LEDGER_VALIDITY_WINDOW',
+      'Ledger expiresAtUtc must be strictly after issuedAtUtc.'
+    );
+  }
+  if (expiresMs - issuedMs > maxTtlMs) {
+    throw new SecurityReconciliationError(
+      'LEDGER_VALIDITY_WINDOW_TOO_LONG',
+      `Ledger validity period (${expiresMs - issuedMs} ms) exceeds maximum (${maxTtlMs} ms).`
+    );
+  }
+  if (issuedMs > nowMs + maxClockSkewMs) {
+    throw new SecurityReconciliationError(
+      'LEDGER_FUTURE_DATED',
+      'Security reconciliation ledger issuedAtUtc exceeds approved clock skew tolerance.'
+    );
+  }
+  if (nowMs > expiresMs) {
+    throw new SecurityReconciliationError(
+      'LEDGER_EXPIRED',
+      `Security reconciliation ledger "${l.ledgerId}" expired at ${l.expiresAtUtc}.`
+    );
+  }
+
+  // Environment & manifest identity binding checks
+  if (
+    options.expectedSourceEnvironment &&
+    l.sourceEnvironment !== options.expectedSourceEnvironment
+  ) {
+    throw new SecurityReconciliationError(
+      'LEDGER_SOURCE_ENVIRONMENT_MISMATCH',
+      `Ledger sourceEnvironment "${l.sourceEnvironment}" does not match expected "${options.expectedSourceEnvironment}".`
+    );
+  }
+  if (l.targetEnvironment !== options.expectedTargetEnvironment) {
+    throw new SecurityReconciliationError(
+      'LEDGER_TARGET_ENVIRONMENT_MISMATCH',
+      `Ledger targetEnvironment "${l.targetEnvironment}" does not match restore target "${options.expectedTargetEnvironment}".`
+    );
+  }
+  if (doc.auth.environment !== l.targetEnvironment) {
+    throw new SecurityReconciliationError(
+      'LEDGER_AUTH_ENVIRONMENT_MISMATCH',
+      `Ledger auth environment "${doc.auth.environment}" does not match targetEnvironment "${l.targetEnvironment}".`
+    );
+  }
+  if (l.targetBackupId !== options.expectedBackupId) {
+    throw new SecurityReconciliationError(
+      'LEDGER_BACKUP_ID_MISMATCH',
+      `Ledger is bound to backupId "${l.targetBackupId}", not "${options.expectedBackupId}".`
+    );
+  }
+  if (l.targetManifestSha256 !== options.expectedManifestSha256) {
+    throw new SecurityReconciliationError(
+      'LEDGER_MANIFEST_MISMATCH',
+      'Ledger targetManifestSha256 does not match verified backup manifest digest.'
+    );
+  }
+
+  // Verify dedicated reconciliation authorization signing key BEFORE anti-rollback state checks?
+  // Either order rejects invalid ledgers; checking signature first authenticates authority.
+  const authKey = resolveAuthKey(doc.auth.authorizationKeyId, options.expectedTargetEnvironment);
+  if (authKey.purpose !== 'reconciliation_authorization') {
+    throw new SecurityReconciliationError(
+      'INVALID_AUTHORIZATION_KEY',
+      `Key "${doc.auth.authorizationKeyId}" is not authorized to sign recovery ledgers.`
+    );
+  }
+  if (authKey.status === 'revoked') {
+    throw new SecurityReconciliationError(
+      'AUTH_KEY_REVOKED',
+      `Authorization key "${doc.auth.authorizationKeyId}" has been revoked.`
+    );
+  }
+
+  const canonical = `suvra-b10-reconciliation-ledger-v2|${JSON.stringify(stableSortJson(l))}`;
   const expectedHex = crypto
-    .createHmac('sha256', key.manifestMacKey)
+    .createHmac('sha256', authKey.hmacKey)
     .update(canonical, 'utf8')
     .digest('hex');
 
@@ -98,6 +373,25 @@ export function verifySecurityReconciliationLedger(
     );
   }
 
+  // Anti-rollback & replay rejection
+  if (options.antiRollbackState) {
+    const consumed = options.antiRollbackState.consumedProductionLedgerIds[l.ledgerId];
+    if (consumed) {
+      throw new SecurityReconciliationError(
+        'LEDGER_REPLAY_DETECTED',
+        `Ledger "${l.ledgerId}" has already been consumed at ${consumed.consumedAtUtc}; replay rejected.`
+      );
+    }
+    const highestPrev =
+      options.antiRollbackState.highestAcceptedRevisionByEnv[options.expectedTargetEnvironment] ?? 0;
+    if (l.ledgerRevision <= highestPrev) {
+      throw new SecurityReconciliationError(
+        'LEDGER_ROLLBACK_DETECTED',
+        `Ledger revision ${l.ledgerRevision} is not strictly newer than previously accepted revision ${highestPrev} for ${options.expectedTargetEnvironment}.`
+      );
+    }
+  }
+
   return l;
 }
 
@@ -106,11 +400,14 @@ export interface PostRestoreReconciliationReport {
   dataRestoredIsolated: true;
   currentLedgerVerified: boolean;
   currentLedgerId?: string;
+  ledgerRevision?: number;
+  ledgerTargetEnvironment?: RuntimeEnvironment;
   productionActivationAllowed: boolean;
   activationBlockedReason: string | null;
   historicalActiveAdminsLockedDown: number;
   postSnapshotDeactivatedAdminsApplied: number;
   explicitlyReauthorizedAdminsCount: number;
+  explicitlyReauthorizedOwnersCount: number;
   deactivatedAdminsPreserved: number;
   activeAdminsPreserved: number;
   revokedAuthorizationsPreserved: number;
@@ -129,22 +426,51 @@ export interface PostRestoreReconciliationReport {
 export function runPostRestoreSecurityReconciliation(params: {
   restoredSqlitePath: string;
   reconciliationLedger?: SignedSecurityReconciliationLedger;
-  resolveKey?: (keyId: string) => ResolvedBackupKey;
+  resolveAuthKey?: (
+    authorizationKeyId: string,
+    expectedEnv: RuntimeEnvironment
+  ) => ResolvedAuthorizationKey;
+  expectedSourceEnvironment?: RuntimeEnvironment;
+  expectedTargetEnvironment?: RuntimeEnvironment;
+  expectedBackupId?: string;
+  expectedManifestSha256?: string;
+  antiRollbackState?: ReconciliationAntiRollbackState;
+  trustedCurrentAdminRoster?: TrustedAdminRosterEntry[];
   productionReauth?: boolean;
   erasedEnquiryIds?: string[];
   nowUtc?: string;
 }): PostRestoreReconciliationReport {
   const nowUtc = params.nowUtc ?? new Date().toISOString();
+  const targetEnv: RuntimeEnvironment = params.expectedTargetEnvironment ?? 'local';
 
   let verifiedLedger: SecurityReconciliationLedger | undefined;
   if (params.reconciliationLedger !== undefined) {
-    if (!params.resolveKey) {
+    if (!params.resolveAuthKey) {
       throw new SecurityReconciliationError(
-        'MISSING_KEY_RESOLVER',
-        'Key resolver is required to authenticate the security reconciliation ledger.'
+        'MISSING_AUTHORIZATION_RESOLVER',
+        'Dedicated reconciliation AuthorizationAuthority resolver is required to verify the ledger.'
       );
     }
-    verifiedLedger = verifySecurityReconciliationLedger(params.reconciliationLedger, params.resolveKey);
+    if (!params.expectedBackupId || !params.expectedManifestSha256) {
+      throw new SecurityReconciliationError(
+        'MISSING_MANIFEST_BINDING',
+        'BackupId and manifestSha256 binding are required to verify the reconciliation ledger.'
+      );
+    }
+    verifiedLedger = verifySecurityReconciliationLedger(
+      params.reconciliationLedger,
+      params.resolveAuthKey,
+      {
+        ...(params.expectedSourceEnvironment
+          ? { expectedSourceEnvironment: params.expectedSourceEnvironment }
+          : {}),
+        expectedTargetEnvironment: targetEnv,
+        expectedBackupId: params.expectedBackupId,
+        expectedManifestSha256: params.expectedManifestSha256,
+        ...(params.antiRollbackState ? { antiRollbackState: params.antiRollbackState } : {}),
+        nowUtc,
+      }
+    );
   }
 
   const currentLedgerVerified = Boolean(verifiedLedger);
@@ -154,7 +480,15 @@ export function runPostRestoreSecurityReconciliation(params: {
   const deactivatedAdminEmails = new Set<string>(
     (verifiedLedger?.deactivatedAdminEmails ?? []).map((e) => e.trim().toLowerCase())
   );
-  const reauthorizedAdminIds = new Set<string>(verifiedLedger?.explicitOwnerReauthorizedAdminIds ?? []);
+  const reauthorizedAdminIds = new Set<string>(
+    verifiedLedger?.explicitOwnerReauthorizedAdminIds ?? []
+  );
+  const approvedOwnersById = new Map(
+    (verifiedLedger?.approvedOwnerIdentities ?? []).map((o) => [o.id, o])
+  );
+  const trustedRosterById = params.trustedCurrentAdminRoster
+    ? new Map(params.trustedCurrentAdminRoster.map((r) => [r.id, r]))
+    : null;
   const revokedAuthIds = new Set<string>(verifiedLedger?.revokedClientAuthorizationIds ?? []);
 
   const db = new DatabaseSync(params.restoredSqlitePath);
@@ -162,10 +496,11 @@ export function runPostRestoreSecurityReconciliation(params: {
   try {
     db.exec('BEGIN IMMEDIATE;');
 
-    // 1. Historical admin_identities fail-closed quarantine:
-    // Never blindly trust snapshot-time is_active=1. All restored admins are deactivated unless
-    // BOTH an authenticated current ledger AND explicit owner --production-reauth approve them
-    // and they have NOT been deactivated by ID or email.
+    // 1. Historical admin_identities fail-closed quarantine & strict active Owner reauthorization:
+    // - Never promote historical editor -> owner
+    // - Never allow inactive or revoked owner
+    // - Deactivation always takes precedence over reauthorization
+    // - When trustedCurrentAdminRoster is provided, cross-check current role, active flag, revocation & environment
     const allAdmins = db
       .prepare('SELECT id, verified_email, role, is_active FROM admin_identities')
       .all() as Array<{ id: string; verified_email: string; role: string; is_active: number }>;
@@ -173,7 +508,9 @@ export function runPostRestoreSecurityReconciliation(params: {
     let historicalActiveAdminsLockedDown = 0;
     let postSnapshotDeactivatedAdminsApplied = 0;
     let explicitlyReauthorizedAdminsCount = 0;
+    let explicitlyReauthorizedOwnersCount = 0;
     let deactivatedAdminsPreserved = 0;
+    let rejectedReasonFromAdmins: string | null = null;
 
     const disableAdminStmt = db.prepare(
       `UPDATE admin_identities SET is_active = 0, updated_at = ? WHERE id = ?`
@@ -196,16 +533,70 @@ export function runPostRestoreSecurityReconciliation(params: {
         continue;
       }
 
-      const canRemainActive =
+      const approvedOwnerRecord = approvedOwnersById.get(admin.id);
+      const isListedForReauth =
+        Boolean(approvedOwnerRecord) &&
+        (reauthorizedAdminIds.size === 0 || reauthorizedAdminIds.has(admin.id));
+
+      let canRemainActiveOwner = false;
+      if (currentLedgerVerified && productionReauthRequested && isListedForReauth && approvedOwnerRecord) {
+        if (admin.is_active !== 1) {
+          rejectedReasonFromAdmins ??= 'INACTIVE_OWNER_CANNOT_AUTHORIZE_RECOVERY';
+        } else if (admin.role !== 'owner') {
+          rejectedReasonFromAdmins ??= 'EDITOR_ONLY_RECOVERY_REJECTED';
+        } else if (approvedOwnerRecord.email.trim().toLowerCase() !== normalizedEmail) {
+          rejectedReasonFromAdmins ??= 'OWNER_IDENTITY_EMAIL_MISMATCH';
+        } else if (trustedRosterById) {
+          const trusted = trustedRosterById.get(admin.id);
+          if (!trusted) {
+            rejectedReasonFromAdmins ??= 'OWNER_NOT_IN_TRUSTED_CURRENT_ROSTER';
+          } else if (trusted.environment !== targetEnv) {
+            rejectedReasonFromAdmins ??= 'OWNER_ROSTER_ENVIRONMENT_MISMATCH';
+          } else if (trusted.role !== 'owner') {
+            rejectedReasonFromAdmins ??= 'HISTORICAL_ROLE_MISMATCH';
+          } else if (!trusted.isActive || trusted.revoked) {
+            rejectedReasonFromAdmins ??= 'OWNER_REVOKED_OR_INACTIVE_IN_CURRENT_ROSTER';
+          } else if (trusted.email.trim().toLowerCase() !== normalizedEmail) {
+            rejectedReasonFromAdmins ??= 'OWNER_IDENTITY_EMAIL_MISMATCH';
+          } else {
+            canRemainActiveOwner = true;
+          }
+        } else {
+          canRemainActiveOwner = true;
+        }
+      } else if (
         currentLedgerVerified &&
         productionReauthRequested &&
-        reauthorizedAdminIds.has(admin.id);
+        !approvedOwnerRecord &&
+        reauthorizedAdminIds.has(admin.id) &&
+        admin.role !== 'owner'
+      ) {
+        rejectedReasonFromAdmins ??= 'EDITOR_ONLY_RECOVERY_REJECTED';
+      }
 
-      if (canRemainActive) {
+      if (canRemainActiveOwner) {
         explicitlyReauthorizedAdminsCount += 1;
+        explicitlyReauthorizedOwnersCount += 1;
       } else if (admin.is_active !== 0) {
         disableAdminStmt.run(nowUtc, admin.id);
         historicalActiveAdminsLockedDown += 1;
+      }
+    }
+
+    // Also catch cases where ledger listed IDs in explicitOwnerReauthorizedAdminIds or approvedOwnerIdentities not found or all editors
+    if (
+      currentLedgerVerified &&
+      productionReauthRequested &&
+      explicitlyReauthorizedOwnersCount === 0 &&
+      rejectedReasonFromAdmins === null
+    ) {
+      for (const reauthId of reauthorizedAdminIds) {
+        if (deactivatedAdminIds.has(reauthId)) continue;
+        const matched = allAdmins.find((a) => a.id === reauthId);
+        if (matched && matched.role !== 'owner') {
+          rejectedReasonFromAdmins = 'EDITOR_ONLY_RECOVERY_REJECTED';
+          break;
+        }
       }
     }
 
@@ -271,7 +662,6 @@ export function runPostRestoreSecurityReconciliation(params: {
       }
     }
 
-    // Prevent historical AI knowledge entries linked to revoked/unverified client authorizations or unpublished case studies from staying active
     const badKnowledge = currentLedgerVerified
       ? (db
           .prepare(
@@ -307,14 +697,13 @@ export function runPostRestoreSecurityReconciliation(params: {
       }
     }
 
-    // 3. Enforce fail-closed AI kill-switch (ai_backend_enabled = 0) after disaster recovery restore
+    // 3. Enforce fail-closed AI kill-switch (ai_backend_enabled = 0)
     db.prepare(
       `UPDATE assistant_config
        SET ai_backend_enabled = 0, updated_at = ?, updated_by_actor = 'post_restore_reconcile'
        WHERE id = 'default' AND ai_backend_enabled != 0`
     ).run(nowUtc);
 
-    // Reclaim any mid-flight assistant budget reservations so counters don't leak stale leases
     const budgetResUpdate = db
       .prepare(
         `UPDATE assistant_budget_reservations
@@ -323,7 +712,7 @@ export function runPostRestoreSecurityReconciliation(params: {
       )
       .run(nowUtc, nowUtc);
 
-    // 4. Fail/close in-flight idempotency reservations from before crash/backup window
+    // 4. Fail/close in-flight idempotency reservations
     const idempUpdate = db
       .prepare(
         `UPDATE idempotency_keys
@@ -332,7 +721,7 @@ export function runPostRestoreSecurityReconciliation(params: {
       )
       .run();
 
-    // 5. Expire pending media upload sessions from prior instance
+    // 5. Expire pending media upload sessions
     const uploadSessUpdate = db
       .prepare(
         `UPDATE media_upload_sessions
@@ -341,7 +730,7 @@ export function runPostRestoreSecurityReconciliation(params: {
       )
       .run(nowUtc);
 
-    // 6. Suppress pending enquiry notification outbox items so restore NEVER replays outbound customer/founder emails
+    // 6. Suppress pending enquiry notifications
     const notifUpdate = db
       .prepare(
         `UPDATE enquiry_notifications
@@ -350,7 +739,7 @@ export function runPostRestoreSecurityReconciliation(params: {
       )
       .run(nowUtc);
 
-    // 7. Re-apply DPDP erasure suppression ledger (and deletion_requested_at) strictly respecting legal_hold = 1
+    // 7. Re-apply DPDP erasure ledger respecting legal_hold = 1
     let erasedCount = 0;
     const erasureTargets = new Set<string>([
       ...(params.erasedEnquiryIds ?? []),
@@ -391,6 +780,11 @@ export function runPostRestoreSecurityReconciliation(params: {
       }
     }
 
+    const activeOwnerCountAfter = (
+      db
+        .prepare(`SELECT COUNT(*) AS cnt FROM admin_identities WHERE is_active = 1 AND role = 'owner'`)
+        .get() as { cnt: number }
+    ).cnt;
     const activeCountAfter = (
       db
         .prepare(`SELECT COUNT(*) AS cnt FROM admin_identities WHERE is_active = 1`)
@@ -402,22 +796,24 @@ export function runPostRestoreSecurityReconciliation(params: {
       activationBlockedReason = 'CURRENT_RECONCILIATION_LEDGER_UNAVAILABLE';
     } else if (!productionReauthRequested) {
       activationBlockedReason = 'OWNER_PRODUCTION_REAUTH_REQUIRED';
-    } else if (explicitlyReauthorizedAdminsCount === 0) {
-      activationBlockedReason = 'NO_REAUTHORIZED_OWNER_IDENTITIES';
+    } else if (explicitlyReauthorizedOwnersCount === 0 || Number(activeOwnerCountAfter ?? 0) === 0) {
+      activationBlockedReason = rejectedReasonFromAdmins ?? 'NO_ACTIVE_REAUTHORIZED_OWNER';
     }
     const productionActivationAllowed = activationBlockedReason === null;
 
-    // 8. Append sanitized audit trail record inside restored database
     const report: PostRestoreReconciliationReport = {
       reconciledAtUtc: nowUtc,
       dataRestoredIsolated: true,
       currentLedgerVerified,
       ...(verifiedLedger ? { currentLedgerId: verifiedLedger.ledgerId } : {}),
+      ...(verifiedLedger ? { ledgerRevision: verifiedLedger.ledgerRevision } : {}),
+      ...(verifiedLedger ? { ledgerTargetEnvironment: verifiedLedger.targetEnvironment } : {}),
       productionActivationAllowed,
       activationBlockedReason,
       historicalActiveAdminsLockedDown,
       postSnapshotDeactivatedAdminsApplied,
       explicitlyReauthorizedAdminsCount,
+      explicitlyReauthorizedOwnersCount,
       deactivatedAdminsPreserved,
       activeAdminsPreserved: Number(activeCountAfter ?? 0),
       revokedAuthorizationsPreserved: revokedAuthCount,

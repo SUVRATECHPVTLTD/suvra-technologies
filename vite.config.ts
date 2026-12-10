@@ -4,10 +4,15 @@ import fs from 'fs';
 import path from 'path';
 import { defineConfig } from 'vite';
 import {
+  getAllPrerenderRoutes,
+  injectPrerenderedRouteHtml,
+} from './src/config/prerenderCatalog.ts';
+import {
   buildRobotsTxt,
   buildSitemapXml,
   isNonIndexablePreviewOrigin,
 } from './src/config/seoRoutes.ts';
+import { LEGAL_POLICY_LIST, isPolicyPublished } from './src/data/legalPolicies.ts';
 
 function resolveEnvSiteOrigin(): string {
   const raw =
@@ -35,8 +40,70 @@ function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
+function buildEnvironmentHeadersFile(allowIndexing: boolean, isPreview: boolean): string {
+  const enableHsts = !isPreview && process.env.ENABLE_HSTS === 'true';
+  const globalHeaders = [
+    '/*',
+    "  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self' mailto: https://wa.me; object-src 'none';",
+    '  X-Frame-Options: SAMEORIGIN',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    '  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()',
+    '  X-XSS-Protection: 0',
+    ...(isPreview || !allowIndexing ? ['  X-Robots-Tag: noindex, nofollow'] : []),
+    ...(enableHsts ? ['  Strict-Transport-Security: max-age=15552000'] : []),
+  ].join('\n');
+
+  const unpublishedLegalRules = LEGAL_POLICY_LIST.filter(
+    (policy) => !isPolicyPublished(policy)
+  )
+    .flatMap((policy) => [
+      '',
+      `${policy.route}`,
+      '  X-Robots-Tag: noindex, nofollow',
+      '  Cache-Control: public, max-age=0, must-revalidate',
+      '',
+      `${policy.route}/`,
+      '  X-Robots-Tag: noindex, nofollow',
+      '  Cache-Control: public, max-age=0, must-revalidate',
+    ])
+    .join('\n');
+
+  const cacheRules = [
+    '',
+    '/assets/*',
+    '  Cache-Control: public, max-age=31536000, immutable',
+    '',
+    '/brand/*',
+    '  Cache-Control: public, max-age=604800',
+    '',
+    '/icons/*',
+    '  Cache-Control: public, max-age=604800',
+    '',
+    '/theme-init.js',
+    '  Cache-Control: public, max-age=86400',
+    '',
+    '/index.html',
+    '  Cache-Control: public, max-age=0, must-revalidate',
+    '',
+    '/404.html',
+    '  X-Robots-Tag: noindex, nofollow',
+    '  Cache-Control: public, max-age=0, must-revalidate',
+    '',
+    '/robots.txt',
+    '  Cache-Control: public, max-age=3600',
+    '',
+    '/sitemap.xml',
+    '  Cache-Control: public, max-age=3600',
+    '',
+  ].join('\n');
+
+  return `${globalHeaders}\n${unpublishedLegalRules}\n${cacheRules}`;
+}
+
 export default defineConfig(() => {
   const envOrigin = resolveEnvSiteOrigin();
+  const explicitSiteUrl = (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim().replace(/\/$/, '');
   const allowIndexing = isEnvIndexingAllowed(envOrigin);
   const gscVerification = (
     process.env.VITE_GSC_VERIFICATION ||
@@ -51,9 +118,7 @@ export default defineConfig(() => {
       'import.meta.env.VITE_PREVIEW_URL': JSON.stringify(
         (process.env.APP_URL || '').trim().replace(/\/$/, '')
       ),
-      'import.meta.env.VITE_SITE_URL': JSON.stringify(
-        (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim().replace(/\/$/, '')
-      ),
+      'import.meta.env.VITE_SITE_URL': JSON.stringify(explicitSiteUrl),
       'import.meta.env.VITE_ALLOW_INDEXING': JSON.stringify(
         allowIndexing ? 'true' : 'false'
       ),
@@ -63,7 +128,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       {
-        name: 'suvra-dynamic-seo',
+        name: 'suvra-dynamic-seo-and-prerender',
         configResolved(config) {
           resolvedOutDir = path.resolve(config.root, config.build.outDir);
         },
@@ -147,6 +212,45 @@ export default defineConfig(() => {
             buildSitemapXml(buildOrigin, isPreview),
             'utf8'
           );
+          fs.writeFileSync(
+            path.join(resolvedOutDir, '_headers'),
+            buildEnvironmentHeadersFile(allowIndexing, isPreview),
+            'utf8'
+          );
+
+          // Static build-time prerendering for all 57 public routes + 404 fallback
+          const rootIndexPath = path.join(resolvedOutDir, 'index.html');
+          if (fs.existsSync(rootIndexPath)) {
+            const templateHtml = fs.readFileSync(rootIndexPath, 'utf8');
+            const renderOptions = {
+              siteUrl: explicitSiteUrl,
+              allowIndexing,
+              gscVerification,
+            };
+
+            for (const route of getAllPrerenderRoutes()) {
+              const rendered = injectPrerenderedRouteHtml(templateHtml, route, renderOptions);
+              if (route === '/') {
+                fs.writeFileSync(rootIndexPath, rendered.html, 'utf8');
+              } else {
+                const relDir = route.replace(/^\/+/, '');
+                const routeDir = path.join(resolvedOutDir, relDir);
+                fs.mkdirSync(routeDir, { recursive: true });
+                fs.writeFileSync(path.join(routeDir, 'index.html'), rendered.html, 'utf8');
+              }
+            }
+
+            const notFoundRendered = injectPrerenderedRouteHtml(
+              templateHtml,
+              '/404-not-found',
+              renderOptions
+            );
+            fs.writeFileSync(
+              path.join(resolvedOutDir, '404.html'),
+              notFoundRendered.html,
+              'utf8'
+            );
+          }
         },
       },
     ],

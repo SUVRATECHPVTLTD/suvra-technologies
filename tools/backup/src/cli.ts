@@ -1,6 +1,12 @@
 import { loadAndValidateBackupConfig } from './config';
 import { evaluateCostPreflight } from './costPreflight';
-import { createInMemoryKeyManager, loadOrCreateFileKeyManager, type KeyManager } from './keyManager';
+import {
+  createInMemoryKeyManager,
+  loadOrCreateAuthorizationKeystore,
+  loadOrCreateFileKeyManager,
+  type AuthorizationAuthority,
+  type KeyManager,
+} from './keyManager';
 import { createSanitizedLogger } from './logger';
 import { runBackupPipeline } from './orchestrator';
 import { readFileNoFollow } from './pathSafety';
@@ -9,7 +15,7 @@ import { buildRetentionPlan, executeRetentionPrune } from './retention';
 import { loadOperationalState } from './state';
 import { generateOperationalStatus, renderOperationalReportMarkdown } from './status';
 import { createLocalVaultDestination } from './storageLocal';
-import type { SignedSecurityReconciliationLedger } from './types';
+import type { RuntimeEnvironment, SignedSecurityReconciliationLedger } from './types';
 import { verifyBackupArtifactSet } from './verify';
 
 interface ParsedArgs {
@@ -198,11 +204,37 @@ async function main() {
         const km = resolveKeyManager(config.keystorePath, config.localVaultDir, config.encryptionKeyId, false);
         const confirm = flags['confirm-isolated-restore'] === true;
         const ledgerPath = getStringFlag(flags, 'reconciliation-ledger');
+        const targetEnvRaw = getStringFlag(flags, 'target-env');
+        const targetEnvironment: RuntimeEnvironment =
+          targetEnvRaw === 'production' || targetEnvRaw === 'staging' || targetEnvRaw === 'local'
+            ? targetEnvRaw
+            : config.mode === 'remote'
+              ? 'production'
+              : 'local';
+        const sourceEnvRaw = getStringFlag(flags, 'source-env');
+        const expectedSourceEnvironment: RuntimeEnvironment | undefined =
+          sourceEnvRaw === 'production' || sourceEnvRaw === 'staging' || sourceEnvRaw === 'local'
+            ? sourceEnvRaw
+            : undefined;
         let reconciliationLedger: SignedSecurityReconciliationLedger | undefined;
+        let authorizationAuthority: AuthorizationAuthority | undefined;
         if (ledgerPath) {
           reconciliationLedger = JSON.parse(
             readFileNoFollow(ledgerPath, 2 * 1024 * 1024).toString('utf8')
           ) as SignedSecurityReconciliationLedger;
+          const authKeyFile =
+            getStringFlag(flags, 'auth-key-file') ?? envOverrides.BACKUP_AUTH_KEYSTORE_PATH;
+          if (!authKeyFile) {
+            throw new Error(
+              '--auth-key-file (or BACKUP_AUTH_KEYSTORE_PATH) is required to authenticate a signed reconciliation ledger.'
+            );
+          }
+          authorizationAuthority = loadOrCreateAuthorizationKeystore(authKeyFile, {
+            createIfMissing: false,
+            environment: targetEnvironment,
+            vaultDirForCustodyCheck: config.localVaultDir,
+            ...(config.keystorePath ? { backupKeystorePathForCustodyCheck: config.keystorePath } : {}),
+          });
         }
         const productionReauth = flags['production-reauth'] === true;
 
@@ -214,7 +246,10 @@ async function main() {
           targetDir: target,
           confirmIsolatedRestore: confirm,
           reconcile: flags['no-reconcile'] === true ? false : true,
+          targetEnvironment,
+          ...(expectedSourceEnvironment ? { expectedSourceEnvironment } : {}),
           ...(reconciliationLedger ? { reconciliationLedger } : {}),
+          ...(authorizationAuthority ? { authorizationAuthority } : {}),
           productionReauth,
         });
         process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

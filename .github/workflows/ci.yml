@@ -29,11 +29,11 @@ jobs:
       - name: Frontend TypeScript typecheck
         run: bun run lint
 
-      - name: Frontend Assistant & security unit tests
-        run: bun test src/__tests__
-
       - name: Production Vite build
         run: bun run build
+
+      - name: Frontend Assistant & security unit tests
+        run: bun test src/__tests__
 
       - name: Verify no unpublished draft pricing, backend code, or secrets leaked in dist
         run: |
@@ -239,10 +239,10 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Verify zero backup secrets, keys, vaults, or SQLite artifacts tracked in git
+      - name: Verify zero backup secrets, keys, vaults, reconciliation ledgers, or SQLite artifacts tracked in git
         run: |
-          if git ls-files | grep -E '(^|/)(tools/backup/\.env(\.|$)|.*\.keystore\.json$|.*\.enc$|.*\.sqlite$|.*\.db$|.*\.bak$)' | grep -v '\.env\.example$'; then
-            echo "ERROR: Forbidden secret, key, encrypted blob, or database artifact tracked in git!"
+          if git ls-files | grep -E '(^|/)(tools/backup/\.env(\.|$)|.*\.keystore(\.|$)|.*reconciliation.*ledger.*\.json$|.*\.reconciliation\.json$|.*\.ledger\.json$|.*\.enc$|.*\.sqlite.*$|.*\.db(-wal|-shm)?$|.*\.bak$)' | grep -v '\.env\.example$'; then
+            echo "ERROR: Forbidden secret, key, reconciliation ledger, encrypted blob, or database artifact tracked in git!"
             exit 1
           fi
           grep -q '^BACKUP_MODE=local$' tools/backup/.env.example
@@ -269,4 +269,18 @@ jobs:
 
       - name: Execute 34-scenario B09-R2 isolated E2E verification suite (including isolated Worker recovery)
         run: node scripts/verify-b09-e2e.mjs
+
+      - name: Verify no generated dist, dist-admin, state, or secret artifacts are tracked in git
+        run: |
+          if git ls-files | grep -E '^(dist/|dist-admin/|dist-.*-e2e/|\.backup-state/|.*\.backup-state/|\.env($|\.(staging|production)$))'; then
+            echo "ERROR: Generated build artifacts, backup state, or secret env files are tracked in git!"
+            exit 1
+          fi
+          echo "Generated build artifact and secret file tracking hygiene verified."
+
+      - name: Validate B10 release configuration and strict disabled production activation gates
+        run: |
+          node scripts/validate-production-release.mjs --target local --json
+          node scripts/verify-b10-e2e.mjs
+
 

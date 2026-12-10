@@ -48,6 +48,7 @@ import type {
   BackupManifest,
   BackupRunRecord,
   EncryptedBlobRef,
+  RemoteProviderUsageEvidence,
   SensitiveR2Entry,
   SignedManifestDocument,
 } from './types';
@@ -63,6 +64,8 @@ export interface RunBackupOptions {
   destinationOverride?: BackupStorageDestination;
   fetchImpl?: typeof fetch;
   remoteD1ApiBaseUrl?: string;
+  remoteProviderUsageEvidence?: RemoteProviderUsageEvidence;
+  requireProviderEvidence?: boolean;
   sourceGitCommit?: string;
   lockTtlMs?: number;
   nowIso?: string;
@@ -292,11 +295,18 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
     upsertRunRecord(state, { ...runRecord });
     saveOperationalState(config.stateDir, state, lock);
 
-    // Pre-network budget & authorization gate BEFORE any D1/R2/OCI calls
+    // Pre-network budget & remote provider authorization gate BEFORE any D1/R2/OCI calls
     const preNetGate = checkPreNetworkBudgetGate({
       config,
       state,
       estimatedInitialDiscoveryRequests: 3,
+      ...(options.remoteProviderUsageEvidence
+        ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
+        : {}),
+      ...(options.requireProviderEvidence !== undefined
+        ? { requireProviderEvidence: options.requireProviderEvidence }
+        : {}),
+      operation: 'backup',
       nowIso,
     });
     if (!preNetGate.allowed) {
@@ -425,10 +435,12 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
     const dedupeCandidates = new Map<string, { fp: string; hit: DedupeEntry }>();
     const candidateManifestBackups = new Set<string>();
     let estimatedNewMediaBytes = 0;
+    let worstCaseAllMediaBytes = 0;
     let estimatedNewUploads = 3; // d1 snapshot + inventory + manifest
     let estimatedVerificationReads = 3; // post-upload manifest + d1 + inventory verify reads
 
     for (const obj of r2Scan.objects) {
+      worstCaseAllMediaBytes += obj.byteSize + 256;
       const fp = computeKeyedDedupeFingerprint({
         manifestMacKey: activeKey.manifestMacKey,
         scope: obj.scope,
@@ -456,9 +468,16 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       currentVaultBytes: vaultUsage.totalBytes,
       estimate: {
         estimatedNewUploadBytes: d1Snap.snapshotByteSize + estimatedNewMediaBytes + 16_384,
+        worstCaseNoDedupeUploadBytes: d1Snap.snapshotByteSize + worstCaseAllMediaBytes + 16_384,
         estimatedObjectCount: r2Scan.objects.length + 3,
         estimatedApiRequests: totalConsumedSoFar + estimatedNewUploads + estimatedVerificationReads,
       },
+      ...(options.remoteProviderUsageEvidence
+        ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
+        : {}),
+      ...(options.requireProviderEvidence !== undefined
+        ? { requireProviderEvidence: options.requireProviderEvidence }
+        : {}),
       nowIso,
     });
 
@@ -732,6 +751,21 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
         });
         continue;
       }
+
+      // Runtime pre-encryption headroom check (protects against invalidated dedupe pushing run over ceiling)
+      if (totalUploadedCiphertextBytes + obj.byteSize > config.maxRunBytes) {
+        throw new BackupPipelineError(
+          'MAX_RUN_BYTES_EXCEEDED',
+          `Projected ciphertext (${totalUploadedCiphertextBytes + obj.byteSize} B) exceeds BACKUP_MAX_RUN_BYTES (${config.maxRunBytes} B).`
+        );
+      }
+      if (vaultUsage.totalBytes + totalUploadedCiphertextBytes + obj.byteSize > config.maxStorageBytes) {
+        throw new BackupPipelineError(
+          'STORAGE_BUDGET_CEILING_EXCEEDED',
+          `Projected vault storage (${vaultUsage.totalBytes + totalUploadedCiphertextBytes + obj.byteSize} B) exceeds ceiling (${config.maxStorageBytes} B).`
+        );
+      }
+      assertBudgetHeadroom(pendingUploads.length + 3);
 
       // Encrypt from local/staged file cleanly
       const opaqueId = `${obj.scope === 'public_cms' ? 'pub' : 'prv'}-${crypto.randomUUID()}`;
@@ -1089,6 +1123,15 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       runRecord.completedAt = completedAt;
       runRecord.lastVerifiedAt = completedAt;
       runRecord.verifiedManifestSha256 = verifiedManifestSha256;
+      runRecord.evidence = {
+        artifactIntegrityVerified: true,
+        artifactIntegrityVerifiedAt: completedAt,
+        artifactIntegrityManifestSha256: verifiedManifestSha256,
+        isolatedRestoreVerified: false,
+        reconciliationApplied: false,
+        applicationRecoveryVerified: false,
+        productionReopeningAuthorized: false,
+      };
       transition('verified');
 
       for (const item of newDedupeEntries) {

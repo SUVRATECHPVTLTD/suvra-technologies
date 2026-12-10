@@ -101,12 +101,15 @@ export function getInMemoryDevAuthEmail(): string | undefined {
 }
 
 let activeRequestController = new AbortController();
+let activeSessionGeneration = 0;
 let onSessionInvalidatedHandler:
-  | ((info: { status: number; code: string; message: string }) => void)
+  | ((info: { status: number; code: string; message: string; generationAtRequest: number }) => void)
   | null = null;
 
 export function registerSessionInvalidationHandler(
-  handler: ((info: { status: number; code: string; message: string }) => void) | null
+  handler:
+    | ((info: { status: number; code: string; message: string; generationAtRequest: number }) => void)
+    | null
 ): void {
   onSessionInvalidatedHandler = handler;
 }
@@ -115,9 +118,24 @@ export function getActiveAdminAbortSignal(): AbortSignal {
   return activeRequestController.signal;
 }
 
-export function abortAllAdminRequests(reason = 'SESSION_RESET'): AbortController {
+export function getActiveSessionGeneration(): number {
+  return activeSessionGeneration;
+}
+
+export function setActiveSessionGeneration(generation: number): void {
+  if (Number.isInteger(generation) && generation >= 0) {
+    activeSessionGeneration = generation;
+  }
+}
+
+export function abortAllAdminRequests(reason = 'SESSION_RESET', nextGeneration?: number): AbortController {
   activeRequestController.abort(reason);
   activeRequestController = new AbortController();
+  if (typeof nextGeneration === 'number' && Number.isInteger(nextGeneration) && nextGeneration >= 0) {
+    activeSessionGeneration = nextGeneration;
+  } else {
+    activeSessionGeneration += 1;
+  }
   return activeRequestController;
 }
 
@@ -140,11 +158,27 @@ function buildAuthHeaders(extra?: Record<string, string>): Record<string, string
   return headers;
 }
 
+function isAccessHtmlRedirectResponse(response: Response): boolean {
+  const contentType = (response.headers.get('Content-Type') ?? '').toLowerCase();
+  if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
+    return true;
+  }
+  if (
+    response.redirected &&
+    typeof response.url === 'string' &&
+    /\/cdn-cgi\/access\/|cloudflareaccess\.com/i.test(response.url)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function createLinkedAbortController(
   callerSignal: AbortSignal | undefined,
   timeoutMs: number
 ) {
   const sessionSignal = activeRequestController.signal;
+  const requestGeneration = activeSessionGeneration;
   const composed = new AbortController();
   let timedOut = false;
 
@@ -183,8 +217,11 @@ function createLinkedAbortController(
 
   return {
     signal: composed.signal,
+    requestGeneration,
+    isStaleGeneration: () => requestGeneration !== activeSessionGeneration,
     isTimedOut: () => timedOut,
-    isAbortedWithoutTimeout: () => composed.signal.aborted && !timedOut,
+    isAbortedWithoutTimeout: () =>
+      (composed.signal.aborted || requestGeneration !== activeSessionGeneration) && !timedOut,
     cleanup,
   };
 }
@@ -192,13 +229,20 @@ function createLinkedAbortController(
 function notifyUnauthorizedIfEnabled(
   status: number,
   errorObj: { code: string; message: string },
-  notifySessionInvalidation: boolean
+  notifySessionInvalidation: boolean,
+  generationAtRequest: number
 ): void {
-  if (status === 401 && notifySessionInvalidation && onSessionInvalidatedHandler) {
+  if (
+    status === 401 &&
+    notifySessionInvalidation &&
+    onSessionInvalidatedHandler &&
+    generationAtRequest === activeSessionGeneration
+  ) {
     onSessionInvalidatedHandler({
       status: 401,
       code: errorObj.code,
       message: errorObj.message,
+      generationAtRequest,
     });
   }
 }
@@ -268,7 +312,44 @@ async function requestJson<T>(
       ...(init?.jsonBody !== undefined ? { body: JSON.stringify(init.jsonBody) } : {}),
     });
 
+    if (linked.isAbortedWithoutTimeout() || linked.isStaleGeneration()) {
+      return {
+        ok: false,
+        status: 0,
+        aborted: true,
+        error: {
+          code: 'REQUEST_ABORTED',
+          message: 'Administrative request cancelled due to session change.',
+        },
+      };
+    }
+
+    if (isAccessHtmlRedirectResponse(response)) {
+      const errorObj = {
+        code: 'ACCESS_AUTH_REDIRECT',
+        message: 'Zero Trust login redirect detected. Please re-authenticate via Cloudflare Access.',
+      };
+      notifyUnauthorizedIfEnabled(401, errorObj, notifySessionInvalidation, linked.requestGeneration);
+      return {
+        ok: false,
+        status: response.status === 200 ? 401 : response.status,
+        error: errorObj,
+      };
+    }
+
     const parsed: unknown = await response.json().catch(() => null);
+
+    if (linked.isAbortedWithoutTimeout() || linked.isStaleGeneration()) {
+      return {
+        ok: false,
+        status: 0,
+        aborted: true,
+        error: {
+          code: 'REQUEST_ABORTED',
+          message: 'Administrative request cancelled due to session change.',
+        },
+      };
+    }
 
     if (!response.ok) {
       const parsedError = validateErrorEnvelope(parsed);
@@ -283,7 +364,12 @@ async function requestJson<T>(
                   ? 'Insufficient role permissions or forbidden origin.'
                   : `Request failed with HTTP ${response.status}.`,
           };
-      notifyUnauthorizedIfEnabled(response.status, errorObj, notifySessionInvalidation);
+      notifyUnauthorizedIfEnabled(
+        response.status,
+        errorObj,
+        notifySessionInvalidation,
+        linked.requestGeneration
+      );
       return {
         ok: false,
         status: response.status,
@@ -451,6 +537,15 @@ export const adminApi = {
         headers: buildAuthHeaders({ Accept: 'text/csv' }),
       });
 
+      if (linked.isAbortedWithoutTimeout() || linked.isStaleGeneration()) {
+        return {
+          ok: false,
+          status: 0,
+          aborted: true,
+          error: { code: 'REQUEST_ABORTED', message: 'CSV export cancelled due to session change.' },
+        };
+      }
+
       if (!response.ok) {
         const parsedErr: unknown = await response.json().catch(() => null);
         const validatedErr = validateErrorEnvelope(parsedErr);
@@ -460,7 +555,7 @@ export const adminApi = {
               code: response.status === 401 ? 'UNAUTHORIZED' : `HTTP_${response.status}`,
               message: 'Failed to export enquiries CSV.',
             };
-        notifyUnauthorizedIfEnabled(response.status, errorObj, true);
+        notifyUnauthorizedIfEnabled(response.status, errorObj, true, linked.requestGeneration);
         return {
           ok: false,
           status: response.status,
@@ -983,6 +1078,24 @@ export const adminApi = {
         body: params.bytes,
       });
 
+      if (linked.isAbortedWithoutTimeout() || linked.isStaleGeneration()) {
+        return {
+          ok: false,
+          status: 0,
+          aborted: true,
+          error: { code: 'REQUEST_ABORTED', message: 'Binary upload cancelled due to session change.' },
+        };
+      }
+
+      if (isAccessHtmlRedirectResponse(response)) {
+        const errorObj = {
+          code: 'ACCESS_AUTH_REDIRECT',
+          message: 'Zero Trust login redirect detected during binary upload.',
+        };
+        notifyUnauthorizedIfEnabled(401, errorObj, true, linked.requestGeneration);
+        return { ok: false, status: response.status === 200 ? 401 : response.status, error: errorObj };
+      }
+
       const parsed: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         const parsedErr = validateErrorEnvelope(parsed);
@@ -992,7 +1105,7 @@ export const adminApi = {
               code: response.status === 401 ? 'UNAUTHORIZED' : `HTTP_${response.status}`,
               message: 'Binary quarantine upload failed.',
             };
-        notifyUnauthorizedIfEnabled(response.status, errorObj, true);
+        notifyUnauthorizedIfEnabled(response.status, errorObj, true, linked.requestGeneration);
         return { ok: false, status: response.status, error: errorObj };
       }
 
@@ -1154,6 +1267,22 @@ export const adminApi = {
           'X-Download-Token': tokenRes.data.downloadToken,
         }),
       });
+      if (linked.isAbortedWithoutTimeout() || linked.isStaleGeneration()) {
+        return {
+          ok: false,
+          status: 0,
+          aborted: true,
+          error: { code: 'REQUEST_ABORTED', message: 'Download cancelled due to session change.' },
+        };
+      }
+      if (isAccessHtmlRedirectResponse(response)) {
+        const errorObj = {
+          code: 'ACCESS_AUTH_REDIRECT',
+          message: 'Zero Trust login redirect detected during media download.',
+        };
+        notifyUnauthorizedIfEnabled(401, errorObj, true, linked.requestGeneration);
+        return { ok: false, status: response.status === 200 ? 401 : response.status, error: errorObj };
+      }
       if (!response.ok) {
         const parsedErr: unknown = await response.json().catch(() => null);
         const validatedErr = validateErrorEnvelope(parsedErr);
@@ -1163,7 +1292,7 @@ export const adminApi = {
               code: response.status === 401 ? 'UNAUTHORIZED' : `HTTP_${response.status}`,
               message: 'Authorized download failed.',
             };
-        notifyUnauthorizedIfEnabled(response.status, errorObj, true);
+        notifyUnauthorizedIfEnabled(response.status, errorObj, true, linked.requestGeneration);
         return {
           ok: false,
           status: response.status,

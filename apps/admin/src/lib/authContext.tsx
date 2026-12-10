@@ -73,7 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     managerRef.current = createSessionLifecycleManager({
       fetchMe: (signal) => adminApi.getMe(signal),
       fetchSecurityContext: (signal) => adminApi.getSecurityContext(signal),
-      abortRequests: (reason) => abortAllAdminRequests(reason),
+      abortRequests: (reason, nextGeneration) => abortAllAdminRequests(reason, nextGeneration),
       clearLocalDevIdentity: () => setInMemoryDevAuthEmail(undefined),
       onStateChange: (next) => {
         setSnapshot(next);
@@ -89,10 +89,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         code: info.code,
         message: info.message,
         source: 'resource',
+        generationAtRequest: info.generationAtRequest,
       });
     });
 
     void manager.refreshSession('init');
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel('suvra-admin-session-sync');
+        channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
+          if (event?.data?.type === 'logout') {
+            manager.beginLogout();
+          } else if (event?.data?.type === 'revalidate') {
+            void manager.refreshSession('revalidate');
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
 
     const handleVisibilityOrFocus = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
@@ -115,6 +132,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       registerSessionInvalidationHandler(null);
+      if (channel) {
+        try {
+          channel.close();
+        } catch {
+          // ignore cleanup error
+        }
+      }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       }
@@ -131,6 +155,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback((logoutUrl = '/cdn-cgi/access/logout') => {
     managerRef.current!.beginLogout();
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const ch = new BroadcastChannel('suvra-admin-session-sync');
+        ch.postMessage({ type: 'logout' });
+        ch.close();
+      } catch {
+        // ignore channel error
+      }
+    }
     if (typeof window !== 'undefined' && logoutUrl) {
       window.location.assign(logoutUrl);
     }

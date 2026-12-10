@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { emitSanitizedAlert } from './alerting';
+import { checkPreNetworkBudgetGate, validateRemoteProviderAuthorization } from './costPreflight';
 import { decryptArtifact, decryptFileStreaming, sha256Hex } from './crypto';
 import { inspectSqliteSnapshotDatabase } from './d1Snapshot';
 import type { KeyManager } from './keyManager';
@@ -12,7 +13,22 @@ import { createPrivateStagingDir, lstatIfExists, writeFileExclusiveOrAtomic, zer
 import { loadOperationalState, recordMonthlyRequests, saveOperationalState, upsertRunRecord } from './state';
 import { createLocalVaultDestination, type BackupStorageDestination } from './storageLocal';
 import { createOciObjectStorageDestination } from './storageOci';
-import type { AssuranceLevel, BackupConfig, BackupManifest, SignedManifestDocument } from './types';
+import type {
+  AssuranceLevel,
+  BackupConfig,
+  BackupManifest,
+  RemoteProviderUsageEvidence,
+  SignedManifestDocument,
+} from './types';
+
+export class BackupVerifyError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'BackupVerifyError';
+    this.code = code;
+  }
+}
 
 export interface VerifyBackupResult {
   backupId: string;
@@ -56,6 +72,8 @@ export async function verifyBackupArtifactSet(params: {
   deep?: boolean;
   repoMigrationsDir?: string;
   destinationOverride?: BackupStorageDestination;
+  remoteProviderUsageEvidence?: RemoteProviderUsageEvidence;
+  requireProviderEvidence?: boolean;
   activeLock?: AcquiredLock;
   nowUtc?: string;
 }): Promise<VerifyBackupResult> {
@@ -65,6 +83,7 @@ export async function verifyBackupArtifactSet(params: {
   let checkedObjects = 0;
   let requestsUsed = 0;
   let manifestSha256: string | undefined;
+  const nowIso = params.nowUtc ?? new Date().toISOString();
 
   const ownedLock = params.activeLock
     ? null
@@ -81,13 +100,34 @@ export async function verifyBackupArtifactSet(params: {
   );
 
   try {
+    const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
+
+    const preNetGate = checkPreNetworkBudgetGate({
+      config,
+      state,
+      estimatedInitialDiscoveryRequests: deep ? 4 : 2,
+      ...(params.remoteProviderUsageEvidence
+        ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
+        : {}),
+      ...(params.requireProviderEvidence !== undefined
+        ? { requireProviderEvidence: params.requireProviderEvidence }
+        : {}),
+      operation: 'verify',
+      nowIso,
+    });
+    if (!preNetGate.allowed) {
+      throw new BackupVerifyError(
+        preNetGate.reasonCode ?? 'PRE_NETWORK_REQUEST_BUDGET_EXHAUSTED',
+        preNetGate.reasonMessage ?? 'Verification blocked by pre-network budget/provider gate.'
+      );
+    }
+
     const destination: BackupStorageDestination =
       params.destinationOverride ??
       (config.storageProvider === 'oci'
         ? createOciObjectStorageDestination({ config, logger: params.logger })
         : createLocalVaultDestination(config.localVaultDir));
 
-    const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
     stagingDir = createPrivateStagingDir('suvra-b09-verify-');
 
     const manifestKey = `manifests/${backupId}.manifest.json`;
@@ -109,6 +149,28 @@ export async function verifyBackupArtifactSet(params: {
     }
 
     if (manifest) {
+      const estimatedCheckRequests = 2 + manifest.r2.vaultArtifactIndex.length;
+      const providerAuth = validateRemoteProviderAuthorization({
+        config,
+        state,
+        projectedRunBytes: 0,
+        projectedRunRequests: requestsUsed + estimatedCheckRequests,
+        ...(params.remoteProviderUsageEvidence
+          ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
+          : {}),
+        ...(params.requireProviderEvidence !== undefined
+          ? { requireProviderEvidence: params.requireProviderEvidence }
+          : {}),
+        operation: 'verify',
+        nowIso,
+      });
+      if (!providerAuth.allowed) {
+        throw new BackupVerifyError(
+          providerAuth.reasonCode ?? 'REMOTE_AUTHORIZATION_FAILED',
+          providerAuth.reasonMessage ?? 'Remote verification authorization check failed.'
+        );
+      }
+
       // 1. Verify D1 snapshot
       try {
         const d1Ref = manifest.d1.encryptedSnapshot;
@@ -254,8 +316,19 @@ export async function verifyBackupArtifactSet(params: {
     }
 
     const verified = failures.length === 0;
-    const nowIso = params.nowUtc ?? new Date().toISOString();
     const run = state.runs.find((r) => r.backupId === backupId);
+
+    const prevEvidence = run?.evidence;
+    const restoreMatchesManifest =
+      Boolean(run?.lastRestoreTestedAt) &&
+      Boolean(run?.restoreTestedManifestSha256) &&
+      run?.restoreTestedManifestSha256 === manifestSha256 &&
+      Boolean(run?.restoreRunId) &&
+      run?.restoreReconciled === true &&
+      prevEvidence?.isolatedRestoreVerified === true &&
+      prevEvidence?.isolatedRestoreManifestSha256 === manifestSha256 &&
+      prevEvidence?.reconciliationApplied === true &&
+      prevEvidence?.isolatedRestoreRunId === run?.restoreRunId;
 
     let nextAssurance: AssuranceLevel;
     if (!verified) {
@@ -263,10 +336,7 @@ export async function verifyBackupArtifactSet(params: {
     } else if (!deep) {
       nextAssurance = 'shallow_checked';
     } else {
-      const restoreMatchesManifest =
-        Boolean(run?.lastRestoreTestedAt) &&
-        Boolean(run?.restoreTestedManifestSha256) &&
-        run?.restoreTestedManifestSha256 === manifestSha256;
+      // Never fabricate reconciliation or promote a forensic (--no-reconcile) restore to fully_recoverable
       nextAssurance = restoreMatchesManifest ? 'fully_recoverable' : 'integrity_verified';
     }
 
@@ -277,6 +347,27 @@ export async function verifyBackupArtifactSet(params: {
           if (manifestSha256) {
             run.verifiedManifestSha256 = manifestSha256;
           }
+          run.evidence = {
+            artifactIntegrityVerified: true,
+            artifactIntegrityVerifiedAt: nowIso,
+            ...(manifestSha256 ? { artifactIntegrityManifestSha256: manifestSha256 } : {}),
+            isolatedRestoreVerified: restoreMatchesManifest,
+            ...(restoreMatchesManifest && prevEvidence?.isolatedRestoreVerifiedAt
+              ? { isolatedRestoreVerifiedAt: prevEvidence.isolatedRestoreVerifiedAt }
+              : {}),
+            ...(restoreMatchesManifest && prevEvidence?.isolatedRestoreManifestSha256
+              ? { isolatedRestoreManifestSha256: prevEvidence.isolatedRestoreManifestSha256 }
+              : {}),
+            ...(restoreMatchesManifest && prevEvidence?.isolatedRestoreRunId
+              ? { isolatedRestoreRunId: prevEvidence.isolatedRestoreRunId }
+              : {}),
+            reconciliationApplied: restoreMatchesManifest && Boolean(prevEvidence?.reconciliationApplied),
+            ...(restoreMatchesManifest && prevEvidence?.reconciliationLedgerId
+              ? { reconciliationLedgerId: prevEvidence.reconciliationLedgerId }
+              : {}),
+            applicationRecoveryVerified: restoreMatchesManifest && Boolean(prevEvidence?.applicationRecoveryVerified),
+            productionReopeningAuthorized: restoreMatchesManifest && Boolean(prevEvidence?.productionReopeningAuthorized),
+          };
           run.assuranceLevel = nextAssurance;
           if (run.state !== 'verified') {
             run.state = 'verified';
@@ -290,12 +381,21 @@ export async function verifyBackupArtifactSet(params: {
           }
         }
       } else {
-        // Invalidate stale verification/recoverability evidence on ANY failure
+        // Invalidate ALL stale verification/recoverability/restore evidence on ANY failure
         delete run.lastVerifiedAt;
         delete run.verifiedManifestSha256;
         delete run.lastRestoreTestedAt;
         delete run.restoreTestedManifestSha256;
+        delete run.restoreRunId;
+        run.restoreReconciled = false;
         run.restoreProductionActivationAllowed = false;
+        run.evidence = {
+          artifactIntegrityVerified: false,
+          isolatedRestoreVerified: false,
+          reconciliationApplied: false,
+          applicationRecoveryVerified: false,
+          productionReopeningAuthorized: false,
+        };
         run.assuranceLevel = 'none';
         run.state = 'failed';
         run.errorCode = 'VERIFICATION_FAILED';

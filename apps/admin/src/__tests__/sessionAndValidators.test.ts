@@ -1,14 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { validateAdminBuildOutDir } from '../../buildPathSafety';
 import {
   abortAllAdminRequests,
   adminApi,
   getActiveAdminAbortSignal,
+  getActiveSessionGeneration,
   getInMemoryDevAuthEmail,
   isLoopbackBrowserOrigin,
   LOCAL_DEV_AUTH_UI_ENABLED,
   registerSessionInvalidationHandler,
+  setActiveSessionGeneration,
   setInMemoryDevAuthEmail,
 } from '../lib/apiClient';
 import {
@@ -710,4 +715,172 @@ describe('Centralized sessionLifecycle manager', () => {
     const combined = `${proc.stdout ?? ''} ${proc.stderr ?? ''}`;
     expect(combined).toContain('SECURITY BUILD ERROR');
   });
+
+  test('B10 Sec 19: stale 401 from older generation cannot invalidate newer session and Access HTML redirects fail safely', async () => {
+    try {
+      const invalidated: Array<{ status: number; code: string; generationAtRequest: number }> = [];
+      registerSessionInvalidationHandler((info) => {
+        invalidated.push({
+          status: info.status,
+          code: info.code,
+          generationAtRequest: info.generationAtRequest,
+        });
+      });
+
+      setActiveSessionGeneration(5);
+      let resolveDelayed401!: (resp: Response) => void;
+      globalThis.fetch = (() =>
+        new Promise<Response>((resolve) => {
+          resolveDelayed401 = resolve;
+        })) as unknown as typeof fetch;
+
+      const delayedCall = adminApi.getOverview();
+      // Simulate session generation advancing (e.g., user completed re-auth / role switch)
+      abortAllAdminRequests('ROLE_SWITCHED', 6);
+      expect(getActiveSessionGeneration()).toBe(6);
+
+      // Delayed 401 arrives for generation 5 AFTER generation 6 started
+      resolveDelayed401(
+        new Response(
+          JSON.stringify({ success: false, error: { code: 'SESSION_EXPIRED', message: 'Old session' } }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+      const delayedResult = await delayedCall;
+      expect(delayedResult.ok).toBe(false);
+      expect(delayedResult.aborted).toBe(true);
+      expect(delayedResult.error?.code).toBe('REQUEST_ABORTED');
+      expect(invalidated.length).toBe(0);
+
+      // Access HTML redirect on active generation produces safe ACCESS_AUTH_REDIRECT without leaking HTML
+      globalThis.fetch = (async () =>
+        new Response('<html><title>Sign in</title><body>Cloudflare Access</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        })) as unknown as typeof fetch;
+
+      const redirectRes = await adminApi.getOverview();
+      expect(redirectRes.ok).toBe(false);
+      expect(redirectRes.status).toBe(401);
+      expect(redirectRes.error?.code).toBe('ACCESS_AUTH_REDIRECT');
+      expect(redirectRes.error?.message).not.toContain('<html>');
+      expect(invalidated).toEqual([
+        { status: 401, code: 'ACCESS_AUTH_REDIRECT', generationAtRequest: 6 },
+      ]);
+    } finally {
+      resetFetchAndSession();
+    }
+  });
+
+  test('B10 Sec 19: manager ignores handleHttpError when generationAtRequest mismatches current session', async () => {
+    const ownerActor2: AdminActor = {
+      email: 'owner@suvra.example',
+      role: 'owner',
+      permissions: ['enquiries:read', 'security:inspect'],
+      authMethod: 'cloudflare_zero_trust',
+    };
+    const manager = createSessionLifecycleManager({
+      fetchMe: async () => ({ ok: true, status: 200, data: ownerActor2 }),
+      fetchSecurityContext: async () => ({ ok: true, status: 200, data: mockSecCtx }),
+      abortRequests: () => new AbortController(),
+      clearLocalDevIdentity: () => {},
+    });
+
+    await manager.refreshSession('init');
+    const currentGen = manager.getSnapshot().sessionGeneration;
+    expect(currentGen >= 1).toBe(true);
+
+    // Stale 401 from an older generation MUST NOT clear the valid session
+    const invalidated = manager.handleHttpError({
+      status: 401,
+      code: 'SESSION_EXPIRED',
+      message: 'Stale error',
+      source: 'resource',
+      generationAtRequest: currentGen - 1,
+    });
+    expect(invalidated).toBe(false);
+    expect(manager.getSnapshot().actor?.email).toBe('owner@suvra.example');
+  });
+
+  test('B10 Sec 20: canonical Admin build path safety rejects ancestors, source dirs, symlinks, dangling symlinks, and vaults', () => {
+    const adminDir = path.resolve(import.meta.dirname, '..', '..');
+    const tmpSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-admin-path-test-'));
+    try {
+      // Valid production default
+      const prodOut = validateAdminBuildOutDir({
+        configuredOutDirRaw: '',
+        adminRoot: adminDir,
+        isE2eMode: false,
+      });
+      expect(prodOut.endsWith(`${path.sep}dist-admin`)).toBe(true);
+
+      // Rejects repo root, ancestors, source dirs, backup vaults, and dist/
+      for (const badPath of [
+        '../..',
+        '../../..',
+        '../../src',
+        '../../workers/suvra-api',
+        '../../dist',
+        '../../tools/backup/.backup-state',
+        '/tmp/fake.keystore.json',
+      ]) {
+        expect(() =>
+          validateAdminBuildOutDir({
+            configuredOutDirRaw: badPath,
+            adminRoot: adminDir,
+            isE2eMode: true,
+          })
+        ).toThrow(/SECURITY BUILD ERROR/);
+      }
+
+      // Production mode rejects custom outDir different from dist-admin
+      expect(() =>
+        validateAdminBuildOutDir({
+          configuredOutDirRaw: path.join(tmpSandbox, 'custom-prod'),
+          adminRoot: adminDir,
+          isE2eMode: false,
+        })
+      ).toThrow(/SECURITY BUILD ERROR/);
+
+      // Rejects dangling symlink & symlink targeting src/
+      const danglingLink = path.join(tmpSandbox, 'dangling-out');
+      fs.symlinkSync(path.join(tmpSandbox, 'does-not-exist'), danglingLink);
+      expect(() =>
+        validateAdminBuildOutDir({
+          configuredOutDirRaw: danglingLink,
+          adminRoot: adminDir,
+          isE2eMode: true,
+        })
+      ).toThrow(/Symbolic link detected/);
+
+      const srcSymlink = path.join(tmpSandbox, 'src-link');
+      fs.symlinkSync(path.resolve(adminDir, '../../src'), srcSymlink);
+      expect(() =>
+        validateAdminBuildOutDir({
+          configuredOutDirRaw: path.join(srcSymlink, 'out'),
+          adminRoot: adminDir,
+          isE2eMode: true,
+        })
+      ).toThrow(/Symbolic link detected/);
+
+      // Accepts valid isolated E2E path inside os.tmpdir() and ../../dist-admin-e2e
+      const okTmpOut = validateAdminBuildOutDir({
+        configuredOutDirRaw: path.join(tmpSandbox, 'valid-e2e-out'),
+        adminRoot: adminDir,
+        isE2eMode: true,
+      });
+      expect(okTmpOut.includes('valid-e2e-out')).toBe(true);
+
+      const okRepoE2eOut = validateAdminBuildOutDir({
+        configuredOutDirRaw: '../../dist-admin-e2e',
+        adminRoot: adminDir,
+        isE2eMode: true,
+      });
+      expect(okRepoE2eOut.endsWith(`${path.sep}dist-admin-e2e`)).toBe(true);
+    } finally {
+      fs.rmSync(tmpSandbox, { recursive: true, force: true });
+    }
+  });
 });
+
