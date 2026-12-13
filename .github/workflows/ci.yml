@@ -28,6 +28,14 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Validate tracked authoritative templates and materialize sanitized .env examples
+        run: |
+          git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
+          node scripts/materialize-env-templates.mjs --mode validate-sources --json
+          node scripts/materialize-env-templates.mjs --mode materialize --json
+          node scripts/materialize-env-templates.mjs --mode verify --json
+          node scripts/validate-tracked-env-templates.mjs --require-materialized --json
+
       - name: Install frontend, admin, and Worker dependencies
         run: |
           bun install --frozen-lockfile
@@ -93,10 +101,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+
+      - name: Validate tracked authoritative templates and materialize sanitized .env examples
+        run: |
+          git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
+          node scripts/materialize-env-templates.mjs --mode validate-sources --json
+          node scripts/materialize-env-templates.mjs --mode materialize --json
+          node scripts/materialize-env-templates.mjs --mode verify --json
 
       - name: Install admin console dependencies
         run: bun install --cwd apps/admin --frozen-lockfile
@@ -166,9 +186,13 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Verify no secret .dev.vars files are tracked
+      - name: Verify tracked templates and materialize sanitized .env examples
         run: |
           git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
+          node scripts/materialize-env-templates.mjs --mode validate-sources --json
+          node scripts/materialize-env-templates.mjs --mode materialize --json
+          node scripts/materialize-env-templates.mjs --mode verify --json
+          node scripts/validate-tracked-env-templates.mjs --require-materialized --json
 
       - name: Verify no static secrets in wrangler.jsonc
         run: |
@@ -258,6 +282,14 @@ jobs:
           node -e "const p=require('./tools/backup/package.json'); if (Object.keys(p.dependencies||{}).length || Object.keys(p.devDependencies||{}).length) process.exit(1);"
           echo "Backup repository hygiene, fail-closed defaults, and zero-dependency guarantees verified."
 
+      - name: Validate tracked authoritative templates and materialize sanitized .env examples
+        run: |
+          git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
+          node scripts/materialize-env-templates.mjs --mode validate-sources --json
+          node scripts/materialize-env-templates.mjs --mode materialize --json
+          node scripts/materialize-env-templates.mjs --mode verify --json
+          node scripts/validate-tracked-env-templates.mjs --require-materialized --json
+
       - name: Install workspace toolchains for B09 checks
         run: |
           bun install --frozen-lockfile
@@ -283,6 +315,8 @@ jobs:
             exit 1
           fi
           git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
+          node scripts/materialize-env-templates.mjs --mode verify --json
+          node scripts/validate-tracked-env-templates.mjs --require-materialized --json
           echo "Generated build artifact and tracked environment template hygiene verified."
 
       - name: Validate B10 release configuration and strict disabled production activation gates

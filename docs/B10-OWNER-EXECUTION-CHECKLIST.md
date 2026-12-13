@@ -8,20 +8,24 @@
 ## Step 0: Owner GitHub Cleanup & Synchronization (`GATE-01`)
 
 1. Inspect `git status` and diff carefully on Owner's local clone.
-2. Notice `.gitignore` excludes `dist/`, `dist-admin/`, `.backup-state/`, keystores, anti-replay/accounting files, and secret env files, while explicitly allowing only the `10` approved sanitized `.env*.example` and `.dev.vars*.example` templates. If `dist-admin/` (or any previously tracked generated/secret file) was committed earlier on Owner's Git clone, run **once** cleanly:
+2. Notice `.gitignore` excludes `dist/`, `dist-admin/`, `.backup-state/`, keystores, anti-replay/accounting files, and all `.env*` files except the directly tracked `.env.example`, `apps/admin/.env.example`, and `tools/backup/.env.example` templates. The `4` staging/production sanitized templates (`.env.staging.example`, `.env.production.example`, `apps/admin/.env.staging.example`, `apps/admin/.env.production.example`) are deterministically generated from the version-controlled authoritative sources in `config/env-templates/` (`public-staging.env.template`, `public-production.env.template`, `admin-staging.env.template`, `admin-production.env.template`), which AI Studio exports cleanly. If `dist-admin/` (or any previously tracked generated/secret file) was committed earlier on Owner's Git clone, run **once** cleanly:
    ```bash
    git rm -r --cached dist-admin
    ```
-3. **Important AI Studio Dotfile Sync Note**: AI Studio's workspace export filter omits `.env.staging.example`, `.env.production.example`, `apps/admin/.env.staging.example`, and `apps/admin/.env.production.example` even when present on container disk. Before committing or pushing from Owner's local clone, verify all `4` files are present and tracked via `git ls-files` (create/restore any omitted file from the repository's sanitized schema if missing from an exported archive, then stage with `git add`), and run:
+3. Before committing or pushing from Owner's local clone, validate tracked templates and materialize + verify the generated `.env.{staging,production}.example` files locally:
    ```bash
    bun run lint
-   bun run build
+   bun run env:validate-sources --json
+   bun run env:materialize --json
+   bun run env:verify --json
    git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
+   node scripts/validate-tracked-env-templates.mjs --require-materialized --json
+   bun run build
    node scripts/validate-production-release.mjs --target local --json
    ```
 4. Commit after Owner inspection using:
    ```text
-   fix(ci): restore tracked environment templates and install Wrangler for protected-state tests
+   fix(ci): resolve AI Studio dotfile synchronization with secure template materialization
    ```
 5. Push manually only after Owner review and confirm GitHub Actions (`verify-frontend`, `verify-admin`, `verify-backend`, `verify-backups`) all pass green remotely.
 

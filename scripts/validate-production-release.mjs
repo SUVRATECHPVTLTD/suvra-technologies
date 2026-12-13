@@ -120,7 +120,9 @@ export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) 
   return {
     websiteHosting: {
       sourceImplemented: fs.existsSync(path.join(repoRoot, 'wrangler.jsonc')),
-      configurationTemplated: fs.existsSync(path.join(repoRoot, '.env.production.example')),
+      configurationTemplated:
+        fs.existsSync(path.join(repoRoot, '.env.production.example')) ||
+        fs.existsSync(path.join(repoRoot, 'config/env-templates/public-production.env.template')),
       providerProvisioned: false,
       remoteDeployed: false,
       remoteVerified: false,
@@ -170,7 +172,9 @@ export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) 
     },
     zeroTrustAccessAndAdmin: {
       sourceImplemented: fs.existsSync(path.join(repoRoot, 'apps/admin/src/App.tsx')),
-      configurationTemplated: fs.existsSync(path.join(repoRoot, 'apps/admin/.env.production.example')),
+      configurationTemplated:
+        fs.existsSync(path.join(repoRoot, 'apps/admin/.env.production.example')) ||
+        fs.existsSync(path.join(repoRoot, 'config/env-templates/admin-production.env.template')),
       providerProvisioned: false,
       remoteDeployed: false,
       remoteVerified: false,
@@ -220,7 +224,9 @@ export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) 
     },
     seoAndIndexing: {
       sourceImplemented: fs.existsSync(path.join(repoRoot, 'src/config/seoRoutes.ts')),
-      configurationTemplated: fs.existsSync(path.join(repoRoot, '.env.production.example')),
+      configurationTemplated:
+        fs.existsSync(path.join(repoRoot, '.env.production.example')) ||
+        fs.existsSync(path.join(repoRoot, 'config/env-templates/public-production.env.template')),
       providerProvisioned: false,
       remoteDeployed: false,
       remoteVerified: false,

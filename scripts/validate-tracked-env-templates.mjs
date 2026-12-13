@@ -1,6 +1,9 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+export const AUTHORITATIVE_TEMPLATE_DIR = 'config/env-templates';
 
 export const APPROVED_DEV_VARS_TEMPLATES = Object.freeze([
   'workers/suvra-api/.dev.vars.example',
@@ -8,18 +11,40 @@ export const APPROVED_DEV_VARS_TEMPLATES = Object.freeze([
   'workers/suvra-api/.dev.vars.production.example',
 ]);
 
-export const APPROVED_ENV_TEMPLATES = Object.freeze([
+export const APPROVED_DIRECT_ENV_TEMPLATES = Object.freeze([
   '.env.example',
-  '.env.staging.example',
-  '.env.production.example',
   'apps/admin/.env.example',
-  'apps/admin/.env.staging.example',
-  'apps/admin/.env.production.example',
   'tools/backup/.env.example',
+]);
+
+export const AUTHORITATIVE_ENV_TEMPLATE_MAP = Object.freeze({
+  'config/env-templates/public-staging.env.template': '.env.staging.example',
+  'config/env-templates/public-production.env.template': '.env.production.example',
+  'config/env-templates/admin-staging.env.template': 'apps/admin/.env.staging.example',
+  'config/env-templates/admin-production.env.template': 'apps/admin/.env.production.example',
+});
+
+export const AUTHORITATIVE_ENV_TEMPLATES = Object.freeze(
+  Object.keys(AUTHORITATIVE_ENV_TEMPLATE_MAP)
+);
+
+export const MATERIALIZED_ENV_TEMPLATES = Object.freeze(
+  Object.values(AUTHORITATIVE_ENV_TEMPLATE_MAP)
+);
+
+export const APPROVED_ENV_TEMPLATES = Object.freeze([
+  ...APPROVED_DIRECT_ENV_TEMPLATES,
+  ...MATERIALIZED_ENV_TEMPLATES,
 ]);
 
 const APPROVED_DEV_VARS_SET = new Set(APPROVED_DEV_VARS_TEMPLATES);
 const APPROVED_ENV_SET = new Set(APPROVED_ENV_TEMPLATES);
+const AUTHORITATIVE_TEMPLATE_SET = new Set(AUTHORITATIVE_ENV_TEMPLATES);
+const MATERIALIZED_TARGET_TO_SOURCE = Object.freeze(
+  Object.fromEntries(
+    Object.entries(AUTHORITATIVE_ENV_TEMPLATE_MAP).map(([src, dst]) => [dst, src])
+  )
+);
 
 const DEV_VARS_PATH_PATTERN = /(^|\/)\.dev\.vars($|\.)/;
 const ENV_PATH_PATTERN = /(^|\/)\.env($|\.)/;
@@ -189,6 +214,17 @@ export function validateTrackedFilePaths(trackedPaths) {
         message: `Tracked .env file is outside the approved template allowlist: ${filePath}`,
       });
     }
+    if (
+      (filePath === AUTHORITATIVE_TEMPLATE_DIR ||
+        filePath.startsWith(`${AUTHORITATIVE_TEMPLATE_DIR}/`)) &&
+      !AUTHORITATIVE_TEMPLATE_SET.has(filePath)
+    ) {
+      issues.push({
+        code: 'UNEXPECTED_AUTHORITATIVE_TEMPLATE_FILE',
+        filePath,
+        message: `Path inside ${AUTHORITATIVE_TEMPLATE_DIR} is outside the approved authoritative template allowlist: ${filePath}`,
+      });
+    }
   }
 
   const sensitiveCheck = validateSensitiveArtifactPaths(normalizedList);
@@ -202,9 +238,16 @@ export function validateTrackedFilePaths(trackedPaths) {
 
 export function validateTemplateContent(filePathRaw, rawContent) {
   const filePath = normalizeRepoPath(filePathRaw);
+  const policyTargetPath = MATERIALIZED_TARGET_TO_SOURCE[filePath]
+    ? filePath
+    : AUTHORITATIVE_ENV_TEMPLATE_MAP[filePath] || filePath;
   const issues = [];
 
-  if (!APPROVED_DEV_VARS_SET.has(filePath) && !APPROVED_ENV_SET.has(filePath)) {
+  if (
+    !APPROVED_DEV_VARS_SET.has(filePath) &&
+    !APPROVED_ENV_SET.has(filePath) &&
+    !AUTHORITATIVE_TEMPLATE_SET.has(filePath)
+  ) {
     issues.push({
       code: 'UNAPPROVED_TEMPLATE_PATH',
       filePath,
@@ -321,7 +364,10 @@ export function validateTemplateContent(filePathRaw, rawContent) {
     }
   }
 
-  if (filePath === '.env.staging.example' || filePath === '.env.production.example') {
+  if (
+    policyTargetPath === '.env.staging.example' ||
+    policyTargetPath === '.env.production.example'
+  ) {
     for (const blankKey of ['SITE_URL', 'VITE_SITE_URL', 'VITE_API_BASE_URL', 'VITE_TURNSTILE_SITE_KEY', 'VITE_GSC_VERIFICATION']) {
       if (values[blankKey] !== '') {
         issues.push({
@@ -334,7 +380,7 @@ export function validateTemplateContent(filePathRaw, rawContent) {
     }
   }
 
-  if (filePath === 'tools/backup/.env.example') {
+  if (policyTargetPath === 'tools/backup/.env.example') {
     if (values.BACKUP_MODE !== 'local' || values.BACKUP_STORAGE_PROVIDER !== 'local') {
       issues.push({
         code: 'BACKUP_TEMPLATE_MODE_VIOLATION',
@@ -375,6 +421,7 @@ function collectEnvFilesFromDisk(repoRoot) {
       } else if (
         DEV_VARS_PATH_PATTERN.test(rel) ||
         ENV_PATH_PATTERN.test(rel) ||
+        rel.startsWith(`${AUTHORITATIVE_TEMPLATE_DIR}/`) ||
         FORBIDDEN_SENSITIVE_ARTIFACT_RULES.some((rule) => rule.pattern.test(rel))
       ) {
         discovered.push(rel);
@@ -385,9 +432,29 @@ function collectEnvFilesFromDisk(repoRoot) {
   return discovered.sort();
 }
 
+function sha256TextNormalized(rawText) {
+  const lf = String(rawText || '').replace(/\r\n/g, '\n');
+  const finalText = lf.endsWith('\n') ? lf : `${lf}\n`;
+  return crypto.createHash('sha256').update(Buffer.from(finalText, 'utf8')).digest('hex');
+}
+
+/**
+ * @param {{
+ *   repoRoot?: string;
+ *   trackedPaths?: string[];
+ *   requireMaterialized?: boolean;
+ *   fileContents?: Record<string, string> | null;
+ * }} [options]
+ */
 export function validateTrackedEnvTemplates(options = {}) {
   const repoRoot = options.repoRoot || process.cwd();
-  const trackedPaths = Array.isArray(options.trackedPaths)
+  const hasExplicitTrackedPaths = Array.isArray(options.trackedPaths);
+  const requireMaterialized =
+    options.requireMaterialized !== undefined
+      ? Boolean(options.requireMaterialized)
+      : !hasExplicitTrackedPaths;
+
+  const trackedPaths = hasExplicitTrackedPaths
     ? options.trackedPaths.map(normalizeRepoPath).filter(Boolean)
     : collectEnvFilesFromDisk(repoRoot);
 
@@ -397,14 +464,37 @@ export function validateTrackedEnvTemplates(options = {}) {
   const pathCheck = validateTrackedFilePaths(trackedPaths);
   issues.push(...pathCheck.issues);
 
-  const trackedSet = Array.isArray(options.trackedPaths) ? new Set(trackedPaths) : null;
-  const expectedTemplates = [...APPROVED_DEV_VARS_TEMPLATES, ...APPROVED_ENV_TEMPLATES];
-  for (const templatePath of expectedTemplates) {
+  // Scan authoritative template directory on disk too so unexpected local files are caught even in --stdin mode
+  const authDirAbs = path.join(repoRoot, AUTHORITATIVE_TEMPLATE_DIR);
+  if (fs.existsSync(authDirAbs) && fs.lstatSync(authDirAbs).isDirectory()) {
+    for (const entry of fs.readdirSync(authDirAbs, { withFileTypes: true })) {
+      const rel = `${AUTHORITATIVE_TEMPLATE_DIR}/${entry.name}`;
+      if (entry.isSymbolicLink() || entry.isDirectory() || !AUTHORITATIVE_TEMPLATE_SET.has(rel)) {
+        if (!issues.some((i) => i.filePath === rel)) {
+          issues.push({
+            code: 'UNEXPECTED_AUTHORITATIVE_TEMPLATE_FILE',
+            filePath: rel,
+            message: `Unexpected or non-regular entry in ${AUTHORITATIVE_TEMPLATE_DIR}: ${rel}`,
+          });
+        }
+      }
+    }
+  }
+
+  const trackedSet = hasExplicitTrackedPaths ? new Set(trackedPaths) : null;
+  const requiredTrackedTemplates = [
+    ...APPROVED_DEV_VARS_TEMPLATES,
+    ...APPROVED_DIRECT_ENV_TEMPLATES,
+    ...AUTHORITATIVE_ENV_TEMPLATES,
+  ];
+  const authoritativeHashes = {};
+
+  for (const templatePath of requiredTrackedTemplates) {
     if (trackedSet && !trackedSet.has(templatePath)) {
       issues.push({
         code: 'MISSING_APPROVED_TEMPLATE',
         filePath: templatePath,
-        message: `Approved sanitized template is missing from tracked git paths: ${templatePath}`,
+        message: `Required tracked sanitized template is missing from git paths: ${templatePath}`,
       });
       continue;
     }
@@ -419,19 +509,85 @@ export function validateTrackedEnvTemplates(options = {}) {
         issues.push({
           code: 'MISSING_APPROVED_TEMPLATE',
           filePath: templatePath,
-          message: `Approved sanitized template is missing on disk: ${templatePath}`,
+          message: `Required tracked sanitized template is missing on disk: ${templatePath}`,
         });
         continue;
       }
     }
     const contentCheck = validateTemplateContent(templatePath, raw);
     issues.push(...contentCheck.issues);
+    if (AUTHORITATIVE_TEMPLATE_SET.has(templatePath)) {
+      authoritativeHashes[templatePath] = sha256TextNormalized(raw);
+    }
+  }
+
+  const generatedMaterializedExamples = [];
+  for (const targetPath of MATERIALIZED_ENV_TEMPLATES) {
+    const sourcePath = MATERIALIZED_TARGET_TO_SOURCE[targetPath];
+    let raw = null;
+    let presentOnDisk = false;
+    if (fileContents && Object.prototype.hasOwnProperty.call(fileContents, targetPath)) {
+      raw = fileContents[targetPath];
+      presentOnDisk = true;
+    } else {
+      const absPath = path.join(repoRoot, targetPath);
+      if (fs.existsSync(absPath)) {
+        const lstat = fs.lstatSync(absPath);
+        if (lstat.isSymbolicLink() || !lstat.isFile()) {
+          issues.push({
+            code: 'INVALID_MATERIALIZED_TEMPLATE_TYPE',
+            filePath: targetPath,
+            message: `Materialized template must be a regular non-symlink file: ${targetPath}`,
+          });
+        } else {
+          raw = fs.readFileSync(absPath, 'utf8');
+          presentOnDisk = true;
+        }
+      }
+    }
+
+    if (raw === null) {
+      if (requireMaterialized || trackedSet?.has(targetPath)) {
+        issues.push({
+          code: 'MISSING_MATERIALIZED_TEMPLATE',
+          filePath: targetPath,
+          sourcePath,
+          message: `Materialized sanitized template is missing on disk: ${targetPath} (run node scripts/materialize-env-templates.mjs --mode materialize)`,
+        });
+      }
+    } else {
+      const contentCheck = validateTemplateContent(targetPath, raw);
+      issues.push(...contentCheck.issues);
+      if (
+        authoritativeHashes[sourcePath] &&
+        sha256TextNormalized(raw) !== authoritativeHashes[sourcePath]
+      ) {
+        issues.push({
+          code: 'MATERIALIZED_TEMPLATE_DRIFT',
+          filePath: targetPath,
+          sourcePath,
+          message: `Materialized template ${targetPath} differs from authoritative source ${sourcePath}`,
+        });
+      }
+    }
+
+    generatedMaterializedExamples.push({
+      targetPath,
+      sourcePath,
+      gitTrackedExpected: false,
+      presentOnDisk,
+    });
   }
 
   return {
     ok: issues.length === 0,
+    trackedDevVarsTemplates: [...APPROVED_DEV_VARS_TEMPLATES],
+    trackedDirectEnvTemplates: [...APPROVED_DIRECT_ENV_TEMPLATES],
+    trackedAuthoritativeEnvTemplates: [...AUTHORITATIVE_ENV_TEMPLATES],
+    generatedMaterializedExamples,
     approvedDevVarsTemplates: [...APPROVED_DEV_VARS_TEMPLATES],
     approvedEnvTemplates: [...APPROVED_ENV_TEMPLATES],
+    requireMaterialized,
     checkedPathsCount: trackedPaths.length,
     issues,
   };
@@ -441,6 +597,9 @@ function main() {
   const args = new Set(process.argv.slice(2));
   const useStdin = args.has('--stdin');
   const jsonMode = args.has('--json');
+  const requireMaterialized = args.has('--require-materialized')
+    ? true
+    : undefined;
 
   let trackedPaths;
   if (useStdin) {
@@ -454,13 +613,14 @@ function main() {
   const result = validateTrackedEnvTemplates({
     repoRoot: process.cwd(),
     trackedPaths,
+    requireMaterialized,
   });
 
   if (jsonMode) {
     console.log(JSON.stringify(result, null, 2));
   } else if (result.ok) {
     console.log(
-      `Env & .dev.vars template hygiene verified (${result.approvedDevVarsTemplates.length} .dev.vars templates, ${result.approvedEnvTemplates.length} .env templates).`
+      `Env & .dev.vars template hygiene verified (${result.trackedDevVarsTemplates.length} tracked .dev.vars, ${result.trackedDirectEnvTemplates.length} tracked .env.example, ${result.trackedAuthoritativeEnvTemplates.length} tracked authoritative templates; materialized verified=${result.requireMaterialized}).`
     );
   } else {
     for (const issue of result.issues) {
