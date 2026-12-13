@@ -25,7 +25,7 @@
 
 ## 2. Production Clean Baseline Seeding Rules (Section 33)
 
-- **Never** import local dev test fixtures (`seedLocalD1.ts` test emails, fake sample enquiries, synthetic AI logs, or sample test articles) into `suvra-d1-production`.
+- **Never** import local dev test fixtures (`workers/suvra-api/scripts/seed-local.ts` synthetic test entries, sample enquiries, synthetic AI logs, or sample test articles) into `suvra-d1-production`.
 - Production baseline seed must initialize strictly:
   1. Authorized Owner identity in `admin_identities` (`role = 'owner'`, `is_active = 1`).
   2. `assistant_config` singleton (`id = 'default'`, `ai_backend_enabled = 0`, `max_daily_requests = 500`, `max_daily_neurons = 8000`).
