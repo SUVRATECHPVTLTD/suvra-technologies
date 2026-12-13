@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import {
   getAllPrerenderRoutes,
   injectPrerenderedRouteHtml,
@@ -14,20 +14,20 @@ import {
 } from './src/config/seoRoutes.ts';
 import { LEGAL_POLICY_LIST, isPolicyPublished } from './src/data/legalPolicies.ts';
 
-function resolveEnvSiteOrigin(): string {
+function resolveEnvSiteOrigin(envMap: Record<string, string | undefined>): string {
   const raw =
-    process.env.VITE_SITE_URL ||
-    process.env.SITE_URL ||
-    process.env.APP_URL ||
+    envMap.VITE_SITE_URL ||
+    envMap.SITE_URL ||
+    envMap.APP_URL ||
     '';
   return raw.trim().replace(/\/$/, '');
 }
 
-function isEnvIndexingAllowed(siteOrigin: string): boolean {
+function isEnvIndexingAllowed(siteOrigin: string, envMap: Record<string, string | undefined>): boolean {
   const flag =
-    (process.env.VITE_ALLOW_INDEXING || process.env.ALLOW_INDEXING) === 'true';
+    (envMap.VITE_ALLOW_INDEXING || envMap.ALLOW_INDEXING) === 'true';
   const explicitProdUrl = Boolean(
-    (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim()
+    (envMap.VITE_SITE_URL || envMap.SITE_URL || '').trim()
   );
   return flag && explicitProdUrl && !isNonIndexablePreviewOrigin(siteOrigin);
 }
@@ -40,8 +40,12 @@ function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function buildEnvironmentHeadersFile(allowIndexing: boolean, isPreview: boolean): string {
-  const enableHsts = !isPreview && process.env.ENABLE_HSTS === 'true';
+function buildEnvironmentHeadersFile(
+  allowIndexing: boolean,
+  isPreview: boolean,
+  envMap: Record<string, string | undefined>
+): string {
+  const enableHsts = !isPreview && envMap.ENABLE_HSTS === 'true';
   const globalHeaders = [
     '/*',
     "  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self' mailto: https://wa.me; object-src 'none';",
@@ -87,9 +91,25 @@ function buildEnvironmentHeadersFile(allowIndexing: boolean, isPreview: boolean)
     '/index.html',
     '  Cache-Control: public, max-age=0, must-revalidate',
     '',
+    '/404',
+    ...(globalNoIndex ? [] : ['  X-Robots-Tag: noindex, nofollow']),
+    '  Cache-Control: public, max-age=0, must-revalidate',
+    '',
     '/404.html',
     ...(globalNoIndex ? [] : ['  X-Robots-Tag: noindex, nofollow']),
     '  Cache-Control: public, max-age=0, must-revalidate',
+    '',
+    '/admin',
+    ...(globalNoIndex ? [] : ['  X-Robots-Tag: noindex, nofollow']),
+    '  Cache-Control: no-store',
+    '',
+    '/admin/*',
+    ...(globalNoIndex ? [] : ['  X-Robots-Tag: noindex, nofollow']),
+    '  Cache-Control: no-store',
+    '',
+    '/api/*',
+    ...(globalNoIndex ? [] : ['  X-Robots-Tag: noindex, nofollow']),
+    '  Cache-Control: no-store',
     '',
     '/robots.txt',
     '  Cache-Control: public, max-age=3600',
@@ -102,13 +122,18 @@ function buildEnvironmentHeadersFile(allowIndexing: boolean, isPreview: boolean)
   return `${globalHeaders}\n${unpublishedLegalRules}\n${cacheRules}`;
 }
 
-export default defineConfig(() => {
-  const envOrigin = resolveEnvSiteOrigin();
-  const explicitSiteUrl = (process.env.VITE_SITE_URL || process.env.SITE_URL || '').trim().replace(/\/$/, '');
-  const allowIndexing = isEnvIndexingAllowed(envOrigin);
+export default defineConfig(({ mode }) => {
+  const fileEnv = loadEnv(mode, process.cwd(), '');
+  const mergedEnv: Record<string, string | undefined> = {
+    ...fileEnv,
+    ...process.env,
+  };
+  const envOrigin = resolveEnvSiteOrigin(mergedEnv);
+  const explicitSiteUrl = (mergedEnv.VITE_SITE_URL || mergedEnv.SITE_URL || '').trim().replace(/\/$/, '');
+  const allowIndexing = isEnvIndexingAllowed(envOrigin, mergedEnv);
   const gscVerification = (
-    process.env.VITE_GSC_VERIFICATION ||
-    process.env.GOOGLE_SITE_VERIFICATION ||
+    mergedEnv.VITE_GSC_VERIFICATION ||
+    mergedEnv.GOOGLE_SITE_VERIFICATION ||
     ''
   ).trim();
 
@@ -117,7 +142,7 @@ export default defineConfig(() => {
   return {
     define: {
       'import.meta.env.VITE_PREVIEW_URL': JSON.stringify(
-        (process.env.APP_URL || '').trim().replace(/\/$/, '')
+        (mergedEnv.APP_URL || '').trim().replace(/\/$/, '')
       ),
       'import.meta.env.VITE_SITE_URL': JSON.stringify(explicitSiteUrl),
       'import.meta.env.VITE_ALLOW_INDEXING': JSON.stringify(
@@ -153,11 +178,16 @@ export default defineConfig(() => {
               );
           }
 
-          if (gscVerification && !nextHtml.includes('google-site-verification')) {
-            nextHtml = nextHtml.replace(
-              '</head>',
-              `    <meta name="google-site-verification" content="${escapeHtmlAttr(gscVerification)}" />\n  </head>`
-            );
+          if (gscVerification) {
+            const verificationTag = `<meta name="google-site-verification" content="${escapeHtmlAttr(gscVerification)}" />`;
+            if (/<meta\s+name="google-site-verification"[^>]*\/?>/i.test(nextHtml)) {
+              nextHtml = nextHtml.replace(
+                /<meta\s+name="google-site-verification"[^>]*\/?>/i,
+                verificationTag
+              );
+            } else {
+              nextHtml = nextHtml.replace('</head>', `    ${verificationTag}\n  </head>`);
+            }
           }
 
           return nextHtml;
@@ -215,7 +245,7 @@ export default defineConfig(() => {
           );
           fs.writeFileSync(
             path.join(resolvedOutDir, '_headers'),
-            buildEnvironmentHeadersFile(allowIndexing, isPreview),
+            buildEnvironmentHeadersFile(allowIndexing, isPreview, mergedEnv),
             'utf8'
           );
 

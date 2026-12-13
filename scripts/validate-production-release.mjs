@@ -41,6 +41,10 @@ const PLACEHOLDER_PATTERNS = [
   /\.local(?:$|[:/])/i,
 ];
 
+export const APPROVED_PUBLIC_WORKERS_DEV_HOSTNAMES = new Set([
+  'www.suvratech.workers.dev',
+]);
+
 function isPreviewOrLocalHostname(hostname) {
   const lower = String(hostname || '').trim().toLowerCase();
   return (
@@ -58,9 +62,11 @@ function isPreviewOrLocalHostname(hostname) {
   );
 }
 
-function isValidPublicFqdn(hostname) {
+function isApprovedPublicHostname(hostname) {
   const lower = String(hostname || '').trim().toLowerCase();
-  if (!lower || isPreviewOrLocalHostname(lower)) return false;
+  if (!lower) return false;
+  if (APPROVED_PUBLIC_WORKERS_DEV_HOSTNAMES.has(lower)) return true;
+  if (isPreviewOrLocalHostname(lower)) return false;
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(lower) || lower.includes(':')) return false;
   return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(
     lower
@@ -995,8 +1001,12 @@ export function validateReleaseConfiguration({
           'Use canonical https:// origin format.'
         );
       }
+      const isDisallowedHost =
+        originKey === 'ADMIN_ALLOWED_ORIGINS'
+          ? isPreviewOrLocalHostname(parsed.hostname)
+          : !isApprovedPublicHostname(parsed.hostname);
       if (
-        isPreviewOrLocalHostname(parsed.hostname) &&
+        isDisallowedHost &&
         (target === 'production' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1')
       ) {
         addIssue(
@@ -1022,13 +1032,13 @@ export function validateReleaseConfiguration({
           `Invalid or unsafe Turnstile hostname "${host}".`,
           'Configure verified HTTPS hostnames without wildcards or localhost.'
         );
-      } else if (target === 'production' && !isValidPublicFqdn(host)) {
+      } else if (target === 'production' && !isApprovedPublicHostname(host)) {
         addIssue(
           issues,
           'INVALID_PRODUCTION_HOSTNAME',
           'turnstile_config',
-          `Production TURNSTILE_ALLOWED_HOSTNAMES cannot contain preview/local hostname "${host}".`,
-          'Configure the verified production domain.'
+          `Production TURNSTILE_ALLOWED_HOSTNAMES cannot contain unapproved hostname "${host}".`,
+          'Configure the verified production domain or allowlisted public host.'
         );
       }
     }
@@ -1039,13 +1049,13 @@ export function validateReleaseConfiguration({
     if (siteUrlRaw) {
       try {
         const siteUrl = new URL(siteUrlRaw);
-        if (siteUrl.protocol !== 'https:' || !isValidPublicFqdn(siteUrl.hostname)) {
+        if (siteUrl.protocol !== 'https:' || siteUrl.port !== '' || !isApprovedPublicHostname(siteUrl.hostname)) {
           addIssue(
             issues,
             'INVALID_PRODUCTION_HOSTNAME',
             'production_hostname',
-            `Invalid production SITE_URL "${siteUrlRaw}". Must be HTTPS with a real verified domain.`,
-            'Use an Owner-purchased HTTPS custom domain.'
+            `Invalid production SITE_URL "${siteUrlRaw}". Must be HTTPS with an Owner-approved custom domain or exact allowlisted public origin.`,
+            'Use an Owner-purchased HTTPS custom domain or exact allowlisted https://www.suvratech.workers.dev.'
           );
         }
       } catch {
@@ -1288,13 +1298,20 @@ export function validateReleaseConfiguration({
         'Staging environment must never enable search indexing (ALLOW_INDEXING=true).',
         'Set ALLOW_INDEXING=false and VITE_ALLOW_INDEXING=false in staging.'
       );
-    } else if (!siteOrigin || !isValidPublicFqdn((() => { try { return new URL(siteOrigin).hostname; } catch { return ''; } })())) {
+    } else if (!siteOrigin || !(() => {
+      try {
+        const u = new URL(siteOrigin);
+        return u.protocol === 'https:' && u.port === '' && isApprovedPublicHostname(u.hostname);
+      } catch {
+        return false;
+      }
+    })()) {
       addIssue(
         issues,
         'UNAPPROVED_INDEXING',
         'indexing_policy',
-        'Cannot enable indexing without an Owner-purchased valid custom domain SITE_URL.',
-        'Keep ALLOW_INDEXING=false on preview domains.'
+        'Cannot enable indexing without an Owner-purchased valid custom domain or exact allowlisted public SITE_URL.',
+        'Keep ALLOW_INDEXING=false on unapproved preview domains.'
       );
     } else if (mergedEnv.OWNER_INDEXING_APPROVED !== 'true' || mergedEnv.LEGAL_PRIVACY_APPROVED !== 'true') {
       addIssue(

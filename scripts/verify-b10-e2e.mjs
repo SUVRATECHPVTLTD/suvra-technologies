@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -20,10 +21,19 @@ import {
 } from './validate-production-release.mjs';
 
 const REPO_ROOT = process.cwd();
-const WWW_WRANGLER_PORT = 4189;
-const WWW_WRANGLER_ORIGIN = `http://127.0.0.1:${WWW_WRANGLER_PORT}`;
-const API_WRANGLER_PORT = 4191;
-const API_WRANGLER_ORIGIN = `http://127.0.0.1:${API_WRANGLER_PORT}`;
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      server.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
 
 function logPass(step, label, detail = '') {
   console.log(`[PASS] B10-E2E ${String(step).padStart(2, '0')}: ${label}${detail ? ` — ${detail}` : ''}`);
@@ -58,15 +68,19 @@ async function stopProcess(proc) {
 
 async function waitForHttp(url, expectedStatus = 200, timeoutMs = 30_000, getLogs = null) {
   const start = Date.now();
+  let lastNote = 'no response';
   while (Date.now() - start < timeoutMs) {
     try {
       const res = await fetch(url, { redirect: 'manual' });
+      lastNote = `HTTP ${res.status}`;
       if (res.status === expectedStatus) return;
-    } catch {}
+    } catch (err) {
+      lastNote = err instanceof Error ? err.message : String(err);
+    }
     await new Promise((r) => setTimeout(r, 250));
   }
   const extra = getLogs ? `\nChild logs:\n${getLogs()}` : '';
-  throw new Error(`Timed out waiting for isolated Wrangler server at ${url}${extra}`);
+  throw new Error(`Timed out waiting for isolated Wrangler server at ${url} (last: ${lastNote})${extra}`);
 }
 
 function resolveWranglerInvocation() {
@@ -89,8 +103,10 @@ function locatePersistD1Sqlite(persistDir) {
 async function run() {
   const defaultSnapshot = captureDefaultStateSnapshot();
   let wwwWranglerProc = null;
+  let wwwPublicSeoProc = null;
   let apiWranglerProc = null;
   let wwwPersistDir = null;
+  let wwwPublicSeoPersistDir = null;
   let apiPersistDir = null;
   const tempDirs = [];
   const wranglerBin = resolveWranglerInvocation();
@@ -180,6 +196,8 @@ async function run() {
     assert.equal(sitemap53.length, 53, `Expected 53 sitemap routes, got ${sitemap53.length}`);
 
     wwwPersistDir = createIsolatedPersistDir('suvra-b10-www-');
+    const wwwPort = await getFreePort();
+    const WWW_WRANGLER_ORIGIN = `http://127.0.0.1:${wwwPort}`;
     let wwwLogs = '';
     wwwWranglerProc = spawn(
       wranglerBin.cmd,
@@ -192,7 +210,7 @@ async function run() {
         '--persist-to',
         wwwPersistDir,
         '--port',
-        String(WWW_WRANGLER_PORT),
+        String(wwwPort),
         '--ip',
         '127.0.0.1',
       ],
@@ -300,7 +318,128 @@ async function run() {
       wwwPersistDir = null;
     }
 
-    // 5. Verify isolated Wrangler suvra-api denies draft and revoked dynamic CMS/media resources with HTTP 404
+    // 5. Build and verify isolated approved public indexing build for https://www.suvratech.workers.dev over Wrangler HTTP
+    const publicSeoTempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-b10-public-seo-'));
+    tempDirs.push(publicSeoTempRoot);
+    const publicSeoDistDir = path.join(publicSeoTempRoot, 'dist');
+    const publicSeoWranglerPath = path.join(publicSeoTempRoot, 'wrangler.jsonc');
+    fs.writeFileSync(
+      publicSeoWranglerPath,
+      JSON.stringify(
+        {
+          ...rootWrangler,
+          assets: {
+            ...rootWrangler.assets,
+            directory: './dist',
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    execFileSync('bun', ['x', 'vite', 'build', '--outDir', publicSeoDistDir], {
+      cwd: REPO_ROOT,
+      stdio: 'pipe',
+      env: {
+        ...process.env,
+        SITE_URL: 'https://www.suvratech.workers.dev',
+        VITE_SITE_URL: 'https://www.suvratech.workers.dev',
+        ALLOW_INDEXING: 'true',
+        VITE_ALLOW_INDEXING: 'true',
+        GOOGLE_SITE_VERIFICATION: 'AAxEv8BquZkn2MCAoYteoEOKPDz1GRzHgTyb0H2yv-I',
+        VITE_GSC_VERIFICATION: 'AAxEv8BquZkn2MCAoYteoEOKPDz1GRzHgTyb0H2yv-I',
+      },
+    });
+
+    wwwPublicSeoPersistDir = createIsolatedPersistDir('suvra-b10-public-seo-state-');
+    const publicSeoPort = await getFreePort();
+    const WWW_PUBLIC_SEO_ORIGIN = `http://127.0.0.1:${publicSeoPort}`;
+    let publicSeoLogs = '';
+    wwwPublicSeoProc = spawn(
+      wranglerBin.cmd,
+      [
+        ...wranglerBin.prefixArgs,
+        'dev',
+        '--config',
+        publicSeoWranglerPath,
+        '--local',
+        '--persist-to',
+        wwwPublicSeoPersistDir,
+        '--port',
+        String(publicSeoPort),
+        '--ip',
+        '127.0.0.1',
+      ],
+      { cwd: REPO_ROOT, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    wwwPublicSeoProc.stdout?.on('data', (d) => { publicSeoLogs = (publicSeoLogs + d.toString()).slice(-4000); });
+    wwwPublicSeoProc.stderr?.on('data', (d) => { publicSeoLogs = (publicSeoLogs + d.toString()).slice(-4000); });
+    await waitForHttp(`${WWW_PUBLIC_SEO_ORIGIN}/`, 200, 30_000, () => publicSeoLogs);
+
+    const pubRobotsRes = await fetch(`${WWW_PUBLIC_SEO_ORIGIN}/robots.txt`, { redirect: 'manual' });
+    assert.equal(pubRobotsRes.status, 200);
+    assert.equal(pubRobotsRes.headers.get('x-robots-tag'), null);
+    const pubRobotsTxt = await pubRobotsRes.text();
+    assert.ok(pubRobotsTxt.includes('Allow: /'));
+    assert.ok(pubRobotsTxt.includes('Disallow: /admin/'));
+    assert.ok(pubRobotsTxt.includes('Disallow: /api/'));
+    assert.ok(pubRobotsTxt.includes('Sitemap: https://www.suvratech.workers.dev/sitemap.xml'));
+    assert.equal(/^Disallow:\s*\/\s*$/m.test(pubRobotsTxt), false);
+
+    const pubSitemapRes = await fetch(`${WWW_PUBLIC_SEO_ORIGIN}/sitemap.xml`, { redirect: 'manual' });
+    assert.equal(pubSitemapRes.status, 200);
+    assert.equal(pubSitemapRes.headers.get('x-robots-tag'), null);
+    const pubSitemapXml = await pubSitemapRes.text();
+    const pubLocs = [...pubSitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+    assert.equal(pubLocs.length, 53);
+    assert.ok(pubLocs.every((u) => u.startsWith('https://www.suvratech.workers.dev/')));
+
+    const pubHomeRes = await fetch(`${WWW_PUBLIC_SEO_ORIGIN}/`, { redirect: 'manual' });
+    assert.equal(pubHomeRes.status, 200);
+    assert.equal(pubHomeRes.headers.get('x-robots-tag'), null);
+    const pubHomeHtml = await pubHomeRes.text();
+    assert.ok(
+      pubHomeHtml.includes(
+        '<meta name="google-site-verification" content="AAxEv8BquZkn2MCAoYteoEOKPDz1GRzHgTyb0H2yv-I" />'
+      )
+    );
+    assert.ok(pubHomeHtml.includes('<meta name="robots" content="index, follow" />'));
+    assert.ok(pubHomeHtml.includes('<link rel="canonical" href="https://www.suvratech.workers.dev/" />'));
+    assert.ok(pubHomeHtml.includes('"@type":"Organization"'));
+    assert.ok(pubHomeHtml.includes('"@type":"WebSite"'));
+
+    const pubServicesRes = await fetch(`${WWW_PUBLIC_SEO_ORIGIN}/services`, { redirect: 'manual' });
+    assert.equal(pubServicesRes.status, 200);
+    assert.equal(pubServicesRes.headers.get('x-robots-tag'), null);
+    const pubServicesHtml = await pubServicesRes.text();
+    assert.ok(pubServicesHtml.includes('<meta name="robots" content="index, follow" />'));
+    assert.ok(pubServicesHtml.includes('<link rel="canonical" href="https://www.suvratech.workers.dev/services" />'));
+
+    const pubLegalRes = await fetch(`${WWW_PUBLIC_SEO_ORIGIN}/privacy-policy`, { redirect: 'manual' });
+    assert.equal(pubLegalRes.status, 200);
+    assert.equal(pubLegalRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    const pubLegalHtml = await pubLegalRes.text();
+    assert.ok(pubLegalHtml.includes('<meta name="robots" content="noindex, nofollow" />'));
+    assert.equal(pubLegalHtml.includes('rel="canonical"'), false);
+
+    const pubAdminRes = await fetch(`${WWW_PUBLIC_SEO_ORIGIN}/admin`, { redirect: 'manual' });
+    assert.equal(pubAdminRes.status, 404);
+    assert.equal(pubAdminRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+
+    logPass(
+      5,
+      'Isolated approved public https://www.suvratech.workers.dev Wrangler HTTP verification passed (Allow: / robots.txt, 53 sitemap URLs, GSC meta, indexable public routes, noindex legal drafts, 404 /admin)'
+    );
+
+    await stopProcess(wwwPublicSeoProc);
+    wwwPublicSeoProc = null;
+    if (wwwPublicSeoPersistDir) {
+      cleanupIsolatedPersistDir(wwwPublicSeoPersistDir);
+      wwwPublicSeoPersistDir = null;
+    }
+
+    // 6. Verify isolated Wrangler suvra-api denies draft and revoked dynamic CMS/media resources with HTTP 404
     const apiDir = path.join(REPO_ROOT, 'workers/suvra-api');
     apiPersistDir = createIsolatedPersistDir('suvra-b10-api-');
     execFileSync(
@@ -347,6 +486,8 @@ async function run() {
     }
 
     let apiLogs = '';
+    const apiPort = await getFreePort();
+    const API_WRANGLER_ORIGIN = `http://127.0.0.1:${apiPort}`;
     apiWranglerProc = spawn(
       wranglerBin.cmd,
       [
@@ -356,7 +497,7 @@ async function run() {
         '--persist-to',
         apiPersistDir,
         '--port',
-        String(API_WRANGLER_PORT),
+        String(apiPort),
         '--ip',
         '127.0.0.1',
         '--var',
@@ -389,16 +530,18 @@ async function run() {
     const listText = await listRes.text();
     assert.equal(listText.includes('b10-draft-case'), false);
     assert.equal(listText.includes('b10-revoked-case'), false);
-    logPass(5, 'Isolated Wrangler API HTTP confirmed draft/revoked CMS content and withdrawn media return HTTP 404');
+    logPass(6, 'Isolated Wrangler API HTTP confirmed draft/revoked CMS content and withdrawn media return HTTP 404');
 
-    // 6. Verify default Wrangler persistence state did not appear or mutate
+    // 7. Verify default Wrangler persistence state did not appear or mutate
     assertDefaultStateUnchanged(defaultSnapshot);
     assert.equal(fs.existsSync(DEFAULT_WRANGLER_PERSIST_DIR), false);
-    logPass(6, 'Default Wrangler persistence directory confirmed absent and untouched');
+    logPass(7, 'Default Wrangler persistence directory confirmed absent and untouched');
   } finally {
     await stopProcess(wwwWranglerProc);
+    await stopProcess(wwwPublicSeoProc);
     await stopProcess(apiWranglerProc);
     if (wwwPersistDir) cleanupIsolatedPersistDir(wwwPersistDir);
+    if (wwwPublicSeoPersistDir) cleanupIsolatedPersistDir(wwwPublicSeoPersistDir);
     if (apiPersistDir) cleanupIsolatedPersistDir(apiPersistDir);
     for (const dir of tempDirs) {
       try {

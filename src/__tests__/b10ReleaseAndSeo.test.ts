@@ -219,13 +219,21 @@ describe('B10 Production Release Validator & Security Gates (Sections 22, 30, 75
       }).issues.some((i: { code: string }) => i.code === 'UNSAFE_REMOTE_BACKUP_CONFIG')
     ).toBe(true);
 
-    // 13. Invalid preview hostname as production canonical
+    // 13. Invalid preview/unapproved hostname as production canonical & Admin preview rejection
     expect(
       validateReleaseConfiguration({
         target: 'production',
         env: makeValidProdEnv({
-          SITE_URL: 'https://www.suvratech.workers.dev',
-          VITE_SITE_URL: 'https://www.suvratech.workers.dev',
+          SITE_URL: 'https://preview-unapproved.workers.dev',
+          VITE_SITE_URL: 'https://preview-unapproved.workers.dev',
+        }),
+      }).issues.some((i: { code: string }) => i.code === 'INVALID_PRODUCTION_HOSTNAME')
+    ).toBe(true);
+    expect(
+      validateReleaseConfiguration({
+        target: 'production',
+        env: makeValidProdEnv({
+          ADMIN_ALLOWED_ORIGINS: 'https://www.suvratech.workers.dev',
         }),
       }).issues.some((i: { code: string }) => i.code === 'INVALID_PRODUCTION_HOSTNAME')
     ).toBe(true);
@@ -239,7 +247,7 @@ describe('B10 Production Release Validator & Security Gates (Sections 22, 30, 75
     ).toBe(true);
   });
 
-  test('4. Accepts valid fully isolated staging & production configurations when Owner approval is set', () => {
+  test('4. Accepts valid isolated prod configs including exact allowlisted https://www.suvratech.workers.dev when approved', () => {
     const prodResult = validateReleaseConfiguration({
       target: 'production',
       env: makeValidProdEnv(),
@@ -249,6 +257,42 @@ describe('B10 Production Release Validator & Security Gates (Sections 22, 30, 75
     expect(prodResult.ok).toBe(true);
     expect(prodResult.deployAllowed).toBe(true);
     expect(prodResult.issues).toHaveLength(0);
+
+    const approvedWorkersDevProd = validateReleaseConfiguration({
+      target: 'production',
+      env: makeValidProdEnv({
+        SITE_URL: 'https://www.suvratech.workers.dev',
+        VITE_SITE_URL: 'https://www.suvratech.workers.dev',
+        ALLOWED_ORIGINS: 'https://www.suvratech.workers.dev',
+        TURNSTILE_ALLOWED_HOSTNAMES: 'www.suvratech.workers.dev',
+        ALLOW_INDEXING: 'true',
+        VITE_ALLOW_INDEXING: 'true',
+        OWNER_INDEXING_APPROVED: 'true',
+        LEGAL_PRIVACY_APPROVED: 'true',
+      }),
+      peerEnv: makeValidStagingEnv(),
+      checkDeployRefusal: true,
+    });
+    expect(approvedWorkersDevProd.ok).toBe(true);
+    expect(approvedWorkersDevProd.deployAllowed).toBe(true);
+    expect(approvedWorkersDevProd.issues).toHaveLength(0);
+
+    // Legal privacy approval remains mandatory even on allowlisted public hostname
+    expect(
+      validateReleaseConfiguration({
+        target: 'production',
+        env: makeValidProdEnv({
+          SITE_URL: 'https://www.suvratech.workers.dev',
+          VITE_SITE_URL: 'https://www.suvratech.workers.dev',
+          ALLOWED_ORIGINS: 'https://www.suvratech.workers.dev',
+          TURNSTILE_ALLOWED_HOSTNAMES: 'www.suvratech.workers.dev',
+          ALLOW_INDEXING: 'true',
+          VITE_ALLOW_INDEXING: 'true',
+          OWNER_INDEXING_APPROVED: 'true',
+          LEGAL_PRIVACY_APPROVED: 'false',
+        }),
+      }).issues.some((i: { code: string }) => i.code === 'UNAPPROVED_INDEXING')
+    ).toBe(true);
   });
 });
 
@@ -287,23 +331,56 @@ describe('B10 SEO, Prerendering, CSP Headers & Confidentiality Checks (Sections 
     }
   });
 
-  test('6. Preview hosts keep noindex and omit canonical URLs even if ALLOW_INDEXING is accidentally true', () => {
+  test('6. Arbitrary preview hosts stay noindex while exact allowlisted https://www.suvratech.workers.dev indexes when approved', () => {
     const baseHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
-    const previewRender = injectPrerenderedRouteHtml(baseHtml, '/services', {
+    for (const unapprovedOrigin of [
+      'https://preview-unapproved.workers.dev',
+      'https://suvratech.workers.dev',
+      'http://www.suvratech.workers.dev',
+      'https://ais-dev-demo.run.app',
+      'http://localhost:3000',
+    ]) {
+      const previewRender = injectPrerenderedRouteHtml(baseHtml, '/services', {
+        siteUrl: unapprovedOrigin,
+        allowIndexing: true,
+      });
+      expect(previewRender.effectiveNoIndex).toBe(true);
+      expect(previewRender.html).toContain('<meta name="robots" content="noindex, nofollow" />');
+      expect(previewRender.html).not.toContain('rel="canonical"');
+    }
+
+    const approvedRender = injectPrerenderedRouteHtml(baseHtml, '/services', {
+      siteUrl: 'https://www.suvratech.workers.dev',
+      allowIndexing: true,
+      gscVerification: 'AAxEv8BquZkn2MCAoYteoEOKPDz1GRzHgTyb0H2yv-I',
+    });
+    expect(approvedRender.effectiveNoIndex).toBe(false);
+    expect(approvedRender.html).toContain('<meta name="robots" content="index, follow" />');
+    expect(approvedRender.html).toContain(
+      '<link rel="canonical" href="https://www.suvratech.workers.dev/services" />'
+    );
+    expect(approvedRender.html).toContain(
+      '<meta name="google-site-verification" content="AAxEv8BquZkn2MCAoYteoEOKPDz1GRzHgTyb0H2yv-I" />'
+    );
+
+    const approvedLegalDraftRender = injectPrerenderedRouteHtml(baseHtml, '/privacy-policy', {
       siteUrl: 'https://www.suvratech.workers.dev',
       allowIndexing: true,
     });
-    expect(previewRender.effectiveNoIndex).toBe(true);
-    expect(previewRender.html).toContain('<meta name="robots" content="noindex, nofollow" />');
-    expect(previewRender.html).not.toContain('rel="canonical"');
+    expect(approvedLegalDraftRender.effectiveNoIndex).toBe(true);
+    expect(approvedLegalDraftRender.html).toContain('<meta name="robots" content="noindex, nofollow" />');
+    expect(approvedLegalDraftRender.html).not.toContain('rel="canonical"');
   });
 
-  test('7. Built dist/ contains 57 prerendered routes + 404.html, strict CSP without unsafe-inline scripts, and zero secrets/leaks', () => {
+  test('7. Built dist/ keeps default indexing disabled with 57 prerendered routes + 404.html and zero leaks', () => {
     const distDir = path.resolve(process.cwd(), 'dist');
     expect(fs.existsSync(distDir)).toBe(true);
     expect(fs.existsSync(path.join(distDir, '_redirects'))).toBe(false);
     expect(fs.existsSync(path.join(distDir, '404.html'))).toBe(true);
     expect(fs.existsSync(path.join(distDir, 'theme-init.js'))).toBe(true);
+
+    const robotsTxt = fs.readFileSync(path.join(distDir, 'robots.txt'), 'utf8');
+    expect(robotsTxt).toContain('Disallow: /');
 
     const headersText = fs.readFileSync(path.join(distDir, '_headers'), 'utf8');
     expect(headersText).toContain("script-src 'self' https://challenges.cloudflare.com");
@@ -334,4 +411,93 @@ describe('B10 SEO, Prerendering, CSP Headers & Confidentiality Checks (Sections 
     expect(rootWrangler.assets?.not_found_handling).toBe('404-page');
     expect(rootWrangler.assets?.html_handling).toBe('drop-trailing-slash');
   });
+
+  test('8. Approved public indexing build emits Allow: / robots.txt, 53-URL sitemap, GSC verification, and selective X-Robots-Tag headers', async () => {
+    const os = await import('node:os');
+    const { execFileSync } = await import('node:child_process');
+    const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-public-seo-build-'));
+    try {
+      execFileSync('bun', ['x', 'vite', 'build', '--outDir', tmpOut], {
+        cwd: process.cwd(),
+        stdio: 'pipe',
+        env: {
+          ...process.env,
+          SITE_URL: 'https://www.suvratech.workers.dev',
+          VITE_SITE_URL: 'https://www.suvratech.workers.dev',
+          ALLOW_INDEXING: 'true',
+          VITE_ALLOW_INDEXING: 'true',
+          GOOGLE_SITE_VERIFICATION: 'AAxEv8BquZkn2MCAoYteoEOKPDz1GRzHgTyb0H2yv-I',
+          VITE_GSC_VERIFICATION: 'AAxEv8BquZkn2MCAoYteoEOKPDz1GRzHgTyb0H2yv-I',
+        },
+      });
+
+      const robotsTxt = fs.readFileSync(path.join(tmpOut, 'robots.txt'), 'utf8');
+      expect(robotsTxt).toContain('User-agent: *');
+      expect(robotsTxt).toContain('Allow: /');
+      expect(robotsTxt).toContain('Disallow: /admin/');
+      expect(robotsTxt).toContain('Disallow: /api/');
+      expect(robotsTxt).toContain('Sitemap: https://www.suvratech.workers.dev/sitemap.xml');
+      expect(robotsTxt).not.toMatch(/^Disallow:\s*\/\s*$/m);
+
+      const sitemapXml = fs.readFileSync(path.join(tmpOut, 'sitemap.xml'), 'utf8');
+      const locs = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+      expect(locs).toHaveLength(53);
+      const pathnames = locs.map((loc) => new URL(loc).pathname);
+      for (const loc of locs) {
+        expect(loc.startsWith('https://www.suvratech.workers.dev/')).toBe(true);
+      }
+      expect(pathnames).not.toContain('/privacy-policy');
+      expect(pathnames).not.toContain('/terms-and-conditions');
+      expect(pathnames).not.toContain('/refund-policy');
+      expect(pathnames).not.toContain('/cookie-policy');
+      expect(pathnames.some((p) => p === '/admin' || p.startsWith('/admin/'))).toBe(false);
+      expect(pathnames.some((p) => p === '/api' || p.startsWith('/api/'))).toBe(false);
+      expect(pathnames).toContain('/services/api-development-integrations');
+
+      const rootHtml = fs.readFileSync(path.join(tmpOut, 'index.html'), 'utf8');
+      expect(rootHtml).toContain(
+        '<meta name="google-site-verification" content="AAxEv8BquZkn2MCAoYteoEOKPDz1GRzHgTyb0H2yv-I" />'
+      );
+      expect(rootHtml).toContain('<meta name="robots" content="index, follow" />');
+      expect(rootHtml).toContain('<link rel="canonical" href="https://www.suvratech.workers.dev/" />');
+      expect(rootHtml).toContain('"@type":"Organization"');
+      expect(rootHtml).toContain('"@type":"WebSite"');
+      expect(rootHtml).toContain('rel="icon"');
+
+      const indexableSet = new Set(getAllSitemapRoutes().map((r) => r.path));
+      for (const route of getAllKnownPublicRoutes()) {
+        const targetHtml =
+          route === '/'
+            ? path.join(tmpOut, 'index.html')
+            : path.join(tmpOut, route.replace(/^\/+/, ''), 'index.html');
+        const html = fs.readFileSync(targetHtml, 'utf8');
+        if (indexableSet.has(route)) {
+          expect(html).toContain('<meta name="robots" content="index, follow" />');
+          const expectedCanonical =
+            route === '/'
+              ? 'https://www.suvratech.workers.dev/'
+              : `https://www.suvratech.workers.dev${route}`;
+          expect(html).toContain(`<link rel="canonical" href="${expectedCanonical}" />`);
+        } else {
+          expect(html).toContain('<meta name="robots" content="noindex, nofollow" />');
+          expect(html).not.toContain('rel="canonical"');
+        }
+      }
+
+      const notFoundHtml = fs.readFileSync(path.join(tmpOut, '404.html'), 'utf8');
+      expect(notFoundHtml).toContain('<meta name="robots" content="noindex, nofollow" />');
+      expect(notFoundHtml).not.toContain('rel="canonical"');
+
+      const headersText = fs.readFileSync(path.join(tmpOut, '_headers'), 'utf8');
+      const globalBlock = headersText.split('\n\n')[0];
+      expect(globalBlock).not.toContain('X-Robots-Tag');
+      expect(headersText).toContain('/privacy-policy\n  X-Robots-Tag: noindex, nofollow');
+      expect(headersText).toContain('/admin\n  X-Robots-Tag: noindex, nofollow');
+      expect(headersText).toContain('/api/*\n  X-Robots-Tag: noindex, nofollow');
+      expect(headersText).toContain('/404.html\n  X-Robots-Tag: noindex, nofollow');
+    } finally {
+      fs.rmSync(tmpOut, { recursive: true, force: true });
+    }
+  });
 });
+

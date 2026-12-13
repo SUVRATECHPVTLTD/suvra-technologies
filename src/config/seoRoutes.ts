@@ -99,6 +99,8 @@ export function buildRobotsTxt(siteOrigin: string, allowIndexing: boolean): stri
     '# Production crawl directives for Suvra Technologies',
     'User-agent: *',
     'Allow: /',
+    'Disallow: /admin/',
+    'Disallow: /api/',
     '',
     `Sitemap: ${cleanOrigin}/sitemap.xml`,
     '',

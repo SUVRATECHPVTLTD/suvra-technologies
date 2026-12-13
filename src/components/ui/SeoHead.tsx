@@ -73,8 +73,11 @@ export function SeoHead({
       }
       canonicalEl.setAttribute('href', canonicalUrl);
       upsertMeta('property', 'og:url', canonicalUrl);
-    } else if (canonicalEl) {
-      canonicalEl.remove();
+    } else {
+      if (canonicalEl) {
+        canonicalEl.remove();
+      }
+      document.head.querySelector('meta[property="og:url"]')?.remove();
     }
 
     const scriptId = 'suvra-route-jsonld';

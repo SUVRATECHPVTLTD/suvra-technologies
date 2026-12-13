@@ -1,7 +1,31 @@
+export const APPROVED_PUBLIC_WORKERS_DEV_HOST = 'www.suvratech.workers.dev';
+export const APPROVED_PUBLIC_WORKERS_DEV_ORIGIN = `https://${APPROVED_PUBLIC_WORKERS_DEV_HOST}`;
+
+export function isApprovedPublicOrigin(origin: string): boolean {
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    const hostname = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:' || parsed.port !== '') return false;
+    if (hostname === APPROVED_PUBLIC_WORKERS_DEV_HOST) return true;
+    return !isNonIndexablePreviewOrigin(parsed.origin);
+  } catch {
+    return false;
+  }
+}
+
 export function isNonIndexablePreviewOrigin(origin: string): boolean {
   if (!origin) return true;
   try {
-    const hostname = new URL(origin).hostname.toLowerCase();
+    const parsed = new URL(origin);
+    const hostname = parsed.hostname.toLowerCase();
+    if (
+      hostname === APPROVED_PUBLIC_WORKERS_DEV_HOST &&
+      parsed.protocol === 'https:' &&
+      parsed.port === ''
+    ) {
+      return false;
+    }
     return (
       hostname === 'localhost' ||
       hostname === '127.0.0.1' ||

@@ -771,6 +771,13 @@ export function injectPrerenderedRouteHtml(
   nextHtml = nextHtml.replace(/\s*<meta\s+name="twitter:description"[^>]*\/?>/g, '');
   nextHtml = nextHtml.replace(/\s*<script\s+id="suvra-route-jsonld"[^>]*>[\s\S]*?<\/script>/g, '');
 
+  if (options.gscVerification) {
+    const cleanGsc = escapeHtml(options.gscVerification.trim());
+    if (cleanGsc) {
+      nextHtml = nextHtml.replace(/\s*<meta\s+name="google-site-verification"[^>]*\/?>/gi, '');
+    }
+  }
+
   const extraHeadTags = [
     `    <meta name="twitter:title" content="${escapeHtml(meta.fullTitle)}" />`,
     `    <meta name="twitter:description" content="${escapeHtml(meta.description)}" />`,
@@ -780,10 +787,10 @@ export function injectPrerenderedRouteHtml(
           `    <meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`,
         ]
       : []),
-    ...(options.gscVerification && !nextHtml.includes('google-site-verification')
+    ...(options.gscVerification?.trim()
       ? [
           `    <meta name="google-site-verification" content="${escapeHtml(
-            options.gscVerification
+            options.gscVerification.trim()
           )}" />`,
         ]
       : []),
