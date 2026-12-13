@@ -9,7 +9,12 @@ coverage/
 *.log
 .env*
 !.env.example
-!.env.*.example
+!/.env.example
+!/.env.staging.example
+!/.env.production.example
+!apps/admin/.env.example
+!apps/admin/.env.staging.example
+!apps/admin/.env.production.example
 .tmp-*
 .tmp-audit/
 
@@ -18,7 +23,9 @@ coverage/
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
-!.dev.vars.*.example
+!workers/suvra-api/.dev.vars.example
+!workers/suvra-api/.dev.vars.staging.example
+!workers/suvra-api/.dev.vars.production.example
 workers/**/.wrangler/
 workers/**/node_modules/
 workers/**/dist/

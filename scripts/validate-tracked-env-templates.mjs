@@ -397,8 +397,17 @@ export function validateTrackedEnvTemplates(options = {}) {
   const pathCheck = validateTrackedFilePaths(trackedPaths);
   issues.push(...pathCheck.issues);
 
+  const trackedSet = Array.isArray(options.trackedPaths) ? new Set(trackedPaths) : null;
   const expectedTemplates = [...APPROVED_DEV_VARS_TEMPLATES, ...APPROVED_ENV_TEMPLATES];
   for (const templatePath of expectedTemplates) {
+    if (trackedSet && !trackedSet.has(templatePath)) {
+      issues.push({
+        code: 'MISSING_APPROVED_TEMPLATE',
+        filePath: templatePath,
+        message: `Approved sanitized template is missing from tracked git paths: ${templatePath}`,
+      });
+      continue;
+    }
     let raw = null;
     if (fileContents && Object.prototype.hasOwnProperty.call(fileContents, templatePath)) {
       raw = fileContents[templatePath];

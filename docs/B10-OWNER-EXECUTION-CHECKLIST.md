@@ -8,15 +8,22 @@
 ## Step 0: Owner GitHub Cleanup & Synchronization (`GATE-01`)
 
 1. Inspect `git status` and diff carefully on Owner's local clone.
-2. Notice `.gitignore` now excludes `dist/`, `dist-admin/`, `.backup-state/`, keystores, anti-replay/accounting files, and secret env files. If `dist-admin/` (or any previously tracked generated/secret file) was committed earlier on Owner's Git clone, run **once** cleanly:
+2. Notice `.gitignore` excludes `dist/`, `dist-admin/`, `.backup-state/`, keystores, anti-replay/accounting files, and secret env files, while explicitly allowing only the `10` approved sanitized `.env*.example` and `.dev.vars*.example` templates. If `dist-admin/` (or any previously tracked generated/secret file) was committed earlier on Owner's Git clone, run **once** cleanly:
    ```bash
    git rm -r --cached dist-admin
    ```
-3. Verify repository checks cleanly (`bun run lint`, `bun run build`, `git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json`, `node scripts/validate-production-release.mjs --target local --json`), then commit with recommended B10-R2 commit message:
-   ```text
-   fix(production): complete B10-R2 security acceptance and guarded infrastructure readiness
+3. **Important AI Studio Dotfile Sync Note**: AI Studio's workspace export filter omits `.env.staging.example`, `.env.production.example`, `apps/admin/.env.staging.example`, and `apps/admin/.env.production.example` even when present on container disk. Before committing or pushing from Owner's local clone, verify all `4` files are present and tracked via `git ls-files` (create/restore any omitted file from the repository's sanitized schema if missing from an exported archive, then stage with `git add`), and run:
+   ```bash
+   bun run lint
+   bun run build
+   git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
+   node scripts/validate-production-release.mjs --target local --json
    ```
-4. Push manually only after Owner review and confirm GitHub Actions (`verify-env-template-hygiene`, `verify-frontend`, `verify-admin`, `verify-backend`, `verify-backups`) all pass green.
+4. Commit after Owner inspection using:
+   ```text
+   fix(ci): restore tracked environment templates and install Wrangler for protected-state tests
+   ```
+5. Push manually only after Owner review and confirm GitHub Actions (`verify-frontend`, `verify-admin`, `verify-backend`, `verify-backups`) all pass green remotely.
 
 ## Step 1–15: Staged B10-B Remote Activation Sequence (Execute Only With Explicit Approval Per Step)
 
