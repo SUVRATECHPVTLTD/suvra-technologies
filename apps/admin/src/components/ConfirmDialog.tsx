@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 
 interface ConfirmDialogProps {
@@ -34,19 +34,54 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [reason, setReason] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (open) {
-      setReason('');
-      setLocalError(null);
-    }
-  }, [open]);
+    if (!open) return;
+    setReason('');
+    setLocalError(null);
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+
+    const timer = window.setTimeout(() => {
+      if (requireReason && reasonRef.current) {
+        reasonRef.current.focus();
+      } else {
+        cancelButtonRef.current?.focus();
+      }
+    }, 10);
+
+    return () => {
+      window.clearTimeout(timer);
+      previousFocusRef.current?.focus?.();
+    };
+  }, [open, requireReason]);
 
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
+        e.preventDefault();
         onCancel();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!first || !last) return;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKey);
@@ -66,6 +101,7 @@ export function ConfirmDialog({
     const trimmed = reason.trim();
     if (requireReason && trimmed.length < reasonMinLength) {
       setLocalError(`${reasonLabel} must be at least ${reasonMinLength} characters.`);
+      reasonRef.current?.focus();
       return;
     }
     setLocalError(null);
@@ -78,19 +114,24 @@ export function ConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
+      aria-describedby="confirm-dialog-description"
     >
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0D1E35]">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0D1E35]"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             {variant !== 'default' && (
               <span
+                aria-hidden="true"
                 className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
                   variant === 'danger'
                     ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
                     : 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                 }`}
               >
-                <AlertTriangle className="h-4 w-4" />
+                <AlertTriangle className="h-4 w-4" aria-hidden="true" />
               </span>
             )}
             <h2
@@ -107,21 +148,32 @@ export function ConfirmDialog({
             aria-label="Close dialog"
             className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+        <p
+          id="confirm-dialog-description"
+          className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300"
+        >
           {description}
         </p>
 
         {requireReason && (
           <div className="mt-4">
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              {reasonLabel} <span className="text-rose-500">*</span>
+            <label
+              htmlFor="confirm-dialog-reason"
+              className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              {reasonLabel} <span className="text-rose-600 dark:text-rose-400" aria-hidden="true">*</span>
             </label>
             <textarea
+              ref={reasonRef}
+              id="confirm-dialog-reason"
               rows={3}
+              required
+              aria-invalid={Boolean(localError)}
+              aria-describedby={localError ? 'confirm-dialog-reason-error' : undefined}
               value={reason}
               onChange={(e) => {
                 setReason(e.target.value);
@@ -131,7 +183,11 @@ export function ConfirmDialog({
               className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-[#071426] dark:text-slate-100"
             />
             {localError && (
-              <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+              <p
+                id="confirm-dialog-reason-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-rose-700 dark:text-rose-400"
+              >
                 {localError}
               </p>
             )}
@@ -140,6 +196,7 @@ export function ConfirmDialog({
 
         <div className="mt-6 flex items-center justify-end gap-2.5">
           <button
+            ref={cancelButtonRef}
             type="button"
             onClick={onCancel}
             disabled={busy}

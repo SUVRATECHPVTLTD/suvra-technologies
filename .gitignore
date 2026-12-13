@@ -57,5 +57,20 @@ tools/backup/.staging/
 *.reconciliation.json
 *.ledger.json
 *.enc
-
+reconciliation-anti-replay.json
+*reconciliation*anti-replay*.json
+*anti-replay*.json
+backup-state.json
+*backup-state*.json
+*provider-accounting*.json
+*request-accounting*.json
+*provider-usage*.json
+*usage-evidence*.json
+*reopening-auth*.json
+*app-recovery*.json
+*authorization-evidence*.json
+*signing-authority*.json
+*auth-authority*.json
+*.ed25519
+*.ed25519.*
 

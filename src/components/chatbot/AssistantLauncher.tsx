@@ -13,7 +13,7 @@ export function AssistantLauncher() {
   return (
     <div className="relative group flex items-center justify-end">
       <span
-        role="tooltip"
+        aria-hidden="true"
         className="pointer-events-none hidden sm:inline-block mr-3 px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-primary)] shadow-md opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-focus-within:opacity-100 group-focus-within:translate-x-0 transition-all duration-150 whitespace-nowrap"
       >
         Ask Suvra AI

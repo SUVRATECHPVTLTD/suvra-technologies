@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Globe2, Mail, MapPin, Phone, X } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Link } from 'react-router-dom';
 import { MOTION_EASING, TRANSITION_MICRO } from '../../config/motion';
 import {
@@ -26,8 +26,10 @@ type AccordionKey = 'services' | 'industries' | 'locations' | 'company' | null;
 export function MobileNavigation({ open, onClose }: MobileNavigationProps) {
   const [expandedSection, setExpandedSection] = useState<AccordionKey>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerPanelRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const navScrollRef = useRef<HTMLElement>(null);
+  const prefersReducedMotion = useReducedMotion();
 
   const serviceGroups = getNavigationServiceGroups();
   const industries = getNavigationIndustries();
@@ -47,7 +49,26 @@ export function MobileNavigation({ open, onClose }: MobileNavigationProps) {
     }, 20);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && drawerPanelRef.current) {
+        const focusables = drawerPanelRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -73,10 +94,10 @@ export function MobileNavigation({ open, onClose }: MobileNavigationProps) {
     <AnimatePresence>
       {open && (
         <motion.div
-          initial={{ opacity: 0 }}
+          initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={TRANSITION_MICRO}
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0 }}
+          transition={prefersReducedMotion ? { duration: 0 } : TRANSITION_MICRO}
           className="fixed inset-0 z-50 lg:hidden flex justify-end bg-[#071426]/65 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
@@ -84,10 +105,11 @@ export function MobileNavigation({ open, onClose }: MobileNavigationProps) {
         >
           <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
           <motion.div
-            initial={{ x: '100%' }}
+            ref={drawerPanelRef}
+            initial={prefersReducedMotion ? { x: 0 } : { x: '100%' }}
             animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ duration: 0.24, ease: MOTION_EASING }}
+            exit={prefersReducedMotion ? { x: 0 } : { x: '100%' }}
+            transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.24, ease: MOTION_EASING }}
             className="relative z-10 w-full max-w-sm h-full bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] flex flex-col"
           >
             {/* Top Bar: Clickable BrandMark -> Home + Close */}

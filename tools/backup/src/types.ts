@@ -67,6 +67,7 @@ export interface BackupConfig {
   r2AccessKeyId?: string;
   r2SecretAccessKey?: string;
   ociRegion?: string;
+  ociAccountId?: string;
   ociNamespace?: string;
   ociBucket?: string;
   ociEndpoint?: string;
@@ -190,6 +191,8 @@ export interface ApprovedOwnerIdentityRecord {
   status: 'active';
 }
 
+export type AuthorizationKeyAlgorithm = 'ed25519' | 'hmac-sha256';
+
 export interface TrustedAdminRosterEntry {
   id: string;
   email: string;
@@ -197,6 +200,28 @@ export interface TrustedAdminRosterEntry {
   isActive: boolean;
   revoked: boolean;
   environment: RuntimeEnvironment;
+  explicitRecoveryAuthorized: boolean;
+}
+
+export interface TrustedCurrentAdminRosterDocument {
+  rosterFormatVersion: '1.0.0';
+  rosterId: string;
+  rosterRevision: number;
+  targetEnvironment: RuntimeEnvironment;
+  issuedAtUtc: string;
+  expiresAtUtc: string;
+  admins: TrustedAdminRosterEntry[];
+}
+
+export interface SignedTrustedCurrentAdminRoster {
+  roster: TrustedCurrentAdminRosterDocument;
+  auth: {
+    algorithm: AuthorizationKeyAlgorithm;
+    authorizationKeyId: string;
+    signerPurpose: 'reconciliation_authorization';
+    environment: RuntimeEnvironment;
+    signatureHex: string;
+  };
 }
 
 export interface SecurityReconciliationLedger {
@@ -224,11 +249,86 @@ export interface SecurityReconciliationLedger {
 export interface SignedSecurityReconciliationLedger {
   ledger: SecurityReconciliationLedger;
   auth: {
-    algorithm: 'hmac-sha256';
+    algorithm: AuthorizationKeyAlgorithm;
     authorizationKeyId: string;
     signerPurpose: 'reconciliation_authorization';
     environment: RuntimeEnvironment;
-    macHex: string;
+    macHex?: string;
+    signatureHex?: string;
+  };
+}
+
+export type AuthorizationKeyPurpose =
+  | 'reconciliation_authorization'
+  | 'provider_usage_evidence'
+  | 'application_recovery_evidence'
+  | 'reopening_authorization';
+
+export type BackupOperationScope = 'preflight' | 'backup' | 'verify' | 'restore' | 'prune';
+
+export interface ApplicationRecoveryChecksExecuted {
+  apiHealth: boolean;
+  databaseReadiness: boolean;
+  publishedContentAvailable: boolean;
+  withdrawnContentDenied: boolean;
+  publicMediaIntegrity: boolean;
+  privateMediaAuthorized: boolean;
+  adminIdentityIsolation: boolean;
+  deactivatedIdentityRejected: boolean;
+  aiDisabledState: boolean;
+  notificationReplaySuppressed: boolean;
+}
+
+export interface ApplicationRecoveryEvidenceDocument {
+  evidenceFormatVersion: '1.0.0';
+  evidenceId: string;
+  backupId: string;
+  backupManifestSha256: string;
+  restoreRunId: string;
+  targetEnvironment: RuntimeEnvironment;
+  verifiedApplicationIdentity: string;
+  verifiedAtUtc: string;
+  expiresAtUtc: string;
+  checksExecuted: ApplicationRecoveryChecksExecuted;
+  allChecksPassed: boolean;
+  resultDigestSha256: string;
+}
+
+export interface SignedApplicationRecoveryEvidence {
+  evidence: ApplicationRecoveryEvidenceDocument;
+  auth: {
+    algorithm: AuthorizationKeyAlgorithm;
+    authorizationKeyId: string;
+    signerPurpose: 'application_recovery_evidence';
+    environment: RuntimeEnvironment;
+    signatureHex: string;
+  };
+}
+
+export interface ReopeningAuthorizationDocument {
+  authorizationFormatVersion: '1.0.0';
+  authorizationId: string;
+  backupId: string;
+  backupManifestSha256: string;
+  restoreRunId: string;
+  applicationRecoveryEvidenceId: string;
+  reconciliationLedgerId: string;
+  targetEnvironment: RuntimeEnvironment;
+  approvedByOwnerId: string;
+  approvedByOwnerEmail: string;
+  issuedAtUtc: string;
+  expiresAtUtc: string;
+  explicitReopeningApproved: boolean;
+}
+
+export interface SignedReopeningAuthorization {
+  authorization: ReopeningAuthorizationDocument;
+  auth: {
+    algorithm: AuthorizationKeyAlgorithm;
+    authorizationKeyId: string;
+    signerPurpose: 'reopening_authorization';
+    environment: RuntimeEnvironment;
+    signatureHex: string;
   };
 }
 
@@ -240,17 +340,51 @@ export interface RestoreAssuranceEvidence {
   isolatedRestoreVerifiedAt?: string;
   isolatedRestoreManifestSha256?: string;
   isolatedRestoreRunId?: string;
+  securityLockdownApplied: boolean;
   reconciliationApplied: boolean;
   reconciliationLedgerId?: string;
-  applicationRecoveryVerified?: boolean;
+  reconciledApprovedOwners?: Array<{ id: string; email: string }>;
+  applicationRecoveryVerified: boolean;
+  applicationRecoveryVerifiedAt?: string;
+  applicationRecoveryEvidenceId?: string;
   productionReopeningAuthorized: boolean;
+  reopeningAuthorizationId?: string;
+  reopeningAuthorizedAt?: string;
+}
+
+export interface ProviderUsageBreakdown {
+  cloudflare_d1?: {
+    monthlyRequestsUsed: number;
+    monthlyAllowance: number;
+  };
+  cloudflare_r2?: {
+    storageBytesUsed: number;
+    monthlyRequestsUsed: number;
+    monthlyAllowance: number;
+  };
+  oci?: {
+    storageBytesUsed: number;
+    monthlyRequestsUsed: number;
+    storageAllowanceBytes: number;
+    monthlyAllowance: number;
+  };
 }
 
 export interface RemoteProviderUsageEvidence {
-  evidenceFormatVersion: '1.0.0';
+  evidenceFormatVersion: '1.0.0' | '2.0.0';
+  evidenceId?: string;
   provider: 'oci' | 'cloudflare';
   accountId: string;
+  region?: string;
+  namespace?: string;
   destinationIdentity: string;
+  sourceIdentities?: {
+    cloudflareAccountId?: string;
+    d1DatabaseId?: string;
+    r2PublicBucket?: string;
+    r2PrivateBucket?: string;
+  };
+  allowedOperations?: BackupOperationScope[];
   alwaysFreeEligibleVerified: boolean;
   explicitRemoteActivationApproved: boolean;
   capturedAtUtc: string;
@@ -259,6 +393,19 @@ export interface RemoteProviderUsageEvidence {
   accountWideMonthlyRequestsUsed: number;
   accountStorageAllowanceBytes: number;
   accountMonthlyRequestAllowance: number;
+  providerBreakdown?: ProviderUsageBreakdown;
+  postCaptureConsumerUncertaintyNote?: string;
+}
+
+export interface SignedRemoteProviderUsageEvidence {
+  evidence: RemoteProviderUsageEvidence;
+  auth: {
+    algorithm: AuthorizationKeyAlgorithm;
+    authorizationKeyId: string;
+    signerPurpose: 'provider_usage_evidence';
+    environment: RuntimeEnvironment;
+    signatureHex: string;
+  };
 }
 
 export interface BackupRunRecord {
@@ -277,6 +424,7 @@ export interface BackupRunRecord {
   restoreRunId?: string;
   restoreReconciled?: boolean;
   restoreProductionActivationAllowed?: boolean;
+  productionReopeningAuthorized?: boolean;
   evidence?: RestoreAssuranceEvidence;
   legalHold?: boolean;
   errorCode?: string;
@@ -292,6 +440,7 @@ export interface BackupRunRecord {
 
 export interface ReconciliationAntiRollbackState {
   highestAcceptedRevisionByEnv: Partial<Record<RuntimeEnvironment, number>>;
+  highestAcceptedRosterRevisionByEnv?: Partial<Record<RuntimeEnvironment, number>>;
   consumedProductionLedgerIds: Record<
     string,
     {
@@ -303,10 +452,30 @@ export interface ReconciliationAntiRollbackState {
   >;
 }
 
+export type BillableProvider = 'cloudflare_d1' | 'cloudflare_r2' | 'oci' | 'local_sim';
+
+export type ProviderRequestCounterMap = Partial<Record<BillableProvider, number>>;
+
+export interface RequestDispatchEvent {
+  timestampUtc: string;
+  provider: BillableProvider;
+  count: number;
+  mode: BackupMode;
+}
+
+export interface StorageReservationEvent {
+  timestampUtc: string;
+  provider: BillableProvider;
+  bytes: number;
+}
+
 export interface BackupOperationalState {
   schemaVersion: '1.0.0';
   monthlyRequestsByMonth: Record<string, number>;
+  providerRequestsByMonth?: Record<string, ProviderRequestCounterMap>;
   simulatedRequestsByMonth?: Record<string, number>;
+  requestDispatchEvents?: RequestDispatchEvent[];
+  storageReservationEvents?: StorageReservationEvent[];
   legalHoldBackupIds?: string[];
   incidentHoldBackupIds?: string[];
   reconciliationSecurity?: ReconciliationAntiRollbackState;

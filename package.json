@@ -9,7 +9,10 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "validate:release": "node scripts/validate-production-release.mjs"
+    "validate:release": "node scripts/validate-production-release.mjs",
+    "deploy:preview:dry-run": "node scripts/guarded-deploy.mjs --target preview --service public --preview-disabled-hosting --dry-run --json",
+    "deploy:staging": "node scripts/guarded-deploy.mjs --target staging --service public --env-file .env.staging --dry-run",
+    "deploy:production": "node scripts/guarded-deploy.mjs --target production --service public --env-file .env.production --peer-env-file .env.staging --dry-run"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
@@ -22,11 +25,14 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
+    "axe-core": "^4.14.1",
     "esbuild": "^0.25.0",
+    "jsdom": "^31.2.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"

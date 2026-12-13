@@ -528,7 +528,14 @@ export function MultiStepEnquiryForm({
             {remoteEnabled ? 'Local Backend Testing Mode' : 'Frontend Preview Mode'}
           </span>
         </div>
-        <div className="grid grid-cols-4 gap-2" aria-label="Form progress">
+        <div
+          role="progressbar"
+          aria-valuemin={1}
+          aria-valuemax={STEPS.length}
+          aria-valuenow={step}
+          aria-label="Form progress"
+          className="grid grid-cols-4 gap-2"
+        >
           {STEPS.map((item) => (
             <div
               key={item.id}
@@ -553,9 +560,9 @@ export function MultiStepEnquiryForm({
       {step === 1 && (
         <div className="space-y-4">
           <div>
-            <h3 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+            <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
               Select the services you need
-            </h3>
+            </h2>
             <p className="mt-1 text-sm text-[var(--text-secondary)]">
               {entryPoint === 'contact_page'
                 ? 'Choose relevant capabilities below, or click Continue to submit a general enquiry.'
@@ -603,9 +610,9 @@ export function MultiStepEnquiryForm({
       {step === 2 && (
         <div className="space-y-4">
           <div>
-            <h3 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+            <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
               Describe your project requirements
-            </h3>
+            </h2>
             <p className="mt-1 text-sm text-[var(--text-secondary)]">
               Share your goals, target users, existing tools, or technical constraints.
             </p>
@@ -641,9 +648,9 @@ export function MultiStepEnquiryForm({
       {step === 3 && (
         <div className="space-y-6">
           <div>
-            <h3 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+            <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
               Estimated budget &amp; timeline
-            </h3>
+            </h2>
             <p className="mt-1 text-sm text-[var(--text-secondary)]">
               Both selections are optional and help us prepare realistic architectural options.
             </p>
@@ -684,9 +691,9 @@ export function MultiStepEnquiryForm({
       {step === 4 && (
         <div className="space-y-5">
           <div>
-            <h3 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+            <h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">
               Contact details &amp; review
-            </h3>
+            </h2>
             <p className="mt-1 text-sm text-[var(--text-secondary)]">
               {remoteEnabled
                 ? 'Review your project details below. Form inputs stay strictly in component memory until submitted and are never written to browser storage.'

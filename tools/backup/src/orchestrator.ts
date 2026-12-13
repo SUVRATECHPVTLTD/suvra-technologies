@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { emitSanitizedAlert } from './alerting';
-import { checkPreNetworkBudgetGate, evaluateCostPreflight, type PreflightDecision } from './costPreflight';
+import {
+  checkPreNetworkBudgetGate,
+  createExecutionTimeCostGuards,
+  evaluateCostPreflight,
+  type PreflightDecision,
+} from './costPreflight';
 import {
   decryptArtifact,
   decryptFileStreaming,
@@ -13,7 +18,7 @@ import {
 } from './crypto';
 import { exportRemoteD1Database } from './d1RemoteExport';
 import { createConsistentLocalD1Snapshot, locateLocalD1SqliteFile, type D1SnapshotResult } from './d1Snapshot';
-import type { KeyManager } from './keyManager';
+import type { KeyManager, ResolvedAuthorizationKey } from './keyManager';
 import { acquireExclusiveLock } from './locking';
 import type { BackupLogger } from './logger';
 import {
@@ -33,13 +38,15 @@ import { scanLocalR2Sources, scanRemoteS3R2Sources, type R2InventoryScanResult }
 import {
   assertValidRunTransition,
   computeKeyedDedupeFingerprint,
-  getMonthlyRequestsUsed,
+  createDurableRequestAccountant,
   loadOperationalState,
-  recordMonthlyRequests,
   saveOperationalState,
   upsertRunRecord,
+  wrapDestinationWithDurableAccounting,
   type DedupeEntry,
+  type DurableRequestAccountant,
   type ExtendedBackupOperationalState,
+  type HookableStorageDestination,
 } from './state';
 import { createLocalVaultDestination, type BackupStorageDestination } from './storageLocal';
 import { createOciObjectStorageDestination } from './storageOci';
@@ -49,8 +56,10 @@ import type {
   BackupRunRecord,
   EncryptedBlobRef,
   RemoteProviderUsageEvidence,
+  RuntimeEnvironment,
   SensitiveR2Entry,
   SignedManifestDocument,
+  SignedRemoteProviderUsageEvidence,
 } from './types';
 
 export interface RunBackupOptions {
@@ -64,11 +73,17 @@ export interface RunBackupOptions {
   destinationOverride?: BackupStorageDestination;
   fetchImpl?: typeof fetch;
   remoteD1ApiBaseUrl?: string;
-  remoteProviderUsageEvidence?: RemoteProviderUsageEvidence;
+  remoteProviderUsageEvidence?: SignedRemoteProviderUsageEvidence | RemoteProviderUsageEvidence;
+  resolveUsageAuthKey?: (
+    authorizationKeyId: string,
+    expectedEnvironment: RuntimeEnvironment
+  ) => ResolvedAuthorizationKey;
+  expectedUsageEnvironment?: RuntimeEnvironment;
   requireProviderEvidence?: boolean;
   sourceGitCommit?: string;
   lockTtlMs?: number;
   nowIso?: string;
+  nowUtcProvider?: () => string;
   simulateInterruptAfterStage?: 'snapshot_created' | 'encrypted' | 'uploaded';
 }
 
@@ -212,7 +227,9 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
 
   let stagingDir: string | null = null;
   let state: ExtendedBackupOperationalState | null = null;
-  let destinationAttemptDelta = 0;
+  let accountant: DurableRequestAccountant | null = null;
+  let detachAccounting: (() => void) | undefined;
+  const nowProvider = () => options.nowUtcProvider?.() ?? options.nowIso ?? new Date().toISOString();
 
   const runRecord: BackupRunRecord = {
     runId,
@@ -230,27 +247,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
     referencedVaultKeys: [],
   };
 
-  function assertBudgetHeadroom(extraRequests = 0): void {
-    if (!state) return;
-    const baseUsed = getMonthlyRequestsUsed(state, nowIso);
-    const currentUsed = Math.max(runRecord.apiRequestsUsed, destinationAttemptDelta) + extraRequests;
-    if (baseUsed + currentUsed > config.maxMonthlyRequests) {
-      throw new BackupPipelineError(
-        'MONTHLY_REQUEST_BUDGET_EXCEEDED',
-        `Execution halted: monthly request count (${baseUsed} + ${currentUsed}) exceeds ceiling (${config.maxMonthlyRequests}).`
-      );
-    }
-  }
-
-  function recordAttempt(source: 'd1' | 'r2' | 'vault'): void {
-    if (source === 'vault') {
-      destinationAttemptDelta += 1;
-    } else {
-      destinationAttemptDelta += 1;
-    }
-    assertBudgetHeadroom(0);
-  }
-
   function transition(nextState: BackupRunRecord['state']) {
     assertValidRunTransition(runRecord.state, nextState);
     runRecord.state = nextState;
@@ -267,18 +263,49 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
     fs.mkdirSync(path.join(stagingDir, 'verify'), { recursive: true, mode: 0o700 });
 
     state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
+    let localVaultBaselineBytes = 0;
+    const guards = createExecutionTimeCostGuards({
+      config,
+      state,
+      operation: 'backup',
+      ...(options.remoteProviderUsageEvidence
+        ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
+        : {}),
+      ...(options.resolveUsageAuthKey ? { resolveUsageAuthKey: options.resolveUsageAuthKey } : {}),
+      ...(options.expectedUsageEnvironment
+        ? { expectedUsageEnvironment: options.expectedUsageEnvironment }
+        : {}),
+      ...(options.requireProviderEvidence !== undefined
+        ? { requireProviderEvidence: options.requireProviderEvidence }
+        : {}),
+      localVaultBaselineBytes,
+    });
+    accountant = createDurableRequestAccountant({
+      config,
+      state,
+      activeLock: lock,
+      runRecord,
+      nowUtcProvider: nowProvider,
+      executionTimeGuard: guards.executionTimeGuard,
+      storageBudgetGuard: guards.storageBudgetGuard,
+    });
 
-    const destination: BackupStorageDestination =
+    const rawDestination: HookableStorageDestination =
       options.destinationOverride ??
       (config.storageProvider === 'oci'
         ? createOciObjectStorageDestination({
             config,
             logger,
             signal: runAbort.signal,
-            onRequestAttempt: () => recordAttempt('vault'),
             ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
           })
         : createLocalVaultDestination(config.localVaultDir));
+    const accountedDest = wrapDestinationWithDurableAccounting({
+      destination: rawDestination,
+      accountant,
+    });
+    detachAccounting = accountedDest.detach;
+    const destination = accountedDest.destination;
 
     if (lock.recoveredStaleLock) {
       emitSanitizedAlert({
@@ -303,11 +330,15 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       ...(options.remoteProviderUsageEvidence
         ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
         : {}),
+      ...(options.resolveUsageAuthKey ? { resolveUsageAuthKey: options.resolveUsageAuthKey } : {}),
+      ...(options.expectedUsageEnvironment
+        ? { expectedUsageEnvironment: options.expectedUsageEnvironment }
+        : {}),
       ...(options.requireProviderEvidence !== undefined
         ? { requireProviderEvidence: options.requireProviderEvidence }
         : {}),
       operation: 'backup',
-      nowIso,
+      nowIso: nowProvider(),
     });
     if (!preNetGate.allowed) {
       transition('skipped_budget');
@@ -328,14 +359,17 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
         allowed: false,
         reasonCode: runRecord.errorCode,
         reasonMessage: runRecord.errorMessage,
+        storageUsageSource: config.mode === 'remote' || config.storageProvider === 'oci' ? 'remote_unverified' : 'local_vault',
         currentStorageBytes: 0,
         projectedStorageBytes: 0,
+        postCaptureReservedBytes: 0,
         maxStorageBytes: config.maxStorageBytes,
         storageUtilizationRatio: 0,
         warning70Triggered: false,
         critical90Triggered: false,
         currentMonthlyRequests: preNetGate.currentMonthlyRequests,
         projectedMonthlyRequests: preNetGate.currentMonthlyRequests + 3,
+        postCaptureReservedRequests: 0,
         maxMonthlyRequests: config.maxMonthlyRequests,
         estimatedRunBytes: 0,
         maxRunBytes: config.maxRunBytes,
@@ -368,20 +402,16 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
         maxRunBytes: config.maxRunBytes,
       });
     } else {
-      const d1Before = destinationAttemptDelta;
       d1Snap = await exportRemoteD1Database({
         config,
         stagingDir,
         repoMigrationsDir,
         logger,
         signal: runAbort.signal,
-        onRequestAttempt: () => recordAttempt('d1'),
+        onRequestAttempt: () => accountant!.reserveAndPersistBeforeDispatch('cloudflare_d1', 1),
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
         ...(options.remoteD1ApiBaseUrl ? { apiBaseUrl: options.remoteD1ApiBaseUrl } : {}),
       });
-      if (destinationAttemptDelta === d1Before && d1Snap.apiRequestsUsed) {
-        runRecord.apiRequestsUsed += d1Snap.apiRequestsUsed;
-      }
     }
 
     // Scan R2 source inventory
@@ -402,7 +432,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       if (config.r2PrivateBucket) {
         r2Buckets.push({ scope: 'private_attachments', bucketName: config.r2PrivateBucket });
       }
-      const r2Before = destinationAttemptDelta;
       r2Scan = await scanRemoteS3R2Sources({
         endpoint: config.r2S3Endpoint ?? 'https://0000000000000000.r2.cloudflarestorage.com',
         buckets: r2Buckets,
@@ -415,21 +444,13 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
         stagingDir,
         requestTimeoutMs: config.requestTimeoutMs ?? 30_000,
         signal: runAbort.signal,
-        onRequestAttempt: () => recordAttempt('r2'),
+        onRequestAttempt: () => accountant!.reserveAndPersistBeforeDispatch('cloudflare_r2', 1),
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       });
-      if (destinationAttemptDelta === r2Before) {
-        runRecord.apiRequestsUsed += r2Scan.apiRequestsUsed;
-      }
     }
 
-    const vaultUsageBefore = destinationAttemptDelta;
     const vaultUsage = await destination.getTotalUsageBytes();
-    if (destinationAttemptDelta === vaultUsageBefore) {
-      runRecord.apiRequestsUsed += vaultUsage.requestsUsed;
-    } else {
-      runRecord.apiRequestsUsed = Math.max(runRecord.apiRequestsUsed, destinationAttemptDelta);
-    }
+    localVaultBaselineBytes = vaultUsage.totalBytes;
 
     // Identify dedupe candidate hits and include full integrity-check reads in cost preflight!
     const dedupeCandidates = new Map<string, { fp: string; hit: DedupeEntry }>();
@@ -461,7 +482,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
     }
     estimatedVerificationReads += candidateManifestBackups.size;
 
-    const totalConsumedSoFar = Math.max(runRecord.apiRequestsUsed, destinationAttemptDelta);
     const preflight = evaluateCostPreflight({
       config,
       state,
@@ -470,15 +490,20 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
         estimatedNewUploadBytes: d1Snap.snapshotByteSize + estimatedNewMediaBytes + 16_384,
         worstCaseNoDedupeUploadBytes: d1Snap.snapshotByteSize + worstCaseAllMediaBytes + 16_384,
         estimatedObjectCount: r2Scan.objects.length + 3,
-        estimatedApiRequests: totalConsumedSoFar + estimatedNewUploads + estimatedVerificationReads,
+        estimatedApiRequests: estimatedNewUploads + estimatedVerificationReads,
       },
       ...(options.remoteProviderUsageEvidence
         ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
         : {}),
+      ...(options.resolveUsageAuthKey ? { resolveUsageAuthKey: options.resolveUsageAuthKey } : {}),
+      ...(options.expectedUsageEnvironment
+        ? { expectedUsageEnvironment: options.expectedUsageEnvironment }
+        : {}),
       ...(options.requireProviderEvidence !== undefined
         ? { requireProviderEvidence: options.requireProviderEvidence }
         : {}),
-      nowIso,
+      operation: 'backup',
+      nowIso: nowProvider(),
     });
 
     if (preflight.critical90Triggered) {
@@ -517,8 +542,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       transition('skipped_budget');
       runRecord.errorCode = preflight.reasonCode ?? 'BUDGET_EXCEEDED';
       runRecord.errorMessage = preflight.reasonMessage ?? 'Backup skipped by cost preflight.';
-      runRecord.apiRequestsUsed = Math.max(runRecord.apiRequestsUsed, destinationAttemptDelta);
-      recordMonthlyRequests(state, runRecord.apiRequestsUsed, nowIso, config.mode);
       upsertRunRecord(state, { ...runRecord });
       emitSanitizedAlert({
         stateDir: config.stateDir,
@@ -621,11 +644,7 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
         if (reuseValid && !verifiedPriorManifest) {
           try {
             const mKey = sourceRun!.manifestVaultKey ?? `manifests/${hit.verifiedBackupId}.manifest.json`;
-            const beforeM = destinationAttemptDelta;
             const mRes = await destination.getObject(mKey);
-            if (destinationAttemptDelta === beforeM) {
-              runRecord.apiRequestsUsed += mRes.requestsUsed;
-            }
             const parsedDoc = JSON.parse(mRes.data.toString('utf8')) as SignedManifestDocument;
             const authManifest = verifyManifestSignature(parsedDoc, (kId) => keyManager.getKeyById(kId));
             const authSha = computeManifestSha256(parsedDoc);
@@ -660,7 +679,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
           const checkEncPath = path.join(stagingDir, 'verify', `dedupe-${crypto.randomUUID()}.enc`);
           const checkPlainPath = path.join(stagingDir, 'verify', `dedupe-${crypto.randomUUID()}.plain`);
           try {
-            const beforeDl = destinationAttemptDelta;
             const dl = await fetchBlobToStagingFile({
               destination,
               key: hit.vaultKey,
@@ -668,9 +686,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
               maxBytes: config.maxRunBytes,
               signal: runAbort.signal,
             });
-            if (destinationAttemptDelta === beforeDl) {
-              runRecord.apiRequestsUsed += dl.requestsUsed;
-            }
             if (dl.sha256 !== hit.ciphertextSha256 || dl.byteSize !== hit.ciphertextBytes) {
               reuseValid = false;
             } else {
@@ -752,20 +767,25 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
         continue;
       }
 
-      // Runtime pre-encryption headroom check (protects against invalidated dedupe pushing run over ceiling)
+      // Runtime pre-encryption headroom check (protects against invalidated dedupe / repair pushing run over ceiling)
+      const destProvider = destination.provider === 'oci' ? 'oci' : 'local_sim';
       if (totalUploadedCiphertextBytes + obj.byteSize > config.maxRunBytes) {
         throw new BackupPipelineError(
           'MAX_RUN_BYTES_EXCEEDED',
           `Projected ciphertext (${totalUploadedCiphertextBytes + obj.byteSize} B) exceeds BACKUP_MAX_RUN_BYTES (${config.maxRunBytes} B).`
         );
       }
-      if (vaultUsage.totalBytes + totalUploadedCiphertextBytes + obj.byteSize > config.maxStorageBytes) {
+      if (
+        config.storageProvider === 'local' &&
+        vaultUsage.totalBytes + totalUploadedCiphertextBytes + obj.byteSize > config.maxStorageBytes
+      ) {
         throw new BackupPipelineError(
           'STORAGE_BUDGET_CEILING_EXCEEDED',
           `Projected vault storage (${vaultUsage.totalBytes + totalUploadedCiphertextBytes + obj.byteSize} B) exceeds ceiling (${config.maxStorageBytes} B).`
         );
       }
-      assertBudgetHeadroom(pendingUploads.length + 3);
+      accountant!.assertStorageHeadroom(destProvider, totalUploadedCiphertextBytes + obj.byteSize + 1024);
+      accountant!.assertBudgetHeadroom(pendingUploads.length + 3, destProvider);
 
       // Encrypt from local/staged file cleanly
       const opaqueId = `${obj.scope === 'public_cms' ? 'pub' : 'prv'}-${crypto.randomUUID()}`;
@@ -879,19 +899,25 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       ciphertextSha256: invEncrypted.ciphertextSha256,
     };
     totalUploadedCiphertextBytes += invEncrypted.ciphertextBytes;
+    const destProvider = destination.provider === 'oci' ? 'oci' : 'local_sim';
     if (totalUploadedCiphertextBytes > config.maxRunBytes) {
       throw new BackupPipelineError(
         'MAX_RUN_BYTES_EXCEEDED',
         `Runtime ciphertext (${totalUploadedCiphertextBytes} B) exceeded BACKUP_MAX_RUN_BYTES (${config.maxRunBytes} B).`
       );
     }
-    if (vaultUsage.totalBytes + totalUploadedCiphertextBytes > config.maxStorageBytes) {
+    if (
+      config.storageProvider === 'local' &&
+      vaultUsage.totalBytes + totalUploadedCiphertextBytes > config.maxStorageBytes
+    ) {
       throw new BackupPipelineError(
         'STORAGE_BUDGET_CEILING_EXCEEDED',
         `Runtime vault storage (${vaultUsage.totalBytes + totalUploadedCiphertextBytes} B) exceeds ceiling (${config.maxStorageBytes} B).`
       );
     }
-    assertBudgetHeadroom(pendingUploads.length + 2);
+    const manifestOverheadEstimate = 8_192;
+    accountant!.assertStorageHeadroom(destProvider, totalUploadedCiphertextBytes + manifestOverheadEstimate);
+    accountant!.assertBudgetHeadroom(pendingUploads.length + 2, destProvider);
     pendingUploads.push({ key: invVaultKey, filePath: invEncPath });
 
     transition('encrypted');
@@ -901,19 +927,19 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
 
     lock.verifyOwnership();
 
-    // Bounded concurrent uploads with abort-and-drain guarantees
-    const upBefore = destinationAttemptDelta;
-    const uploadResults = await runWithBoundedConcurrencyAbortable(
+    // Bounded concurrent uploads with per-object pre-upload ciphertext byte accounting & abort-and-drain guarantees
+    await runWithBoundedConcurrencyAbortable(
       pendingUploads,
       config.maxConcurrentTransfers,
       runAbort.signal,
-      async (item, batchSignal) => uploadBlobToDestination(destination, item.key, item.filePath, batchSignal)
-    );
-    if (destinationAttemptDelta === upBefore) {
-      for (const r of uploadResults) {
-        runRecord.apiRequestsUsed += r.requestsUsed;
+      async (item, batchSignal) => {
+        const st = lstatIfExists(item.filePath);
+        if (st && st.isFile()) {
+          accountant!.reserveStorageBytesBeforeUpload(destProvider, st.size);
+        }
+        return uploadBlobToDestination(destination, item.key, item.filePath, batchSignal);
       }
-    }
+    );
 
     const completedAt = new Date().toISOString();
     const manifest: BackupManifest = {
@@ -963,21 +989,16 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       costs: {
         totalUploadedCiphertextBytes,
         totalReusedCiphertextBytes: dedupeSavedBytes,
-        estimatedApiRequests: Math.max(runRecord.apiRequestsUsed, destinationAttemptDelta) + 2,
+        estimatedApiRequests: accountant!.getRunRequestsUsed() + 2,
       },
     };
 
     const signedManifest = signManifestDocument(manifest, activeKey);
+    const manifestBuffer = Buffer.from(JSON.stringify(signedManifest, null, 2), 'utf8');
     const manifestVaultKey = `manifests/${backupId}.manifest.json`;
     lock.verifyOwnership();
-    const mPutBefore = destinationAttemptDelta;
-    const manifestPut = await destination.putObject(
-      manifestVaultKey,
-      Buffer.from(JSON.stringify(signedManifest, null, 2), 'utf8')
-    );
-    if (destinationAttemptDelta === mPutBefore) {
-      runRecord.apiRequestsUsed += manifestPut.requestsUsed;
-    }
+    accountant!.reserveStorageBytesBeforeUpload(destProvider, manifestBuffer.length);
+    await destination.putObject(manifestVaultKey, manifestBuffer);
 
     runRecord.manifestVaultKey = manifestVaultKey;
     runRecord.totalCiphertextBytes = totalUploadedCiphertextBytes;
@@ -999,11 +1020,7 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
     transition('verification_pending');
 
     // Full post-upload integrity verification BEFORE setting integrity_verified (Manifest + D1 + Encrypted Inventory + ALL R2 media!)
-    const mGetBefore = destinationAttemptDelta;
     const fetchedManifest = await destination.getObject(manifestVaultKey);
-    if (destinationAttemptDelta === mGetBefore) {
-      runRecord.apiRequestsUsed += fetchedManifest.requestsUsed;
-    }
     const fetchedSignedDoc = JSON.parse(fetchedManifest.data.toString('utf8')) as SignedManifestDocument;
     const verifiedManifest = verifyManifestSignature(fetchedSignedDoc, (kId) => keyManager.getKeyById(kId));
     const verifiedManifestSha256 = computeManifestSha256(fetchedSignedDoc);
@@ -1011,7 +1028,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
     // Verify D1 snapshot from vault via streaming
     const vD1Enc = path.join(stagingDir, 'verify', 'post-d1.enc');
     const vD1Plain = path.join(stagingDir, 'verify', 'post-d1.sqlite');
-    const dlD1Before = destinationAttemptDelta;
     const dlD1 = await fetchBlobToStagingFile({
       destination,
       key: verifiedManifest.d1.encryptedSnapshot.vaultKey,
@@ -1019,9 +1035,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       maxBytes: config.maxRunBytes,
       signal: runAbort.signal,
     });
-    if (destinationAttemptDelta === dlD1Before) {
-      runRecord.apiRequestsUsed += dlD1.requestsUsed;
-    }
     if (dlD1.sha256 !== verifiedManifest.d1.encryptedSnapshot.ciphertextSha256) {
       throw new BackupPipelineError('POST_UPLOAD_D1_HASH_MISMATCH', 'Post-upload D1 ciphertext SHA-256 mismatch.');
     }
@@ -1039,11 +1052,7 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
     }
 
     // Verify encrypted R2 inventory
-    const invGetBefore = destinationAttemptDelta;
     const fetchedInv = await destination.getObject(verifiedManifest.r2.encryptedInventory.vaultKey);
-    if (destinationAttemptDelta === invGetBefore) {
-      runRecord.apiRequestsUsed += fetchedInv.requestsUsed;
-    }
     if (sha256Hex(fetchedInv.data) !== verifiedManifest.r2.encryptedInventory.ciphertextSha256) {
       throw new BackupPipelineError('POST_UPLOAD_INV_HASH_MISMATCH', 'Post-upload R2 inventory ciphertext SHA-256 mismatch.');
     }
@@ -1064,7 +1073,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       const vObjEnc = path.join(stagingDir, 'verify', `media-${crypto.randomUUID()}.enc`);
       const vObjPlain = path.join(stagingDir, 'verify', `media-${crypto.randomUUID()}.bin`);
       try {
-        const dlBefore = destinationAttemptDelta;
         const dl = await fetchBlobToStagingFile({
           destination,
           key: entry.encryptedRef.vaultKey,
@@ -1072,9 +1080,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
           maxBytes: config.maxRunBytes,
           signal: runAbort.signal,
         });
-        if (destinationAttemptDelta === dlBefore) {
-          runRecord.apiRequestsUsed += dl.requestsUsed;
-        }
         if (dl.sha256 !== entry.encryptedRef.ciphertextSha256) {
           throw new BackupPipelineError(
             'POST_UPLOAD_MEDIA_HASH_MISMATCH',
@@ -1110,8 +1115,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       }
     }
 
-    runRecord.apiRequestsUsed = Math.max(runRecord.apiRequestsUsed, destinationAttemptDelta);
-
     if (r2Scan.consistencyStatus === 'inconsistent') {
       runRecord.state = 'incomplete';
       runRecord.assuranceLevel = 'uploaded';
@@ -1128,6 +1131,7 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
         artifactIntegrityVerifiedAt: completedAt,
         artifactIntegrityManifestSha256: verifiedManifestSha256,
         isolatedRestoreVerified: false,
+        securityLockdownApplied: false,
         reconciliationApplied: false,
         applicationRecoveryVerified: false,
         productionReopeningAuthorized: false,
@@ -1149,7 +1153,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       }
     }
 
-    recordMonthlyRequests(state, runRecord.apiRequestsUsed, nowIso, config.mode);
     upsertRunRecord(state, { ...runRecord });
     emitSanitizedAlert({
       stateDir: config.stateDir,
@@ -1193,8 +1196,6 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
       runRecord.errorCode = (err as { code?: string }).code ?? 'BACKUP_RUN_ERROR';
       runRecord.errorMessage = message;
       runRecord.updatedAt = new Date().toISOString();
-      runRecord.apiRequestsUsed = Math.max(runRecord.apiRequestsUsed, destinationAttemptDelta);
-      recordMonthlyRequests(state, runRecord.apiRequestsUsed, nowIso, config.mode);
       upsertRunRecord(state, { ...runRecord });
       emitSanitizedAlert({
         stateDir: config.stateDir,
@@ -1214,6 +1215,7 @@ export async function runBackupPipeline(options: RunBackupOptions): Promise<RunB
     throw err;
   } finally {
     clearTimeout(runTimer);
+    detachAccounting?.();
     if (stagingDir) {
       try {
         zeroAndRemoveDir(stagingDir);

@@ -2,15 +2,27 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { emitSanitizedAlert } from './alerting';
-import { checkPreNetworkBudgetGate, validateRemoteProviderAuthorization } from './costPreflight';
+import {
+  checkPreNetworkBudgetGate,
+  createExecutionTimeCostGuards,
+  validateRemoteProviderAuthorization,
+} from './costPreflight';
 import { decryptArtifact, decryptFileStreaming, sha256Hex } from './crypto';
 import { inspectSqliteSnapshotDatabase } from './d1Snapshot';
-import type { KeyManager } from './keyManager';
+import type { KeyManager, ResolvedAuthorizationKey } from './keyManager';
 import { acquireExclusiveLock, type AcquiredLock } from './locking';
 import type { BackupLogger } from './logger';
 import { computeManifestSha256, verifyManifestSignature, type EncryptedInventoryPayload } from './manifest';
 import { createPrivateStagingDir, lstatIfExists, writeFileExclusiveOrAtomic, zeroAndRemoveDir } from './pathSafety';
-import { loadOperationalState, recordMonthlyRequests, saveOperationalState, upsertRunRecord } from './state';
+import {
+  createDurableRequestAccountant,
+  loadOperationalState,
+  OperationalStateError,
+  saveOperationalState,
+  upsertRunRecord,
+  wrapDestinationWithDurableAccounting,
+  type HookableStorageDestination,
+} from './state';
 import { createLocalVaultDestination, type BackupStorageDestination } from './storageLocal';
 import { createOciObjectStorageDestination } from './storageOci';
 import type {
@@ -18,7 +30,9 @@ import type {
   BackupConfig,
   BackupManifest,
   RemoteProviderUsageEvidence,
+  RuntimeEnvironment,
   SignedManifestDocument,
+  SignedRemoteProviderUsageEvidence,
 } from './types';
 
 export class BackupVerifyError extends Error {
@@ -72,18 +86,24 @@ export async function verifyBackupArtifactSet(params: {
   deep?: boolean;
   repoMigrationsDir?: string;
   destinationOverride?: BackupStorageDestination;
-  remoteProviderUsageEvidence?: RemoteProviderUsageEvidence;
+  remoteProviderUsageEvidence?: SignedRemoteProviderUsageEvidence | RemoteProviderUsageEvidence;
+  resolveUsageAuthKey?: (
+    authorizationKeyId: string,
+    expectedEnvironment: RuntimeEnvironment
+  ) => ResolvedAuthorizationKey;
+  expectedUsageEnvironment?: RuntimeEnvironment;
   requireProviderEvidence?: boolean;
   activeLock?: AcquiredLock;
   nowUtc?: string;
+  nowUtcProvider?: () => string;
 }): Promise<VerifyBackupResult> {
   const { config, keyManager, backupId } = params;
   const deep = params.deep ?? true;
   const failures: string[] = [];
   let checkedObjects = 0;
-  let requestsUsed = 0;
   let manifestSha256: string | undefined;
   const nowIso = params.nowUtc ?? new Date().toISOString();
+  const nowProvider = params.nowUtcProvider ?? (() => nowIso);
 
   const ownedLock = params.activeLock
     ? null
@@ -95,12 +115,36 @@ export async function verifyBackupArtifactSet(params: {
   const lock = params.activeLock ?? ownedLock!;
 
   let stagingDir: string | null = null;
+  let detachAccounting: (() => void) | undefined;
   const repoMigrationsDir = path.resolve(
     params.repoMigrationsDir ?? path.join(process.cwd(), 'workers/suvra-api/migrations')
   );
 
   try {
     const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
+    const guards = createExecutionTimeCostGuards({
+      config,
+      state,
+      operation: 'verify',
+      ...(params.remoteProviderUsageEvidence
+        ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
+        : {}),
+      ...(params.resolveUsageAuthKey ? { resolveUsageAuthKey: params.resolveUsageAuthKey } : {}),
+      ...(params.expectedUsageEnvironment
+        ? { expectedUsageEnvironment: params.expectedUsageEnvironment }
+        : {}),
+      ...(params.requireProviderEvidence !== undefined
+        ? { requireProviderEvidence: params.requireProviderEvidence }
+        : {}),
+    });
+    const accountant = createDurableRequestAccountant({
+      config,
+      state,
+      activeLock: lock,
+      executionTimeGuard: guards.executionTimeGuard,
+      storageBudgetGuard: guards.storageBudgetGuard,
+      nowUtcProvider: nowProvider,
+    });
 
     const preNetGate = checkPreNetworkBudgetGate({
       config,
@@ -109,11 +153,15 @@ export async function verifyBackupArtifactSet(params: {
       ...(params.remoteProviderUsageEvidence
         ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
         : {}),
+      ...(params.resolveUsageAuthKey ? { resolveUsageAuthKey: params.resolveUsageAuthKey } : {}),
+      ...(params.expectedUsageEnvironment
+        ? { expectedUsageEnvironment: params.expectedUsageEnvironment }
+        : {}),
       ...(params.requireProviderEvidence !== undefined
         ? { requireProviderEvidence: params.requireProviderEvidence }
         : {}),
       operation: 'verify',
-      nowIso,
+      nowIso: nowProvider(),
     });
     if (!preNetGate.allowed) {
       throw new BackupVerifyError(
@@ -122,17 +170,22 @@ export async function verifyBackupArtifactSet(params: {
       );
     }
 
-    const destination: BackupStorageDestination =
+    const rawDestination: HookableStorageDestination =
       params.destinationOverride ??
       (config.storageProvider === 'oci'
         ? createOciObjectStorageDestination({ config, logger: params.logger })
         : createLocalVaultDestination(config.localVaultDir));
+    const accountedDest = wrapDestinationWithDurableAccounting({
+      destination: rawDestination,
+      accountant,
+    });
+    detachAccounting = accountedDest.detach;
+    const destination = accountedDest.destination;
 
     stagingDir = createPrivateStagingDir('suvra-b09-verify-');
 
     const manifestKey = `manifests/${backupId}.manifest.json`;
     const mRes = await destination.getObject(manifestKey);
-    requestsUsed += mRes.requestsUsed;
 
     let signedDoc: SignedManifestDocument | undefined;
     let manifest: BackupManifest | undefined;
@@ -154,15 +207,19 @@ export async function verifyBackupArtifactSet(params: {
         config,
         state,
         projectedRunBytes: 0,
-        projectedRunRequests: requestsUsed + estimatedCheckRequests,
+        projectedRunRequests: estimatedCheckRequests,
         ...(params.remoteProviderUsageEvidence
           ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
+          : {}),
+        ...(params.resolveUsageAuthKey ? { resolveUsageAuthKey: params.resolveUsageAuthKey } : {}),
+        ...(params.expectedUsageEnvironment
+          ? { expectedUsageEnvironment: params.expectedUsageEnvironment }
           : {}),
         ...(params.requireProviderEvidence !== undefined
           ? { requireProviderEvidence: params.requireProviderEvidence }
           : {}),
         operation: 'verify',
-        nowIso,
+        nowIso: nowProvider(),
       });
       if (!providerAuth.allowed) {
         throw new BackupVerifyError(
@@ -183,7 +240,6 @@ export async function verifyBackupArtifactSet(params: {
             outPath: d1EncPath,
             maxBytes: config.maxRunBytes,
           });
-          requestsUsed += dlD1.requestsUsed;
           checkedObjects += 1;
 
           if (dlD1.sha256 !== d1Ref.ciphertextSha256) {
@@ -214,13 +270,15 @@ export async function verifyBackupArtifactSet(params: {
           }
         } else {
           const headD1 = await destination.headObject(d1Ref.vaultKey);
-          requestsUsed += headD1.requestsUsed;
           checkedObjects += 1;
           if (!headD1.exists || headD1.byteSize !== d1Ref.ciphertextBytes) {
             failures.push(`D1 vault artifact missing or byte-size mismatch: ${d1Ref.opaqueId}.`);
           }
         }
       } catch (err) {
+        if (err instanceof OperationalStateError) {
+          throw err;
+        }
         failures.push(`D1 verification error: ${(err as Error).message}`);
       }
 
@@ -229,7 +287,6 @@ export async function verifyBackupArtifactSet(params: {
         const invRef = manifest.r2.encryptedInventory;
         if (deep) {
           const invObj = await destination.getObject(invRef.vaultKey);
-          requestsUsed += invObj.requestsUsed;
           checkedObjects += 1;
 
           if (sha256Hex(invObj.data) !== invRef.ciphertextSha256) {
@@ -259,7 +316,6 @@ export async function verifyBackupArtifactSet(params: {
                   outPath: encPath,
                   maxBytes: config.maxRunBytes,
                 });
-                requestsUsed += dlObj.requestsUsed;
                 checkedObjects += 1;
 
                 if (dlObj.sha256 !== entry.encryptedRef.ciphertextSha256) {
@@ -278,6 +334,9 @@ export async function verifyBackupArtifactSet(params: {
                   failures.push(`Decrypted SHA-256 mismatch for vault artifact ${entry.encryptedRef.opaqueId}.`);
                 }
               } catch (err) {
+                if (err instanceof OperationalStateError) {
+                  throw err;
+                }
                 failures.push(`Artifact ${entry.encryptedRef.opaqueId} error: ${(err as Error).message}`);
               } finally {
                 for (const p of [encPath, plainPath]) {
@@ -296,14 +355,12 @@ export async function verifyBackupArtifactSet(params: {
         } else {
           // Shallow check: headObject only on inventory + vaultArtifactIndex (never promotes to integrity_verified)
           const invHead = await destination.headObject(invRef.vaultKey);
-          requestsUsed += invHead.requestsUsed;
           checkedObjects += 1;
           if (!invHead.exists || invHead.byteSize !== invRef.ciphertextBytes) {
             failures.push(`R2 inventory artifact missing or size mismatch: ${invRef.opaqueId}.`);
           }
           for (const idxEntry of manifest.r2.vaultArtifactIndex) {
             const head = await destination.headObject(idxEntry.vaultKey);
-            requestsUsed += head.requestsUsed;
             checkedObjects += 1;
             if (!head.exists || head.byteSize !== idxEntry.ciphertextBytes) {
               failures.push(`Vault artifact missing or size mismatch: ${idxEntry.opaqueId}.`);
@@ -311,6 +368,9 @@ export async function verifyBackupArtifactSet(params: {
           }
         }
       } catch (err) {
+        if (err instanceof OperationalStateError) {
+          throw err;
+        }
         failures.push(`Inventory verification error: ${(err as Error).message}`);
       }
     }
@@ -319,25 +379,40 @@ export async function verifyBackupArtifactSet(params: {
     const run = state.runs.find((r) => r.backupId === backupId);
 
     const prevEvidence = run?.evidence;
-    const restoreMatchesManifest =
+    const restoreMatched =
       Boolean(run?.lastRestoreTestedAt) &&
       Boolean(run?.restoreTestedManifestSha256) &&
       run?.restoreTestedManifestSha256 === manifestSha256 &&
       Boolean(run?.restoreRunId) &&
-      run?.restoreReconciled === true &&
       prevEvidence?.isolatedRestoreVerified === true &&
       prevEvidence?.isolatedRestoreManifestSha256 === manifestSha256 &&
-      prevEvidence?.reconciliationApplied === true &&
       prevEvidence?.isolatedRestoreRunId === run?.restoreRunId;
+
+    const preservedSecurityLockdown =
+      restoreMatched && Boolean(prevEvidence?.securityLockdownApplied) && run?.restoreReconciled === true;
+    const preservedReconciliation =
+      preservedSecurityLockdown && Boolean(prevEvidence?.reconciliationApplied);
+    const preservedAppRecovery =
+      preservedReconciliation &&
+      Boolean(prevEvidence?.applicationRecoveryVerified) &&
+      Boolean(prevEvidence?.applicationRecoveryEvidenceId);
+    const preservedReopening =
+      preservedAppRecovery &&
+      Boolean(prevEvidence?.productionReopeningAuthorized) &&
+      Boolean(prevEvidence?.reopeningAuthorizationId);
 
     let nextAssurance: AssuranceLevel;
     if (!verified) {
       nextAssurance = 'none';
     } else if (!deep) {
       nextAssurance = 'shallow_checked';
+    } else if (preservedAppRecovery && preservedReconciliation && preservedSecurityLockdown) {
+      nextAssurance = 'fully_recoverable';
+    } else if (restoreMatched) {
+      // Preserve legitimate forensic/isolated/lockdown restore evidence without fabricating app recovery or upgrading to fully_recoverable
+      nextAssurance = 'restore_tested';
     } else {
-      // Never fabricate reconciliation or promote a forensic (--no-reconcile) restore to fully_recoverable
-      nextAssurance = restoreMatchesManifest ? 'fully_recoverable' : 'integrity_verified';
+      nextAssurance = 'integrity_verified';
     }
 
     if (run) {
@@ -347,26 +422,43 @@ export async function verifyBackupArtifactSet(params: {
           if (manifestSha256) {
             run.verifiedManifestSha256 = manifestSha256;
           }
+          run.productionReopeningAuthorized = preservedReopening;
           run.evidence = {
             artifactIntegrityVerified: true,
             artifactIntegrityVerifiedAt: nowIso,
             ...(manifestSha256 ? { artifactIntegrityManifestSha256: manifestSha256 } : {}),
-            isolatedRestoreVerified: restoreMatchesManifest,
-            ...(restoreMatchesManifest && prevEvidence?.isolatedRestoreVerifiedAt
+            isolatedRestoreVerified: restoreMatched,
+            ...(restoreMatched && prevEvidence?.isolatedRestoreVerifiedAt
               ? { isolatedRestoreVerifiedAt: prevEvidence.isolatedRestoreVerifiedAt }
               : {}),
-            ...(restoreMatchesManifest && prevEvidence?.isolatedRestoreManifestSha256
+            ...(restoreMatched && prevEvidence?.isolatedRestoreManifestSha256
               ? { isolatedRestoreManifestSha256: prevEvidence.isolatedRestoreManifestSha256 }
               : {}),
-            ...(restoreMatchesManifest && prevEvidence?.isolatedRestoreRunId
+            ...(restoreMatched && prevEvidence?.isolatedRestoreRunId
               ? { isolatedRestoreRunId: prevEvidence.isolatedRestoreRunId }
               : {}),
-            reconciliationApplied: restoreMatchesManifest && Boolean(prevEvidence?.reconciliationApplied),
-            ...(restoreMatchesManifest && prevEvidence?.reconciliationLedgerId
+            securityLockdownApplied: preservedSecurityLockdown,
+            reconciliationApplied: preservedReconciliation,
+            ...(preservedReconciliation && prevEvidence?.reconciliationLedgerId
               ? { reconciliationLedgerId: prevEvidence.reconciliationLedgerId }
               : {}),
-            applicationRecoveryVerified: restoreMatchesManifest && Boolean(prevEvidence?.applicationRecoveryVerified),
-            productionReopeningAuthorized: restoreMatchesManifest && Boolean(prevEvidence?.productionReopeningAuthorized),
+            ...(preservedReconciliation && prevEvidence?.reconciledApprovedOwners
+              ? { reconciledApprovedOwners: prevEvidence.reconciledApprovedOwners }
+              : {}),
+            applicationRecoveryVerified: preservedAppRecovery,
+            ...(preservedAppRecovery && prevEvidence?.applicationRecoveryVerifiedAt
+              ? { applicationRecoveryVerifiedAt: prevEvidence.applicationRecoveryVerifiedAt }
+              : {}),
+            ...(preservedAppRecovery && prevEvidence?.applicationRecoveryEvidenceId
+              ? { applicationRecoveryEvidenceId: prevEvidence.applicationRecoveryEvidenceId }
+              : {}),
+            productionReopeningAuthorized: preservedReopening,
+            ...(preservedReopening && prevEvidence?.reopeningAuthorizationId
+              ? { reopeningAuthorizationId: prevEvidence.reopeningAuthorizationId }
+              : {}),
+            ...(preservedReopening && prevEvidence?.reopeningAuthorizedAt
+              ? { reopeningAuthorizedAt: prevEvidence.reopeningAuthorizedAt }
+              : {}),
           };
           run.assuranceLevel = nextAssurance;
           if (run.state !== 'verified') {
@@ -389,9 +481,11 @@ export async function verifyBackupArtifactSet(params: {
         delete run.restoreRunId;
         run.restoreReconciled = false;
         run.restoreProductionActivationAllowed = false;
+        run.productionReopeningAuthorized = false;
         run.evidence = {
           artifactIntegrityVerified: false,
           isolatedRestoreVerified: false,
+          securityLockdownApplied: false,
           reconciliationApplied: false,
           applicationRecoveryVerified: false,
           productionReopeningAuthorized: false,
@@ -405,7 +499,6 @@ export async function verifyBackupArtifactSet(params: {
       upsertRunRecord(state, { ...run });
     }
 
-    recordMonthlyRequests(state, requestsUsed, nowIso, config.mode);
     emitSanitizedAlert({
       stateDir: config.stateDir,
       state,
@@ -429,6 +522,7 @@ export async function verifyBackupArtifactSet(params: {
       ...(manifest ? { manifest } : {}),
     };
   } finally {
+    detachAccounting?.();
     if (stagingDir) {
       try {
         zeroAndRemoveDir(stagingDir);

@@ -167,7 +167,7 @@ export async function setupMediaHarness(
   return { app, bindings, ownerJwt, editorJwt, publicBucket, privateBucket, logs };
 }
 
-export function buildValidPngBytes(width = 1280, height = 720, extraPayload = ''): Uint8Array {
+export function buildValidPngBytes(width = 1280, height = 720, extraPayload = ''): Uint8Array<ArrayBuffer> {
   const extra = new TextEncoder().encode(extraPayload);
   const ihdrAndData = 8 + 25 + extra.byteLength + 12;
   const bytes = new Uint8Array(ihdrAndData);
@@ -211,7 +211,7 @@ export function buildValidPngBytes(width = 1280, height = 720, extraPayload = ''
   return bytes;
 }
 
-export function buildValidJpegBytes(width = 800, height = 600): Uint8Array {
+export function buildValidJpegBytes(width = 800, height = 600): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(26);
   // SOI
   bytes[0] = 0xff;
@@ -236,7 +236,7 @@ export function buildValidJpegBytes(width = 800, height = 600): Uint8Array {
   return bytes;
 }
 
-export function buildValidWebpBytes(width = 1200, height = 630): Uint8Array {
+export function buildValidWebpBytes(width = 1200, height = 630): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(32);
   const enc = new TextEncoder();
   bytes.set(enc.encode('RIFF'), 0);
@@ -259,7 +259,7 @@ export function buildValidWebpBytes(width = 1200, height = 630): Uint8Array {
   return bytes;
 }
 
-export function buildValidPdfBytes(extraText = 'Suvra NDA Brief'): Uint8Array {
+export function buildValidPdfBytes(extraText = 'Suvra NDA Brief'): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(
     `%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n% ${extraText}\n%%EOF\n`
   );
@@ -279,7 +279,7 @@ export async function uploadCompleteMediaAsset(params: {
     | 'private_admin_document';
   filename: string;
   mimeType: string;
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
   altText?: string;
   approveWithJwt?: string;
   isClientAuthorizedProject?: boolean;

@@ -54,17 +54,18 @@ function buildEnvironmentHeadersFile(allowIndexing: boolean, isPreview: boolean)
     ...(enableHsts ? ['  Strict-Transport-Security: max-age=15552000'] : []),
   ].join('\n');
 
+  const globalNoIndex = isPreview || !allowIndexing;
   const unpublishedLegalRules = LEGAL_POLICY_LIST.filter(
     (policy) => !isPolicyPublished(policy)
   )
     .flatMap((policy) => [
       '',
       `${policy.route}`,
-      '  X-Robots-Tag: noindex, nofollow',
+      ...(globalNoIndex ? [] : ['  X-Robots-Tag: noindex, nofollow']),
       '  Cache-Control: public, max-age=0, must-revalidate',
       '',
       `${policy.route}/`,
-      '  X-Robots-Tag: noindex, nofollow',
+      ...(globalNoIndex ? [] : ['  X-Robots-Tag: noindex, nofollow']),
       '  Cache-Control: public, max-age=0, must-revalidate',
     ])
     .join('\n');
@@ -87,7 +88,7 @@ function buildEnvironmentHeadersFile(allowIndexing: boolean, isPreview: boolean)
     '  Cache-Control: public, max-age=0, must-revalidate',
     '',
     '/404.html',
-    '  X-Robots-Tag: noindex, nofollow',
+    ...(globalNoIndex ? [] : ['  X-Robots-Tag: noindex, nofollow']),
     '  Cache-Control: public, max-age=0, must-revalidate',
     '',
     '/robots.txt',

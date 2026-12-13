@@ -141,11 +141,12 @@ export function AssistantPanel() {
           ref={panelRef}
           id="suvra-assistant-dialog"
           role="dialog"
+          aria-modal="false"
           aria-label="Suvra AI Assistant"
-          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.97 }}
+          initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 16, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.97 }}
-          transition={{ duration: 0.22, ease: MOTION_EASING }}
+          transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.22, ease: MOTION_EASING }}
           className="fixed z-50 inset-x-3 bottom-3 sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-[400px] h-[min(580px,calc(100dvh-1.5rem))] sm:h-[min(590px,calc(100dvh-2.5rem))] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl flex flex-col overflow-hidden"
           style={{ marginBottom: 'env(safe-area-inset-bottom, 0px)' }}
         >

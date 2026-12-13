@@ -773,11 +773,11 @@ async function main() {
       srcDbRead.close();
     }
 
-    // Scenario 27: verify after restore drill upgrades/confirms fully_recoverable assurance
+    // Scenario 27: verify after lockdown-only restore drill preserves restore_tested without fabricating app recovery or fully_recoverable
     const verifyAfterRestore = JSON.parse(runCli(['verify', '--backup-id', bkp1.run.backupId, '--json'], baseEnv).stdout);
     assert.equal(verifyAfterRestore.verified, true);
-    assert.equal(verifyAfterRestore.assuranceLevel, 'fully_recoverable');
-    logPass(27, 'verify after restore drill confirmed fully_recoverable assurance status');
+    assert.equal(verifyAfterRestore.assuranceLevel, 'restore_tested');
+    logPass(27, 'verify after lockdown-only restore drill preserved restore_tested without fabricating fully_recoverable');
 
     // Scenario 28: Populated protected-state fixture remains byte-identical across safety rejections
     const populatedProtectedDir = path.join(workDir, 'populated-protected-state');
@@ -810,18 +810,70 @@ async function main() {
     );
     logPass(28, 'Populated protected-state fixture preserved byte-identical across restore & cleanup rejections');
 
-    // Scenario 29: Signed reconciliation ledger + --production-reauth CLI gate (blocks missing ledger; unlocks authorized recovery)
+    // Scenario 29: Signed reconciliation ledger + signed current admin roster + verifier-only custody + --production-reauth CLI gate
     const ledgerPath = path.join(workDir, 'signed-reconciliation-ledger.json');
-    const authKeyFile = path.join(keyDir, 'reconcile-auth.keystore.json');
+    const rosterPath = path.join(workDir, 'signed-current-roster.json');
+    const authSignerKeyFile = path.join(keyDir, 'reconcile-signer.keystore.json');
+    const authVerifierKeyFile = path.join(keyDir, 'reconcile-verifier.keystore.json');
     runBunInline(
       `
       import fs from 'node:fs';
-      import { loadOrCreateAuthorizationKeystore } from './tools/backup/src/keyManager.ts';
-      import { signSecurityReconciliationLedger } from './tools/backup/src/reconcile.ts';
+      import {
+        generateEd25519AuthorizationKeyPair,
+        loadOrCreateAuthorizationKeystore,
+        writeVerifierOnlyAuthorizationKeystore,
+      } from './tools/backup/src/keyManager.ts';
+      import {
+        signSecurityReconciliationLedger,
+        signTrustedCurrentAdminRoster,
+      } from './tools/backup/src/reconcile.ts';
       import { loadOperationalState } from './tools/backup/src/state.ts';
-      const auth = loadOrCreateAuthorizationKeystore(${JSON.stringify(authKeyFile)}, {
-        createIfMissing: true,
+      const recPair = generateEd25519AuthorizationKeyPair();
+      const appPair = generateEd25519AuthorizationKeyPair();
+      const reopenPair = generateEd25519AuthorizationKeyPair();
+      const createdAt = new Date().toISOString();
+      fs.writeFileSync(${JSON.stringify(authSignerKeyFile)}, JSON.stringify({
+        version: '1.0.0',
+        keys: [
+          {
+            authorizationKeyId: 'b09-rec-key-1',
+            algorithm: 'ed25519',
+            publicKeyPem: recPair.publicKeyPem,
+            privateKeyPem: recPair.privateKeyPem,
+            environment: 'local',
+            purpose: 'reconciliation_authorization',
+            status: 'active',
+            createdAt,
+          },
+          {
+            authorizationKeyId: 'b09-app-key-1',
+            algorithm: 'ed25519',
+            publicKeyPem: appPair.publicKeyPem,
+            privateKeyPem: appPair.privateKeyPem,
+            environment: 'local',
+            purpose: 'application_recovery_evidence',
+            status: 'active',
+            createdAt,
+          },
+          {
+            authorizationKeyId: 'b09-reopen-key-1',
+            algorithm: 'ed25519',
+            publicKeyPem: reopenPair.publicKeyPem,
+            privateKeyPem: reopenPair.privateKeyPem,
+            environment: 'local',
+            purpose: 'reopening_authorization',
+            status: 'active',
+            createdAt,
+          },
+        ],
+      }, null, 2), { mode: 0o600 });
+      const auth = loadOrCreateAuthorizationKeystore(${JSON.stringify(authSignerKeyFile)}, {
+        createIfMissing: false,
         environment: 'local',
+        vaultDirForCustodyCheck: ${JSON.stringify(vaultDir)},
+        backupKeystorePathForCustodyCheck: ${JSON.stringify(keyFile)},
+      });
+      writeVerifierOnlyAuthorizationKeystore(${JSON.stringify(authVerifierKeyFile)}, auth, {
         vaultDirForCustodyCheck: ${JSON.stringify(vaultDir)},
         backupKeystorePathForCustodyCheck: ${JSON.stringify(keyFile)},
       });
@@ -829,6 +881,7 @@ async function main() {
       const run = st.runs.find((r) => r.backupId === ${JSON.stringify(bkp1.run.backupId)});
       const issuedAt = new Date(Date.now() - 1000).toISOString();
       const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+      const signingKey = auth.getActiveSigningKey('local', 'b09-rec-key-1', 'reconciliation_authorization');
       const signed = signSecurityReconciliationLedger({
         ledgerFormatVersion: '2.0.0',
         ledgerId: 'b09-e2e-ledger-01',
@@ -847,8 +900,28 @@ async function main() {
         explicitOwnerReauthorizedAdminIds: ['adm-b09-owner'],
         revokedClientAuthorizationIds: ['ca-b09-revoked'],
         erasedEnquiryIds: ['enq-b09-dpdp'],
-      }, auth.getActiveSigningKey('local'));
+      }, signingKey);
+      const signedRoster = signTrustedCurrentAdminRoster({
+        rosterFormatVersion: '1.0.0',
+        rosterId: 'b09-e2e-roster-01',
+        rosterRevision: 1,
+        targetEnvironment: 'local',
+        issuedAtUtc: issuedAt,
+        expiresAtUtc: expiresAt,
+        admins: [
+          {
+            id: 'adm-b09-owner',
+            email: 'owner@suvra.example',
+            role: 'owner',
+            isActive: true,
+            revoked: false,
+            environment: 'local',
+            explicitRecoveryAuthorized: true,
+          },
+        ],
+      }, signingKey);
       fs.writeFileSync(${JSON.stringify(ledgerPath)}, JSON.stringify(signed, null, 2), { mode: 0o600 });
+      fs.writeFileSync(${JSON.stringify(rosterPath)}, JSON.stringify(signedRoster, null, 2), { mode: 0o600 });
     `,
       baseEnv
     );
@@ -875,8 +948,10 @@ async function main() {
           '--confirm-isolated-restore',
           '--reconciliation-ledger',
           ledgerPath,
+          '--trusted-current-roster',
+          rosterPath,
           '--auth-key-file',
-          authKeyFile,
+          authVerifierKeyFile,
           '--production-reauth',
           '--json',
         ],
@@ -884,9 +959,11 @@ async function main() {
       ).stdout
     );
     assert.equal(allowedProdJson.productionActivationAllowed, true);
-    logPass(29, 'Signed reconciliation ledger & --production-reauth CLI activation gate verified');
+    assert.equal(allowedProdJson.productionReopeningAuthorized, false);
+    assert.equal(allowedProdJson.assuranceLevel, 'restore_tested');
+    logPass(29, 'Signed reconciliation ledger, signed current roster & verifier-only --production-reauth CLI gate verified (reopening still withheld pending app verification)');
 
-    // Scenario 30: Real isolated Miniflare/Wrangler application recovery (rehydrated D1 + R2 served via wrangler dev --local)
+    // Scenario 30: Real isolated Miniflare/Wrangler application recovery (rehydrated D1 + R2 served via wrangler dev --local) + signed app verification -> CLI verify-app -> authorize-reopening
     rehydratedPersistDir = createIsolatedPersistDir('suvra-b09-rehydrated-');
     execFileSync(
       'bun',
@@ -953,7 +1030,7 @@ async function main() {
       'ENABLE_DEV_TURNSTILE_BYPASS:true',
       'ENFORCE_ZERO_TRUST:false',
       'DEV_AUTH_BYPASS:true',
-      'DEV_AUTH_EMAIL:owner@suvra.example',
+      'DEV_AUTH_EMAIL:unauthenticated-default@local.invalid',
       'ADMIN_OWNER_EMAILS:owner@suvra.example',
       'ADMIN_EDITOR_EMAILS:revoked-admin@suvra.example',
       'ALLOWED_ORIGINS:http://localhost:3000',
@@ -1035,11 +1112,121 @@ async function main() {
     const rPrvDlSha = crypto.createHash('sha256').update(Buffer.from(await rPrvDl.arrayBuffer())).digest('hex');
     assert.equal(rPrvDlSha, prvNdaSha);
 
+    // Run formal 10-check probeIsolatedWorkerApplicationRecovery + sign ApplicationRecoveryEvidence + ReopeningAuthorization & submit via CLI
+    const appEvidencePath = path.join(workDir, 'signed-app-recovery-evidence.json');
+    const reopeningAuthPath = path.join(workDir, 'signed-reopening-auth.json');
+    runBunInline(
+      `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import {
+        probeIsolatedWorkerApplicationRecovery,
+        signReopeningAuthorization,
+      } from './tools/backup/src/appRecovery.ts';
+      import { loadOrCreateAuthorizationKeystore } from './tools/backup/src/keyManager.ts';
+      const auth = loadOrCreateAuthorizationKeystore(${JSON.stringify(authSignerKeyFile)}, {
+        createIfMissing: false,
+        environment: 'local',
+        vaultDirForCustodyCheck: ${JSON.stringify(vaultDir)},
+        backupKeystorePathForCustodyCheck: ${JSON.stringify(keyFile)},
+      });
+      const appKey = auth.getActiveSigningKey('local', 'b09-app-key-1', 'application_recovery_evidence');
+      const reopenKey = auth.getActiveSigningKey('local', 'b09-reopen-key-1', 'reopening_authorization');
+      const probed = await probeIsolatedWorkerApplicationRecovery({
+        workerBaseUrl: ${JSON.stringify(B09_RECOVERY_WORKER_URL)},
+        restoredSqlitePath: ${JSON.stringify(rehydratedSqliteTarget)},
+        backupId: ${JSON.stringify(bkp1.run.backupId)},
+        backupManifestSha256: ${JSON.stringify(allowedProdJson.manifestSha256)},
+        restoreRunId: ${JSON.stringify(allowedProdJson.restoreRunId)},
+        targetEnvironment: 'local',
+        verifiedApplicationIdentity: 'suvra-api-isolated-wrangler',
+        publishedCaseSlug: 'b09-valid-concept-case',
+        withdrawnCaseSlug: 'b09-revoked-client-case',
+        publicMediaAssetId: 'asset-b09-pub',
+        expectedPublicMediaSha256: ${JSON.stringify(pubHeroSha)},
+        withdrawnMediaAssetId: 'asset-b09-wth',
+        privateMediaAssetId: 'asset-b09-prv',
+        expectedPrivateMediaSha256: ${JSON.stringify(prvNdaSha)},
+        activeOwnerEmail: 'owner@suvra.example',
+        deactivatedAdminEmail: 'revoked-admin@suvra.example',
+        signingKey: appKey,
+        evidenceId: 'b09-apprec-01',
+      });
+      assert.equal(
+        probed.evidenceDocument.allChecksPassed,
+        true,
+        \`Application recovery checks failed: \${JSON.stringify(probed.evidenceDocument.checksExecuted)}\`
+      );
+      fs.writeFileSync(${JSON.stringify(appEvidencePath)}, JSON.stringify(probed.signedEvidence, null, 2), { mode: 0o600 });
+
+      const nowIso = new Date().toISOString();
+      const expIso = new Date(Date.now() + 3600_000).toISOString();
+      const signedReopen = signReopeningAuthorization({
+        authorizationFormatVersion: '1.0.0',
+        authorizationId: 'b09-reopen-01',
+        backupId: ${JSON.stringify(bkp1.run.backupId)},
+        backupManifestSha256: ${JSON.stringify(allowedProdJson.manifestSha256)},
+        restoreRunId: ${JSON.stringify(allowedProdJson.restoreRunId)},
+        applicationRecoveryEvidenceId: 'b09-apprec-01',
+        reconciliationLedgerId: 'b09-e2e-ledger-01',
+        targetEnvironment: 'local',
+        approvedByOwnerId: 'adm-b09-owner',
+        approvedByOwnerEmail: 'owner@suvra.example',
+        issuedAtUtc: nowIso,
+        expiresAtUtc: expIso,
+        explicitReopeningApproved: true,
+      }, reopenKey);
+      fs.writeFileSync(${JSON.stringify(reopeningAuthPath)}, JSON.stringify(signedReopen, null, 2), { mode: 0o600 });
+    `,
+      baseEnv
+    );
+
+    const verifyAppCliJson = JSON.parse(
+      runCli(
+        [
+          'verify-app',
+          '--backup-id',
+          bkp1.run.backupId,
+          '--restore-run-id',
+          allowedProdJson.restoreRunId,
+          '--app-recovery-evidence',
+          appEvidencePath,
+          '--auth-key-file',
+          authVerifierKeyFile,
+          '--json',
+        ],
+        baseEnv
+      ).stdout
+    );
+    assert.equal(verifyAppCliJson.assuranceLevel, 'fully_recoverable');
+    assert.equal(verifyAppCliJson.evidence.applicationRecoveryVerified, true);
+    assert.equal(verifyAppCliJson.evidence.productionReopeningAuthorized, false);
+
+    const reopenCliJson = JSON.parse(
+      runCli(
+        [
+          'authorize-reopening',
+          '--backup-id',
+          bkp1.run.backupId,
+          '--restore-run-id',
+          allowedProdJson.restoreRunId,
+          '--reopening-auth',
+          reopeningAuthPath,
+          '--auth-key-file',
+          authVerifierKeyFile,
+          '--json',
+        ],
+        baseEnv
+      ).stdout
+    );
+    assert.equal(reopenCliJson.productionReopeningAuthorized, true);
+    assert.equal(reopenCliJson.assuranceLevel, 'fully_recoverable');
+
     await stopChildProcess(recoveryWorkerProc);
     recoveryWorkerProc = null;
     cleanupIsolatedPersistDir(rehydratedPersistDir);
     rehydratedPersistDir = null;
-    logPass(30, 'Real isolated Wrangler Worker HTTP application recovery verified against restored D1+R2');
+    logPass(30, 'Real isolated Wrangler Worker HTTP application recovery verified + CLI verify-app & authorize-reopening promoted to fully_recoverable');
 
     // Scenario 31: --shallow check strictly limits assurance to shallow_checked + corrupt same-size dedupe auto-repair via CLI
     const shallowCliRes = JSON.parse(runCli(['verify', '--backup-id', bkp1.run.backupId, '--shallow', '--json'], baseEnv).stdout);

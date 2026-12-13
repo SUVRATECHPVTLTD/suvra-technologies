@@ -45,8 +45,8 @@ jobs:
             echo "ERROR: Forbidden copy pattern found in production JS bundle!"
             exit 1
           fi
-          if grep -rnE "TURNSTILE_SECRET_KEY|CLOUDFLARE_ACCESS_AUD|suvra-api|ENABLE_ENQUIRY_INTAKE|ENABLE_PUBLIC_CMS_API|ENABLE_PRICING_PUBLICATION|ENABLE_MEDIA_STORAGE|ENABLE_PUBLIC_MEDIA_DELIVERY|ENABLE_PRIVATE_ATTACHMENTS|MEDIA_SIGNING_SECRET|PRIVATE_ATTACHMENTS_BUCKET" dist/assets/*.js; then
-            echo "ERROR: Backend-only configuration identifier leaked into frontend JS bundle!"
+          if grep -rnE "TURNSTILE_SECRET_KEY|CLOUDFLARE_ACCESS_AUD|suvra-api|ENABLE_ENQUIRY_INTAKE|ENABLE_PUBLIC_CMS_API|ENABLE_PRICING_PUBLICATION|ENABLE_MEDIA_STORAGE|ENABLE_PUBLIC_MEDIA_DELIVERY|ENABLE_PRIVATE_ATTACHMENTS|MEDIA_SIGNING_SECRET|PRIVATE_ATTACHMENTS_BUCKET|BACKUP_AUTH_SIGNING_KEY|BACKUP_ENCRYPTION_KEY|BACKUP_CLOUDFLARE_API_TOKEN|BACKUP_OCI_SECRET_ACCESS_KEY|BACKUP_R2_SECRET_ACCESS_KEY|reconciliation-anti-replay|providerUsageEvidence|reopeningAuthorization" dist/assets/*.js; then
+            echo "ERROR: Backend-only or sensitive B10-R2 identifier leaked into frontend JS bundle!"
             exit 1
           fi
           if grep -rnE "VITE_ENABLE_CMS_API=\"true\"|VITE_ENABLE_PRICING_API=\"true\"|VITE_ENABLE_ENQUIRY_API=\"true\"|VITE_ENABLE_MEDIA_API=\"true\"|VITE_ENABLE_ASSISTANT_AI=\"true\"" .env.example; then
@@ -62,14 +62,15 @@ jobs:
             exit 1
           fi
           if [ -e public/_redirects ] || [ -e dist/_redirects ]; then
-            echo "ERROR: Conflicting _redirects file found; Cloudflare Workers Static Assets uses native not_found_handling=single-page-application!"
+            echo "ERROR: Conflicting _redirects file found; Cloudflare Workers Static Assets uses native not_found_handling=404-page!"
             exit 1
           fi
-          if ! grep -q '"not_found_handling": "single-page-application"' wrangler.jsonc; then
-            echo "ERROR: Root wrangler.jsonc missing native single-page-application not_found_handling!"
+          if ! grep -q '"not_found_handling": "404-page"' wrangler.jsonc; then
+            echo "ERROR: Root wrangler.jsonc missing native 404-page not_found_handling!"
             exit 1
           fi
-          echo "Frontend bundle confidentiality and isolation checks passed."
+          bun run deploy:preview:dry-run
+          echo "Frontend bundle confidentiality, true-404 config, and guarded preview dry-run checks passed."
 
       - name: Audit frontend production and dev dependencies
         run: |
@@ -119,8 +120,8 @@ jobs:
             echo "ERROR: dist-admin/_headers missing noindex header!"
             exit 1
           fi
-          if grep -rnE "TURNSTILE_SECRET_KEY|MEDIA_SIGNING_SECRET|CLOUDFLARE_ACCESS_AUD|IP_HASH_SALT" dist-admin/assets/*.js; then
-            echo "ERROR: Backend secret identifier leaked into dist-admin JS bundle!"
+          if grep -rnE "TURNSTILE_SECRET_KEY|MEDIA_SIGNING_SECRET|CLOUDFLARE_ACCESS_AUD|IP_HASH_SALT|BACKUP_AUTH_SIGNING_KEY|BACKUP_ENCRYPTION_KEY|BACKUP_CLOUDFLARE_API_TOKEN|BACKUP_OCI_SECRET_ACCESS_KEY|BACKUP_R2_SECRET_ACCESS_KEY|reconciliation-anti-replay|providerUsageEvidence|reopeningAuthorization" dist-admin/assets/*.js; then
+            echo "ERROR: Backend or backup secret identifier leaked into dist-admin JS bundle!"
             exit 1
           fi
           if grep -rnE "X-Dev-Auth-Email|owner@suvra\.example|editor@suvra\.example|editor@suvratech\.internal|Switch local development admin role|switchDevIdentity|Restore Local Owner Session|jsxDEV" dist-admin/assets/*.js; then
@@ -159,10 +160,7 @@ jobs:
 
       - name: Verify no secret .dev.vars files are tracked
         run: |
-          if git ls-files | grep -E '(^|/)\.dev\.vars($|\.)' | grep -v '\.dev\.vars\.example$'; then
-            echo "ERROR: Private .dev.vars file tracked in git!"
-            exit 1
-          fi
+          git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
 
       - name: Verify no static secrets in wrangler.jsonc
         run: |
@@ -241,8 +239,8 @@ jobs:
 
       - name: Verify zero backup secrets, keys, vaults, reconciliation ledgers, or SQLite artifacts tracked in git
         run: |
-          if git ls-files | grep -E '(^|/)(tools/backup/\.env(\.|$)|.*\.keystore(\.|$)|.*reconciliation.*ledger.*\.json$|.*\.reconciliation\.json$|.*\.ledger\.json$|.*\.enc$|.*\.sqlite.*$|.*\.db(-wal|-shm)?$|.*\.bak$)' | grep -v '\.env\.example$'; then
-            echo "ERROR: Forbidden secret, key, reconciliation ledger, encrypted blob, or database artifact tracked in git!"
+          if git ls-files | grep -E '(^|/)(tools/backup/\.env(\.|$)|.*\.keystore(\.|$)|.*reconciliation.*ledger.*\.json$|.*\.reconciliation\.json$|.*\.ledger\.json$|reconciliation-anti-replay\.json$|.*anti-replay.*\.json$|backup-state\.json$|.*backup-state.*\.json$|.*provider-accounting.*\.json$|.*request-accounting.*\.json$|.*provider-usage.*\.json$|.*usage-evidence.*\.json$|.*reopening-auth.*\.json$|.*app-recovery.*\.json$|.*authorization-evidence.*\.json$|.*signing-authority.*\.json$|.*auth-authority.*\.json$|.*\.ed25519(\.|$)|.*\.enc$|.*\.sqlite.*$|.*\.db(-wal|-shm)?$|.*\.bak$)' | grep -v '\.env\.example$'; then
+            echo "ERROR: Forbidden secret, key, anti-replay, accounting, signed evidence, reconciliation ledger, encrypted blob, or database artifact tracked in git!"
             exit 1
           fi
           grep -q '^BACKUP_MODE=local$' tools/backup/.env.example
@@ -272,11 +270,12 @@ jobs:
 
       - name: Verify no generated dist, dist-admin, state, or secret artifacts are tracked in git
         run: |
-          if git ls-files | grep -E '^(dist/|dist-admin/|dist-.*-e2e/|\.backup-state/|.*\.backup-state/|\.env($|\.(staging|production)$))'; then
-            echo "ERROR: Generated build artifacts, backup state, or secret env files are tracked in git!"
+          if git ls-files | grep -E '^(dist/|dist-admin/|dist-.*-e2e/|\.backup-state/|.*\.backup-state/)'; then
+            echo "ERROR: Generated build artifacts or backup state directories are tracked in git!"
             exit 1
           fi
-          echo "Generated build artifact and secret file tracking hygiene verified."
+          git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
+          echo "Generated build artifact and tracked environment template hygiene verified."
 
       - name: Validate B10 release configuration and strict disabled production activation gates
         run: |

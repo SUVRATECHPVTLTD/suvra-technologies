@@ -225,6 +225,219 @@ export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) 
   };
 }
 
+export const ALLOWED_REMOTE_AI_PROVIDER_MODES = ['disabled', 'workers_ai'];
+export const ALLOWED_REMOTE_MEDIA_SCREENING_MODES = [
+  'fail_closed_unconfigured',
+  'external_webhook',
+];
+export const ALLOWED_STORAGE_TIER_POLICIES = ['standard_only'];
+
+export const NUMERIC_LIMIT_SPECS = {
+  ASSISTANT_MAX_DAILY_REQUESTS: {
+    min: 1,
+    max: ABSOLUTE_MAX_DAILY_AI_REQUESTS,
+    issueCode: 'UNEXPECTED_AI_ACTIVATION',
+    label: 'ASSISTANT_MAX_DAILY_REQUESTS',
+  },
+  ASSISTANT_MAX_DAILY_NEURONS: {
+    min: 100,
+    max: ABSOLUTE_MAX_DAILY_AI_NEURONS,
+    issueCode: 'UNEXPECTED_AI_ACTIVATION',
+    label: 'ASSISTANT_MAX_DAILY_NEURONS',
+  },
+  ASSISTANT_MAX_CONCURRENT_AI: {
+    min: 1,
+    max: 20,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'ASSISTANT_MAX_CONCURRENT_AI',
+  },
+  ASSISTANT_MAX_SESSION_REQUESTS: {
+    min: 1,
+    max: 50,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'ASSISTANT_MAX_SESSION_REQUESTS',
+  },
+  ASSISTANT_SESSION_WINDOW_SECONDS: {
+    min: 60,
+    max: 3600,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'ASSISTANT_SESSION_WINDOW_SECONDS',
+  },
+  ASSISTANT_REQUEST_TIMEOUT_MS: {
+    min: 2000,
+    max: 20000,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'ASSISTANT_REQUEST_TIMEOUT_MS',
+  },
+  ASSISTANT_MAX_INPUT_CHARS: {
+    min: 50,
+    max: 1000,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'ASSISTANT_MAX_INPUT_CHARS',
+  },
+  ASSISTANT_MAX_OUTPUT_TOKENS: {
+    min: 64,
+    max: 800,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'ASSISTANT_MAX_OUTPUT_TOKENS',
+  },
+  ASSISTANT_MAX_CONTEXT_TURNS: {
+    min: 0,
+    max: 8,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'ASSISTANT_MAX_CONTEXT_TURNS',
+  },
+  ENQUIRY_RETENTION_DAYS: {
+    min: 1,
+    max: 3650,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'ENQUIRY_RETENTION_DAYS',
+  },
+  MAX_BODY_BYTES: {
+    min: 1024,
+    max: 1048576,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'MAX_BODY_BYTES',
+  },
+  MAX_IMAGE_UPLOAD_BYTES: {
+    min: 1024,
+    max: 5242880,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'MAX_IMAGE_UPLOAD_BYTES',
+  },
+  MAX_PRIVATE_DOC_BYTES: {
+    min: 1024,
+    max: 10485760,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'MAX_PRIVATE_DOC_BYTES',
+  },
+  MAX_PUBLIC_MEDIA_BUCKET_BYTES: {
+    min: 65536,
+    max: 9000000000,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'MAX_PUBLIC_MEDIA_BUCKET_BYTES',
+  },
+  MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES: {
+    min: 65536,
+    max: 9000000000,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'MAX_PRIVATE_ATTACHMENTS_BUCKET_BYTES',
+  },
+  MAX_PENDING_MEDIA_UPLOADS: {
+    min: 1,
+    max: 200,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'MAX_PENDING_MEDIA_UPLOADS',
+  },
+  MEDIA_UPLOAD_TOKEN_TTL_SECONDS: {
+    min: 15,
+    max: 600,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'MEDIA_UPLOAD_TOKEN_TTL_SECONDS',
+  },
+  MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS: {
+    min: 10,
+    max: 300,
+    issueCode: 'INVALID_NUMERIC_LIMIT',
+    label: 'MEDIA_DOWNLOAD_TOKEN_TTL_SECONDS',
+  },
+};
+
+function isValidUuid(value) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    String(value || '').trim()
+  );
+}
+
+function isValidCloudflareAccountId(value) {
+  const trimmed = String(value || '').trim();
+  return /^[0-9a-f]{32}$/i.test(trimmed) && trimmed !== '0'.repeat(32);
+}
+
+function validateStrictIntegerField(env, key, spec, issues) {
+  if (!Object.prototype.hasOwnProperty.call(env, key) || env[key] === undefined) {
+    return undefined;
+  }
+  const raw = env[key];
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || Number.isNaN(raw)) {
+      addIssue(
+        issues,
+        'INVALID_NUMERIC_LIMIT',
+        'numeric_limits',
+        `${spec.label} must be a finite integer (received ${String(raw)}).`,
+        `Set ${key} to an integer within [${spec.min}, ${spec.max}].`
+      );
+      return undefined;
+    }
+    if (!Number.isInteger(raw) || !Number.isSafeInteger(raw) || raw < 0) {
+      addIssue(
+        issues,
+        'INVALID_NUMERIC_LIMIT',
+        'numeric_limits',
+        `${spec.label} must be a non-negative safe integer (received ${String(raw)}).`,
+        `Set ${key} to an integer within [${spec.min}, ${spec.max}].`
+      );
+      return undefined;
+    }
+    if (raw < spec.min || raw > spec.max) {
+      addIssue(
+        issues,
+        spec.issueCode,
+        'numeric_limits',
+        `${spec.label} (${raw}) is outside approved bounds [${spec.min}, ${spec.max}].`,
+        `Set ${key} within [${spec.min}, ${spec.max}].`
+      );
+      return undefined;
+    }
+    return raw;
+  }
+
+  const trimmed = String(raw).trim();
+  if (!trimmed) {
+    addIssue(
+      issues,
+      'INVALID_NUMERIC_LIMIT',
+      'numeric_limits',
+      `${spec.label} is empty when specified.`,
+      `Set ${key} to an integer within [${spec.min}, ${spec.max}] or omit it.`
+    );
+    return undefined;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    addIssue(
+      issues,
+      'INVALID_NUMERIC_LIMIT',
+      'numeric_limits',
+      `${spec.label} ("${trimmed}") is not a valid unsigned integer (rejects NaN, Infinity, negatives, floats, and non-digits).`,
+      `Set ${key} to an integer within [${spec.min}, ${spec.max}].`
+    );
+    return undefined;
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed)) {
+    addIssue(
+      issues,
+      'INVALID_NUMERIC_LIMIT',
+      'numeric_limits',
+      `${spec.label} ("${trimmed}") exceeds safe integer range.`,
+      `Set ${key} within [${spec.min}, ${spec.max}].`
+    );
+    return undefined;
+  }
+  if (parsed < spec.min || parsed > spec.max) {
+    addIssue(
+      issues,
+      spec.issueCode,
+      'numeric_limits',
+      `${spec.label} (${parsed}) exceeds approved bounds [${spec.min}, ${spec.max}].`,
+      `Enforce ${key} within [${spec.min}, ${spec.max}].`
+    );
+    return undefined;
+  }
+  return parsed;
+}
+
 export function validateRepositoryBaseline({ repoRoot = process.cwd() } = {}) {
   const issues = [];
   const rootWranglerPath = path.join(repoRoot, 'wrangler.jsonc');
@@ -239,13 +452,22 @@ export function validateRepositoryBaseline({ repoRoot = process.cwd() } = {}) {
     if (rw.name !== 'www') {
       addIssue(issues, 'ROOT_WORKER_NAME_MISMATCH', 'repo_baseline', 'Root wrangler.jsonc name must remain "www".', 'Set "name": "www".');
     }
-    if (rw.assets?.not_found_handling !== 'single-page-application') {
+    if (rw.assets?.not_found_handling !== '404-page') {
       addIssue(
         issues,
-        'SPA_NOT_FOUND_HANDLING_MISSING',
+        'TRUE_404_NOT_FOUND_HANDLING_MISSING',
         'repo_baseline',
-        'Root wrangler.jsonc must preserve assets.not_found_handling="single-page-application".',
-        'Restore native single-page-application handling.'
+        'Root wrangler.jsonc must use native assets.not_found_handling="404-page" so unknown routes and missing assets return HTTP 404.',
+        'Configure assets.not_found_handling="404-page".'
+      );
+    }
+    if (rw.assets?.html_handling !== 'drop-trailing-slash') {
+      addIssue(
+        issues,
+        'HTML_HANDLING_MISMATCH',
+        'repo_baseline',
+        'Root wrangler.jsonc must use assets.html_handling="drop-trailing-slash" to match canonical non-trailing-slash routes without redirect hops.',
+        'Configure assets.html_handling="drop-trailing-slash".'
       );
     }
   }
@@ -348,19 +570,27 @@ export function validateRepositoryBaseline({ repoRoot = process.cwd() } = {}) {
 /**
  * @param {{
  *   target?: string;
- *   env?: Record<string, string>;
- *   peerEnv?: Record<string, string> | null;
+ *   service?: 'api' | 'public' | 'admin';
+ *   env?: Record<string, unknown>;
+ *   peerEnv?: Record<string, unknown> | null;
+ *   requirePeerEnv?: boolean;
+ *   requireAccountIdentity?: boolean;
  *   wranglerConfig?: Record<string, unknown> | null;
  *   checkDeployRefusal?: boolean;
+ *   previewDisabledHosting?: boolean;
  *   repoRoot?: string;
  * }} [options]
  */
 export function validateReleaseConfiguration({
   target = 'local',
+  service = 'api',
   env = {},
   peerEnv = null,
+  requirePeerEnv = false,
+  requireAccountIdentity = false,
   wranglerConfig = null,
   checkDeployRefusal = false,
+  previewDisabledHosting = false,
   repoRoot = process.cwd(),
 } = {}) {
   const issues = [];
@@ -375,9 +605,74 @@ export function validateReleaseConfiguration({
     return {
       ok: issues.length === 0,
       target,
+      service,
+      hostingClass: 'local_development',
       releaseState: currentState,
       deployAllowed: false,
       deployBlockedReason: 'Remote deployment is blocked in local target and during B10-A without explicit B10-B approval.',
+      issues,
+      warnings,
+      capabilities,
+    };
+  }
+
+  if (target === 'preview' && previewDisabledHosting) {
+    if (service !== 'public') {
+      addIssue(
+        issues,
+        'INVALID_TARGET',
+        'preview_hosting',
+        `Disabled-feature preview hosting is only supported for service="public" (received "${service}").`,
+        'Use --target staging|production for API/Admin deployments.'
+      );
+    }
+    const repoResult = validateRepositoryBaseline({ repoRoot });
+    issues.push(...repoResult.issues);
+    if (wranglerConfig) {
+      if (wranglerConfig.name !== 'www') {
+        addIssue(issues, 'ROOT_WORKER_NAME_MISMATCH', 'wrangler_config', 'Preview static host wrangler name must be "www".', 'Set name: "www".');
+      }
+      if (wranglerConfig.assets?.directory !== './dist') {
+        addIssue(issues, 'WRANGLER_ASSETS_MISMATCH', 'wrangler_config', 'Preview static host assets.directory must be "./dist".', 'Set assets.directory: "./dist".');
+      }
+      if (wranglerConfig.assets?.not_found_handling !== '404-page') {
+        addIssue(
+          issues,
+          'TRUE_404_NOT_FOUND_HANDLING_MISSING',
+          'wrangler_config',
+          'Root assets.not_found_handling must be "404-page".',
+          'Configure "404-page".'
+        );
+      }
+    }
+    for (const flag of [
+      'ALLOW_INDEXING',
+      'VITE_ALLOW_INDEXING',
+      'VITE_ENABLE_ENQUIRY_API',
+      'VITE_ENABLE_CMS_API',
+      'VITE_ENABLE_PRICING_API',
+      'VITE_ENABLE_MEDIA_API',
+      'VITE_ENABLE_ASSISTANT_AI',
+    ]) {
+      if (env[flag] === 'true') {
+        addIssue(
+          issues,
+          'UNAPPROVED_ACTIVATION_ON_PREVIEW',
+          'preview_hosting',
+          `Preview disabled-feature hosting forbids ${flag}=true.`,
+          `Keep ${flag}="false" on workers.dev preview.`
+        );
+      }
+    }
+    const ok = issues.length === 0;
+    return {
+      ok,
+      target: 'preview',
+      service,
+      hostingClass: 'preview_disabled_hosting',
+      releaseState: ok ? 'awaiting_owner_approval' : 'local_preparation',
+      deployAllowed: ok,
+      ...(ok ? {} : { deployBlockedReason: 'Preview disabled-feature hosting validation failed.' }),
       issues,
       warnings,
       capabilities,
@@ -389,12 +684,13 @@ export function validateReleaseConfiguration({
       issues,
       'INVALID_TARGET',
       'target',
-      `Unsupported target "${target}". Must be local, staging, or production.`,
+      `Unsupported target "${target}". Must be local, preview (with --preview-disabled-hosting), staging, or production.`,
       'Specify --target local|staging|production.'
     );
     return {
       ok: false,
       target,
+      service,
       releaseState: 'rollback_required',
       deployAllowed: false,
       issues,
@@ -403,13 +699,202 @@ export function validateReleaseConfiguration({
     };
   }
 
+  // Merge Wrangler env vars (lower precedence) under explicit env/secret values when evaluating combined behavior,
+  // while still explicitly validating Wrangler env bindings and detecting conflicts.
+  const wranglerEnvBlock = wranglerConfig?.env?.[target];
+  const mergedEnv = {
+    ...(wranglerEnvBlock?.vars && typeof wranglerEnvBlock.vars === 'object' ? wranglerEnvBlock.vars : {}),
+    ...env,
+  };
+
+  // Validate Wrangler config bindings & environment parity when supplied
+  if (wranglerConfig) {
+    if (service === 'api' || Boolean(wranglerConfig.main)) {
+      if (!wranglerEnvBlock) {
+        addIssue(
+          issues,
+          'MISSING_WORKER_ENV_BLOCK',
+          'wrangler_env',
+          `Wrangler config is missing required env.${target} block.`,
+          `Define isolated env.${target} block in workers/suvra-api/wrangler.jsonc.`
+        );
+      } else {
+        const effectiveWorkersDev =
+          wranglerEnvBlock.workers_dev !== undefined ? wranglerEnvBlock.workers_dev : wranglerConfig.workers_dev;
+        if (effectiveWorkersDev === true) {
+          addIssue(
+            issues,
+            'UNSAFE_WORKERS_DEV_EXPOSURE',
+            'wrangler_env',
+            `API Worker ${target} must set workers_dev=false to prevent unapproved public API URL exposure.`,
+            'Set workers_dev: false.'
+          );
+        }
+        const expectedEnvMarker = target === 'staging' ? 'staging' : 'prod';
+        if (!String(wranglerEnvBlock.name || '').includes(expectedEnvMarker)) {
+          addIssue(
+            issues,
+            'ENVIRONMENT_BINDING_MISMATCH',
+            'wrangler_env',
+            `Wrangler env.${target}.name ("${wranglerEnvBlock.name || ''}") does not identify ${target}.`,
+            `Use isolated Worker name containing "${expectedEnvMarker}".`
+          );
+        }
+
+        const d1List = Array.isArray(wranglerEnvBlock.d1_databases) ? wranglerEnvBlock.d1_databases : [];
+        if (d1List.length === 0) {
+          addIssue(
+            issues,
+            'MISSING_D1_BINDING',
+            'wrangler_d1',
+            `Wrangler env.${target} is missing mandatory D1 binding (d1_databases is empty).`,
+            `Bind provisioned ${target} D1 database (binding: "DB").`
+          );
+        } else {
+          const primaryDb = d1List.find((db) => db.binding === 'DB') ?? d1List[0];
+          if (!primaryDb || primaryDb.binding !== 'DB') {
+            addIssue(
+              issues,
+              'MISSING_D1_BINDING',
+              'wrangler_d1',
+              `Wrangler env.${target} must declare D1 binding named "DB".`,
+              'Set binding: "DB" on primary D1 entry.'
+            );
+          }
+          for (const db of d1List) {
+            if (!db.database_id || db.database_id === LOCAL_SENTINEL_D1_ID || !isValidUuid(db.database_id)) {
+              addIssue(
+                issues,
+                db.database_id === LOCAL_SENTINEL_D1_ID ? 'LOCAL_SENTINEL_D1_ID' : 'MISSING_D1_BINDING',
+                'wrangler_d1',
+                `Wrangler ${target} d1_databases entry uses missing, invalid, or local sentinel database_id.`,
+                `Attach the provisioned ${target} D1 UUID database_id.`
+              );
+            }
+            if (hasPlaceholderValue(db.database_id) || hasPlaceholderValue(db.database_name)) {
+              addIssue(
+                issues,
+                'PLACEHOLDER_RESOURCE_ID',
+                'wrangler_d1',
+                `Wrangler ${target} D1 configuration uses placeholder values.`,
+                'Replace placeholder names/IDs before remote deployment.'
+              );
+            }
+          }
+          if (primaryDb?.database_id && mergedEnv.D1_DATABASE_ID && primaryDb.database_id !== String(mergedEnv.D1_DATABASE_ID).trim()) {
+            addIssue(
+              issues,
+              'ENVIRONMENT_BINDING_MISMATCH',
+              'wrangler_d1',
+              `Wrangler env.${target} D1 database_id ("${primaryDb.database_id}") does not match env D1_DATABASE_ID ("${mergedEnv.D1_DATABASE_ID}").`,
+              'Align Wrangler D1 database_id and environment D1_DATABASE_ID.'
+            );
+          }
+        }
+
+        // Check R2 bindings parity when media storage is enabled
+        if (mergedEnv.ENABLE_MEDIA_STORAGE === 'true' || mergedEnv.ENABLE_PUBLIC_MEDIA_DELIVERY === 'true') {
+          const r2List = Array.isArray(wranglerEnvBlock.r2_buckets) ? wranglerEnvBlock.r2_buckets : [];
+          const pubR2 = r2List.find((b) => b.binding === 'PUBLIC_MEDIA_BUCKET');
+          if (!pubR2 || !pubR2.bucket_name || hasPlaceholderValue(pubR2.bucket_name)) {
+            addIssue(
+              issues,
+              'MISSING_R2_BINDING',
+              'wrangler_r2',
+              `Wrangler env.${target} missing valid PUBLIC_MEDIA_BUCKET binding while media storage is enabled.`,
+              'Bind provisioned public media R2 bucket.'
+            );
+          }
+          if (mergedEnv.ENABLE_PRIVATE_ATTACHMENTS === 'true') {
+            const prvR2 = r2List.find((b) => b.binding === 'PRIVATE_ATTACHMENTS_BUCKET');
+            if (!prvR2 || !prvR2.bucket_name || hasPlaceholderValue(prvR2.bucket_name)) {
+              addIssue(
+                issues,
+                'MISSING_R2_BINDING',
+                'wrangler_r2',
+                `Wrangler env.${target} missing valid PRIVATE_ATTACHMENTS_BUCKET binding while private attachments are enabled.`,
+                'Bind provisioned private attachments R2 bucket.'
+              );
+            }
+          }
+        }
+
+        // Check Wrangler vars parity vs env.vars so safe env cannot mask unsafe Wrangler vars
+        if (wranglerEnvBlock.vars) {
+          for (const [vk, vv] of Object.entries(wranglerEnvBlock.vars)) {
+            if (Object.prototype.hasOwnProperty.call(NUMERIC_LIMIT_SPECS, vk)) {
+              validateStrictIntegerField(wranglerEnvBlock.vars, vk, NUMERIC_LIMIT_SPECS[vk], issues);
+            }
+            if (env[vk] !== undefined && String(env[vk]).trim() !== '' && String(vv).trim() !== '' && String(env[vk]).trim() !== String(vv).trim()) {
+              addIssue(
+                issues,
+                'ENVIRONMENT_BINDING_MISMATCH',
+                'wrangler_vars_parity',
+                `Wrangler env.${target}.vars.${vk} ("${vv}") conflicts with supplied environment (${env[vk]}).`,
+                `Align wrangler.jsonc env.${target}.vars.${vk} with validated configuration.`
+              );
+            }
+          }
+        }
+      }
+    } else if (service === 'public') {
+      if (wranglerConfig.name !== 'www') {
+        addIssue(issues, 'ROOT_WORKER_NAME_MISMATCH', 'wrangler_public', 'Public website wrangler config name must remain "www".', 'Set name: "www".');
+      }
+      if (wranglerConfig.assets?.directory !== './dist') {
+        addIssue(issues, 'WRANGLER_ASSETS_MISMATCH', 'wrangler_public', 'Public website assets.directory must remain "./dist".', 'Set assets.directory: "./dist".');
+      }
+    }
+  }
+
+  // Check Cloudflare account identity
+  const hasExplicitEnvAccountId = Object.prototype.hasOwnProperty.call(mergedEnv, 'CLOUDFLARE_ACCOUNT_ID');
+  const envAccountId = String(mergedEnv.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
+  const wranglerAccountId = String(wranglerConfig?.account_id ?? '').trim();
+  const effectiveAccountId = hasExplicitEnvAccountId ? envAccountId : wranglerAccountId;
+  if (hasExplicitEnvAccountId && !envAccountId) {
+    addIssue(
+      issues,
+      'MISSING_ACCOUNT_IDENTITY',
+      'account_identity',
+      `CLOUDFLARE_ACCOUNT_ID is explicitly empty in ${target} configuration.`,
+      'Specify verified 32-hex CLOUDFLARE_ACCOUNT_ID.'
+    );
+  } else if (requireAccountIdentity && !effectiveAccountId) {
+    addIssue(
+      issues,
+      'MISSING_ACCOUNT_IDENTITY',
+      'account_identity',
+      `Mandatory CLOUDFLARE_ACCOUNT_ID is missing for ${target} deployment.`,
+      'Specify verified 32-hex CLOUDFLARE_ACCOUNT_ID.'
+    );
+  }
+  if (effectiveAccountId && (hasPlaceholderValue(effectiveAccountId) || !isValidCloudflareAccountId(effectiveAccountId))) {
+    addIssue(
+      issues,
+      hasPlaceholderValue(effectiveAccountId) ? 'PLACEHOLDER_RESOURCE_ID' : 'INVALID_ACCOUNT_IDENTITY',
+      'account_identity',
+      `Invalid CLOUDFLARE_ACCOUNT_ID "${effectiveAccountId}". Must be a verified 32-char hexadecimal account ID.`,
+      'Set verified 32-hex Cloudflare Account ID.'
+    );
+  }
+  if (envAccountId && wranglerAccountId && envAccountId.toLowerCase() !== wranglerAccountId.toLowerCase()) {
+    addIssue(
+      issues,
+      'ENVIRONMENT_BINDING_MISMATCH',
+      'account_identity',
+      `Wrangler account_id ("${wranglerAccountId}") differs from env CLOUDFLARE_ACCOUNT_ID ("${envAccountId}").`,
+      'Ensure single verified account identity.'
+    );
+  }
+
   // Check 1 & 4: APP_ENV & mandatory env values
-  if (env.APP_ENV !== target) {
+  if (mergedEnv.APP_ENV !== target) {
     addIssue(
       issues,
       'ENVIRONMENT_BINDING_MISMATCH',
       'environment_binding',
-      `APP_ENV ("${env.APP_ENV || ''}") must exactly match target "${target}".`,
+      `APP_ENV ("${mergedEnv.APP_ENV || ''}") must exactly match target "${target}".`,
       `Set APP_ENV=${target}.`
     );
   }
@@ -433,7 +918,7 @@ export function validateReleaseConfiguration({
   }
 
   for (const key of mandatoryKeys) {
-    const val = String(env[key] ?? '').trim();
+    const val = String(mergedEnv[key] ?? '').trim();
     if (!val) {
       addIssue(
         issues,
@@ -454,7 +939,7 @@ export function validateReleaseConfiguration({
   }
 
   // Check 2 & 3: Placeholder & Sentinel D1 IDs
-  const d1Id = String(env.D1_DATABASE_ID ?? '').trim();
+  const d1Id = String(mergedEnv.D1_DATABASE_ID ?? '').trim();
   if (d1Id === LOCAL_SENTINEL_D1_ID) {
     addIssue(
       issues,
@@ -463,35 +948,19 @@ export function validateReleaseConfiguration({
       `Local-only sentinel D1 ID (${LOCAL_SENTINEL_D1_ID}) cannot be used in ${target}.`,
       `Provision a real remote D1 database for ${target}.`
     );
-  }
-  if (wranglerConfig) {
-    const envBlock = wranglerConfig.env?.[target] ?? wranglerConfig;
-    const d1List = envBlock?.d1_databases || [];
-    for (const db of d1List) {
-      if (!db.database_id || db.database_id === LOCAL_SENTINEL_D1_ID) {
-        addIssue(
-          issues,
-          'LOCAL_SENTINEL_D1_ID',
-          'wrangler_d1',
-          `Wrangler ${target} d1_databases entry uses missing or local sentinel ID.`,
-          `Attach the provisioned ${target} D1 database_id.`
-        );
-      }
-      if (hasPlaceholderValue(db.database_id) || hasPlaceholderValue(db.database_name)) {
-        addIssue(
-          issues,
-          'PLACEHOLDER_RESOURCE_ID',
-          'wrangler_d1',
-          `Wrangler ${target} D1 configuration uses placeholder values.`,
-          'Replace placeholder names/IDs before remote deployment.'
-        );
-      }
-    }
+  } else if (d1Id && !hasPlaceholderValue(d1Id) && !isValidUuid(d1Id)) {
+    addIssue(
+      issues,
+      'INVALID_RESOURCE_ID',
+      'sentinel_d1',
+      `D1_DATABASE_ID ("${d1Id}") is not a valid UUID.`,
+      `Set provisioned ${target} D1 UUID.`
+    );
   }
 
   // Check 5 & 13: Wildcard origins, CORS & production hostnames
   for (const originKey of ['ALLOWED_ORIGINS', 'ADMIN_ALLOWED_ORIGINS']) {
-    const rawList = String(env[originKey] ?? '').trim();
+    const rawList = String(mergedEnv[originKey] ?? '').trim();
     if (!rawList) continue;
     for (const origin of rawList.split(',').map((s) => s.trim()).filter(Boolean)) {
       if (origin.includes('*')) {
@@ -526,7 +995,10 @@ export function validateReleaseConfiguration({
           'Use canonical https:// origin format.'
         );
       }
-      if (isPreviewOrLocalHostname(parsed.hostname) && (target === 'production' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      if (
+        isPreviewOrLocalHostname(parsed.hostname) &&
+        (target === 'production' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1')
+      ) {
         addIssue(
           issues,
           target === 'production' ? 'INVALID_PRODUCTION_HOSTNAME' : 'UNSAFE_CORS_OR_ORIGIN',
@@ -538,8 +1010,32 @@ export function validateReleaseConfiguration({
     }
   }
 
+  // Turnstile hostname check
+  const turnstileHostsRaw = String(mergedEnv.TURNSTILE_ALLOWED_HOSTNAMES ?? '').trim();
+  if (turnstileHostsRaw) {
+    for (const host of turnstileHostsRaw.split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)) {
+      if (host.includes('*') || host === 'localhost' || host === '127.0.0.1' || !/^[a-z0-9.-]{1,253}$/.test(host)) {
+        addIssue(
+          issues,
+          'UNSAFE_TURNSTILE_HOSTNAME',
+          'turnstile_config',
+          `Invalid or unsafe Turnstile hostname "${host}".`,
+          'Configure verified HTTPS hostnames without wildcards or localhost.'
+        );
+      } else if (target === 'production' && !isValidPublicFqdn(host)) {
+        addIssue(
+          issues,
+          'INVALID_PRODUCTION_HOSTNAME',
+          'turnstile_config',
+          `Production TURNSTILE_ALLOWED_HOSTNAMES cannot contain preview/local hostname "${host}".`,
+          'Configure the verified production domain.'
+        );
+      }
+    }
+  }
+
   if (target === 'production') {
-    const siteUrlRaw = String(env.SITE_URL || env.VITE_SITE_URL || '').trim();
+    const siteUrlRaw = String(mergedEnv.SITE_URL || mergedEnv.VITE_SITE_URL || '').trim();
     if (siteUrlRaw) {
       try {
         const siteUrl = new URL(siteUrlRaw);
@@ -562,7 +1058,7 @@ export function validateReleaseConfiguration({
         );
       }
     }
-    if (env.SITE_URL && env.VITE_SITE_URL && env.SITE_URL !== env.VITE_SITE_URL) {
+    if (mergedEnv.SITE_URL && mergedEnv.VITE_SITE_URL && mergedEnv.SITE_URL !== mergedEnv.VITE_SITE_URL) {
       addIssue(
         issues,
         'ENVIRONMENT_BINDING_MISMATCH',
@@ -573,55 +1069,84 @@ export function validateReleaseConfiguration({
     }
   }
 
-  // Check 6: Development auth bypass forbidden remotely
+  // Check 6: Development auth bypass strictly forbidden remotely
   if (
-    env.DEV_AUTH_BYPASS === 'true' ||
-    env.VITE_ENABLE_LOCAL_DEV_AUTH === 'true' ||
-    String(env.DEV_AUTH_EMAIL ?? '').trim() !== ''
+    mergedEnv.DEV_AUTH_BYPASS !== 'false' ||
+    (mergedEnv.VITE_ENABLE_LOCAL_DEV_AUTH !== undefined && mergedEnv.VITE_ENABLE_LOCAL_DEV_AUTH !== 'false') ||
+    String(mergedEnv.DEV_AUTH_EMAIL ?? '').trim() !== ''
   ) {
     addIssue(
       issues,
       'DEV_AUTH_BYPASS_FORBIDDEN',
       'dev_auth_bypass',
-      `Development auth bypass flags or DEV_AUTH_EMAIL are strictly forbidden in ${target}.`,
+      `DEV_AUTH_BYPASS must strictly be "false", VITE_ENABLE_LOCAL_DEV_AUTH must not be enabled, and DEV_AUTH_EMAIL must be empty in ${target}.`,
       'Set DEV_AUTH_BYPASS=false, VITE_ENABLE_LOCAL_DEV_AUTH=false, and clear DEV_AUTH_EMAIL.'
     );
   }
 
-  // Check 7: Turnstile bypass forbidden remotely
-  if (env.ENABLE_DEV_TURNSTILE_BYPASS === 'true' || env.ENFORCE_TURNSTILE === 'false') {
+  // Check 7: Turnstile enforcement strictly required remotely
+  if (mergedEnv.ENABLE_DEV_TURNSTILE_BYPASS !== 'false' || mergedEnv.ENFORCE_TURNSTILE !== 'true') {
     addIssue(
       issues,
       'DEV_TURNSTILE_BYPASS_FORBIDDEN',
       'turnstile_bypass',
-      `Development Turnstile bypass or disabled Turnstile enforcement is forbidden in ${target}.`,
+      `ENFORCE_TURNSTILE must strictly be "true" and ENABLE_DEV_TURNSTILE_BYPASS must strictly be "false" in ${target}.`,
       'Set ENFORCE_TURNSTILE=true and ENABLE_DEV_TURNSTILE_BYPASS=false.'
     );
   }
 
-  // Zero Trust required remotely
-  if (env.ENFORCE_ZERO_TRUST === 'false') {
+  // Zero Trust strictly required remotely
+  if (mergedEnv.ENFORCE_ZERO_TRUST !== 'true') {
     addIssue(
       issues,
       'UNAPPROVED_FEATURE_DEPENDENCY',
       'zero_trust',
-      `ENFORCE_ZERO_TRUST cannot be false in ${target}.`,
+      `ENFORCE_ZERO_TRUST must strictly equal "true" in ${target}.`,
       'Set ENFORCE_ZERO_TRUST=true.'
     );
   }
 
-  const teamDomain = String(env.CLOUDFLARE_ACCESS_TEAM_DOMAIN ?? '').trim();
-  if (teamDomain && (!teamDomain.startsWith('https://') || !teamDomain.includes('.cloudflareaccess.com'))) {
-    addIssue(
-      issues,
-      'ENVIRONMENT_BINDING_MISMATCH',
-      'zero_trust_team',
-      'CLOUDFLARE_ACCESS_TEAM_DOMAIN must use an HTTPS *.cloudflareaccess.com origin.',
-      'Configure your Cloudflare Zero Trust team domain.'
-    );
+  const teamDomain = String(mergedEnv.CLOUDFLARE_ACCESS_TEAM_DOMAIN ?? '').trim();
+  if (teamDomain) {
+    let parsedTeam;
+    try {
+      parsedTeam = new URL(teamDomain);
+    } catch {
+      parsedTeam = null;
+    }
+    if (
+      !parsedTeam ||
+      parsedTeam.protocol !== 'https:' ||
+      !parsedTeam.hostname.endsWith('.cloudflareaccess.com') ||
+      parsedTeam.origin !== teamDomain
+    ) {
+      addIssue(
+        issues,
+        'ENVIRONMENT_BINDING_MISMATCH',
+        'zero_trust_team',
+        'CLOUDFLARE_ACCESS_TEAM_DOMAIN must be a canonical HTTPS *.cloudflareaccess.com origin.',
+        'Configure your Cloudflare Zero Trust team domain.'
+      );
+    }
   }
 
-  if (String(env.IP_HASH_SALT ?? '').trim().length > 0 && String(env.IP_HASH_SALT ?? '').trim().length < 16) {
+  const ownerEmailsRaw = String(mergedEnv.ADMIN_OWNER_EMAILS ?? '').trim();
+  if (ownerEmailsRaw) {
+    const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    for (const em of ownerEmailsRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+      if (!emailRe.test(em) || (target === 'production' && (em.endsWith('.example') || em.endsWith('.invalid') || em.endsWith('.local')))) {
+        addIssue(
+          issues,
+          'INVALID_ADMIN_IDENTITY',
+          'zero_trust_rbac',
+          `Invalid ADMIN_OWNER_EMAILS entry "${em}" for ${target}.`,
+          'Configure verified Owner email identity.'
+        );
+      }
+    }
+  }
+
+  if (String(mergedEnv.IP_HASH_SALT ?? '').trim().length > 0 && String(mergedEnv.IP_HASH_SALT ?? '').trim().length < 16) {
     addIssue(
       issues,
       'MISSING_MANDATORY_ENV',
@@ -631,38 +1156,74 @@ export function validateReleaseConfiguration({
     );
   }
 
-  // Check 8: Media screening & storage
-  const screeningMode = String(env.MEDIA_SCREENING_MODE || 'fail_closed_unconfigured').trim();
-  if (screeningMode === 'synthetic_local') {
+  // Strict Numeric Limit Validation across all 18 operational bounds (rejects NaN, Infinity, negatives, floats, empty, over-ceiling)
+  for (const [key, spec] of Object.entries(NUMERIC_LIMIT_SPECS)) {
+    validateStrictIntegerField(mergedEnv, key, spec, issues);
+  }
+
+  // Check 8: Strict Media screening & storage allowlist
+  if (!Object.prototype.hasOwnProperty.call(mergedEnv, 'MEDIA_SCREENING_MODE') || !String(mergedEnv.MEDIA_SCREENING_MODE ?? '').trim()) {
     addIssue(
       issues,
       'UNSAFE_MEDIA_SCREENING_MODE',
       'media_screening',
-      `MEDIA_SCREENING_MODE=synthetic_local is prohibited in ${target}.`,
-      'Keep MEDIA_SCREENING_MODE=fail_closed_unconfigured until an approved scanner webhook is integrated.'
+      `MEDIA_SCREENING_MODE must be explicitly configured in ${target} (allowed: ${ALLOWED_REMOTE_MEDIA_SCREENING_MODES.join(', ')}).`,
+      'Set MEDIA_SCREENING_MODE=fail_closed_unconfigured (or external_webhook when approved).'
     );
-  }
-  if (env.ENABLE_MEDIA_STORAGE === 'true') {
-    if (screeningMode === 'fail_closed_unconfigured' || screeningMode === 'disabled') {
+  } else {
+    const screeningMode = String(mergedEnv.MEDIA_SCREENING_MODE).trim();
+    if (!ALLOWED_REMOTE_MEDIA_SCREENING_MODES.includes(screeningMode)) {
       addIssue(
         issues,
         'UNSAFE_MEDIA_SCREENING_MODE',
         'media_screening',
-        'ENABLE_MEDIA_STORAGE=true cannot activate while MEDIA_SCREENING_MODE is fail_closed_unconfigured.',
-        'Provision and approve malware screening before enabling media storage.'
+        `Unsupported MEDIA_SCREENING_MODE="${screeningMode}" in ${target}. Allowed modes: ${ALLOWED_REMOTE_MEDIA_SCREENING_MODES.join(', ')}.`,
+        'Use fail_closed_unconfigured or external_webhook.'
       );
     }
-    if (String(env.MEDIA_SIGNING_SECRET ?? '').trim().length < 32) {
-      addIssue(
-        issues,
-        'MISSING_MANDATORY_ENV',
-        'media_signing_secret',
-        'MEDIA_SIGNING_SECRET (>= 32 chars) is required when ENABLE_MEDIA_STORAGE=true.',
-        'Configure a strong MEDIA_SIGNING_SECRET in Worker secrets.'
-      );
+    if (mergedEnv.ENABLE_MEDIA_STORAGE === 'true') {
+      if (screeningMode !== 'external_webhook') {
+        addIssue(
+          issues,
+          'UNSAFE_MEDIA_SCREENING_MODE',
+          'media_screening',
+          'ENABLE_MEDIA_STORAGE=true requires MEDIA_SCREENING_MODE=external_webhook.',
+          'Provision and approve external malware screening before enabling media storage.'
+        );
+      }
+      if (String(mergedEnv.MEDIA_SIGNING_SECRET ?? '').trim().length < 32) {
+        addIssue(
+          issues,
+          'MISSING_MANDATORY_ENV',
+          'media_signing_secret',
+          'MEDIA_SIGNING_SECRET (>= 32 chars) is required when ENABLE_MEDIA_STORAGE=true.',
+          'Configure a strong MEDIA_SIGNING_SECRET in Worker secrets.'
+        );
+      }
+      if (mergedEnv.OWNER_MEDIA_ACTIVATION_APPROVED !== 'true') {
+        addIssue(
+          issues,
+          'UNAPPROVED_FEATURE_DEPENDENCY',
+          'media_approval',
+          'ENABLE_MEDIA_STORAGE=true requires OWNER_MEDIA_ACTIVATION_APPROVED=true (GATE-09).',
+          'Obtain explicit Owner R2 & screening approval before enabling media storage.'
+        );
+      }
     }
   }
-  if ((env.ENABLE_PUBLIC_MEDIA_DELIVERY === 'true' || env.ENABLE_PRIVATE_ATTACHMENTS === 'true') && env.ENABLE_MEDIA_STORAGE !== 'true') {
+  if (
+    mergedEnv.MEDIA_STORAGE_TIER_POLICY !== undefined &&
+    String(mergedEnv.MEDIA_STORAGE_TIER_POLICY).trim() !== 'standard_only'
+  ) {
+    addIssue(
+      issues,
+      'UNAPPROVED_FEATURE_DEPENDENCY',
+      'media_tier_policy',
+      `MEDIA_STORAGE_TIER_POLICY must be "standard_only" (received "${mergedEnv.MEDIA_STORAGE_TIER_POLICY}").`,
+      'Set MEDIA_STORAGE_TIER_POLICY=standard_only.'
+    );
+  }
+  if ((mergedEnv.ENABLE_PUBLIC_MEDIA_DELIVERY === 'true' || mergedEnv.ENABLE_PRIVATE_ATTACHMENTS === 'true') && mergedEnv.ENABLE_MEDIA_STORAGE !== 'true') {
     addIssue(
       issues,
       'UNAPPROVED_FEATURE_DEPENDENCY',
@@ -672,29 +1233,21 @@ export function validateReleaseConfiguration({
     );
   }
 
-  // Check 9: Live AI activation & budgets
-  const aiRequests = Number(env.ASSISTANT_MAX_DAILY_REQUESTS ?? ABSOLUTE_MAX_DAILY_AI_REQUESTS);
-  const aiNeurons = Number(env.ASSISTANT_MAX_DAILY_NEURONS ?? ABSOLUTE_MAX_DAILY_AI_NEURONS);
-  if (aiRequests > ABSOLUTE_MAX_DAILY_AI_REQUESTS || aiNeurons > ABSOLUTE_MAX_DAILY_AI_NEURONS) {
-    addIssue(
-      issues,
-      'UNEXPECTED_AI_ACTIVATION',
-      'ai_budget_ceiling',
-      `AI limits exceed free-tier ceilings (${aiRequests} reqs, ${aiNeurons} neurons; max ${ABSOLUTE_MAX_DAILY_AI_REQUESTS}/${ABSOLUTE_MAX_DAILY_AI_NEURONS}).`,
-      'Enforce <= 500 requests/day and <= 8000 Neurons/day.'
-    );
+  // Check 9: Strict AI provider mode allowlist & live AI approval
+  if (mergedEnv.ASSISTANT_PROVIDER_MODE !== undefined) {
+    const providerMode = String(mergedEnv.ASSISTANT_PROVIDER_MODE).trim();
+    if (!ALLOWED_REMOTE_AI_PROVIDER_MODES.includes(providerMode)) {
+      addIssue(
+        issues,
+        'UNEXPECTED_AI_ACTIVATION',
+        'ai_provider_mode',
+        `Unsupported ASSISTANT_PROVIDER_MODE="${providerMode}" in ${target}. Allowed modes: ${ALLOWED_REMOTE_AI_PROVIDER_MODES.join(', ')}.`,
+        'Use disabled (or workers_ai when approved).'
+      );
+    }
   }
-  if (env.ASSISTANT_PROVIDER_MODE === 'synthetic_local') {
-    addIssue(
-      issues,
-      'UNEXPECTED_AI_ACTIVATION',
-      'ai_provider_mode',
-      `ASSISTANT_PROVIDER_MODE=synthetic_local is prohibited in ${target}.`,
-      'Use disabled (or workers_ai when approved).'
-    );
-  }
-  if (env.ENABLE_ASSISTANT_AI === 'true' || env.VITE_ENABLE_ASSISTANT_AI === 'true') {
-    if (env.ASSISTANT_PROVIDER_MODE !== 'workers_ai') {
+  if (mergedEnv.ENABLE_ASSISTANT_AI === 'true' || mergedEnv.VITE_ENABLE_ASSISTANT_AI === 'true') {
+    if (mergedEnv.ASSISTANT_PROVIDER_MODE !== 'workers_ai') {
       addIssue(
         issues,
         'UNEXPECTED_AI_ACTIVATION',
@@ -703,7 +1256,17 @@ export function validateReleaseConfiguration({
         'Keep AI disabled until Workers AI is explicitly authorized.'
       );
     }
-    if (env.OWNER_AI_ACTIVATION_APPROVED !== 'true' || env.LEGAL_AI_DISCLOSURE_APPROVED !== 'true') {
+    const aiModel = String(mergedEnv.ASSISTANT_AI_MODEL || '@cf/meta/llama-3.1-8b-instruct-fp8-fast').trim();
+    if (!aiModel.startsWith('@cf/')) {
+      addIssue(
+        issues,
+        'UNEXPECTED_AI_ACTIVATION',
+        'ai_provider_mode',
+        `ASSISTANT_AI_MODEL ("${aiModel}") must reference an approved Workers AI @cf/ model.`,
+        'Keep @cf/meta/llama-3.1-8b-instruct-fp8-fast.'
+      );
+    }
+    if (mergedEnv.OWNER_AI_ACTIVATION_APPROVED !== 'true' || mergedEnv.LEGAL_AI_DISCLOSURE_APPROVED !== 'true') {
       addIssue(
         issues,
         'UNEXPECTED_AI_ACTIVATION',
@@ -714,9 +1277,9 @@ export function validateReleaseConfiguration({
     }
   }
 
-  // Check 10: Indexing approval
-  if (env.ALLOW_INDEXING === 'true' || env.VITE_ALLOW_INDEXING === 'true') {
-    const siteOrigin = String(env.SITE_URL || env.VITE_SITE_URL || '').trim();
+  // Check 10: Indexing approval (including legal approval requirement)
+  if (mergedEnv.ALLOW_INDEXING === 'true' || mergedEnv.VITE_ALLOW_INDEXING === 'true') {
+    const siteOrigin = String(mergedEnv.SITE_URL || mergedEnv.VITE_SITE_URL || '').trim();
     if (target === 'staging') {
       addIssue(
         issues,
@@ -733,20 +1296,39 @@ export function validateReleaseConfiguration({
         'Cannot enable indexing without an Owner-purchased valid custom domain SITE_URL.',
         'Keep ALLOW_INDEXING=false on preview domains.'
       );
-    } else if (env.OWNER_INDEXING_APPROVED !== 'true') {
+    } else if (mergedEnv.OWNER_INDEXING_APPROVED !== 'true' || mergedEnv.LEGAL_PRIVACY_APPROVED !== 'true') {
       addIssue(
         issues,
         'UNAPPROVED_INDEXING',
         'indexing_policy',
-        'Production indexing requires explicit OWNER_INDEXING_APPROVED=true launch sign-off.',
-        'Keep ALLOW_INDEXING=false until final launch approval.'
+        'Production indexing requires explicit OWNER_INDEXING_APPROVED=true and LEGAL_PRIVACY_APPROVED=true (GATE-05 & GATE-13).',
+        'Keep ALLOW_INDEXING=false until legal privacy approval and final launch approval.'
       );
     }
   }
 
-  // Check 11: Shared staging/production resource identities
+  // Check 11: Peer-environment evidence & staging/production isolation
+  if (target === 'production' && requirePeerEnv && !peerEnv) {
+    addIssue(
+      issues,
+      'MISSING_PEER_ENV_EVIDENCE',
+      'env_isolation',
+      'Production deployment requires peer staging environment evidence (--peer-env-file) to verify resource isolation.',
+      'Supply staging configuration via --peer-env-file.'
+    );
+  }
   if (peerEnv) {
+    if (peerEnv.APP_ENV && peerEnv.APP_ENV !== 'staging' && target === 'production') {
+      addIssue(
+        issues,
+        'MISSING_PEER_ENV_EVIDENCE',
+        'env_isolation',
+        `Peer environment evidence for production must declare APP_ENV=staging (received "${peerEnv.APP_ENV}").`,
+        'Provide staging peer environment evidence.'
+      );
+    }
     const isolationFields = [
+      'CLOUDFLARE_ACCOUNT_ID',
       'D1_DATABASE_ID',
       'PUBLIC_MEDIA_BUCKET_NAME',
       'PRIVATE_ATTACHMENTS_BUCKET_NAME',
@@ -761,7 +1343,9 @@ export function validateReleaseConfiguration({
       'ADMIN_ALLOWED_ORIGINS',
     ];
     for (const field of isolationFields) {
-      const a = String(env[field] ?? '').trim();
+      // Allow same Cloudflare account ID if account hosts isolated staging & prod resources, while still checking distinct resource IDs
+      if (field === 'CLOUDFLARE_ACCOUNT_ID') continue;
+      const a = String(mergedEnv[field] ?? '').trim();
       const b = String(peerEnv[field] ?? '').trim();
       if (a && b && a === b) {
         addIssue(
@@ -775,9 +1359,18 @@ export function validateReleaseConfiguration({
     }
   }
 
-  // Check 12: Remote backup config safety
-  if (env.BACKUP_REMOTE_ENABLED === 'true' || (env.BACKUP_MODE && env.BACKUP_MODE !== 'local')) {
-    if (env.BACKUP_REMOTE_PROVIDER_APPROVED !== 'true') {
+  // Check 12: Remote backup activation dependencies
+  if (mergedEnv.BACKUP_REMOTE_ENABLED === 'true' || (mergedEnv.BACKUP_MODE && mergedEnv.BACKUP_MODE !== 'local')) {
+    if (mergedEnv.BACKUP_MODE !== 'oci_s3') {
+      addIssue(
+        issues,
+        'UNSAFE_REMOTE_BACKUP_CONFIG',
+        'backup_remote',
+        `Unsupported remote BACKUP_MODE="${mergedEnv.BACKUP_MODE || ''}". Only "oci_s3" is permitted remotely.`,
+        'Keep BACKUP_MODE=local until OCI Always Free activation.'
+      );
+    }
+    if (mergedEnv.BACKUP_REMOTE_PROVIDER_APPROVED !== 'true') {
       addIssue(
         issues,
         'UNSAFE_REMOTE_BACKUP_CONFIG',
@@ -786,30 +1379,33 @@ export function validateReleaseConfiguration({
         'Keep BACKUP_MODE=local and BACKUP_REMOTE_ENABLED=false until OCI onboarding approval.'
       );
     }
-    if (!env.BACKUP_BUCKET_NAME || hasPlaceholderValue(env.BACKUP_BUCKET_NAME)) {
-      addIssue(
-        issues,
-        'UNSAFE_REMOTE_BACKUP_CONFIG',
-        'backup_bucket',
-        'Valid private BACKUP_BUCKET_NAME is required before enabling remote backup.',
-        'Configure verified OCI private bucket.'
-      );
+    for (const bKey of ['BACKUP_BUCKET_NAME', 'BACKUP_NAMESPACE', 'BACKUP_REGION', 'BACKUP_OCI_TENANCY_OCID', 'BACKUP_PROVIDER_USAGE_EVIDENCE_PATH']) {
+      const bVal = String(mergedEnv[bKey] ?? '').trim();
+      if (!bVal || hasPlaceholderValue(bVal)) {
+        addIssue(
+          issues,
+          'UNSAFE_REMOTE_BACKUP_CONFIG',
+          'backup_remote_dependencies',
+          `Valid non-placeholder ${bKey} is required before enabling remote backup.`,
+          `Configure verified ${bKey}.`
+        );
+      }
     }
     if (
-      env.BACKUP_KEYSTORE_PATH &&
-      env.BACKUP_AUTH_KEYSTORE_PATH &&
-      env.BACKUP_KEYSTORE_PATH === env.BACKUP_AUTH_KEYSTORE_PATH
+      !mergedEnv.BACKUP_KEYSTORE_PATH ||
+      !mergedEnv.BACKUP_AUTH_KEYSTORE_PATH ||
+      mergedEnv.BACKUP_KEYSTORE_PATH === mergedEnv.BACKUP_AUTH_KEYSTORE_PATH
     ) {
       addIssue(
         issues,
         'UNSAFE_REMOTE_BACKUP_CONFIG',
         'backup_key_custody',
-        'Backup encryption keystore and recovery authorization signing keystore must not share custody path.',
+        'Backup encryption keystore and separate recovery authorization signing keystore must both be configured at distinct paths.',
         'Separate BACKUP_AUTH_KEYSTORE_PATH from BACKUP_KEYSTORE_PATH.'
       );
     }
   }
-  if (env.BACKUP_RETENTION_ENABLED === 'true' && env.BACKUP_RETENTION_APPROVED !== 'true') {
+  if (mergedEnv.BACKUP_RETENTION_ENABLED === 'true' && mergedEnv.BACKUP_RETENTION_APPROVED !== 'true') {
     addIssue(
       issues,
       'UNSAFE_REMOTE_BACKUP_CONFIG',
@@ -818,7 +1414,7 @@ export function validateReleaseConfiguration({
       'Keep BACKUP_RETENTION_ENABLED=false.'
     );
   }
-  if (env.BACKUP_SCHEDULE_ENABLED === 'true' && env.OWNER_BACKUP_SCHEDULE_APPROVED !== 'true') {
+  if (mergedEnv.BACKUP_SCHEDULE_ENABLED === 'true' && mergedEnv.OWNER_BACKUP_SCHEDULE_APPROVED !== 'true') {
     addIssue(
       issues,
       'UNSAFE_REMOTE_BACKUP_CONFIG',
@@ -828,32 +1424,41 @@ export function validateReleaseConfiguration({
     );
   }
 
-  // Check 14: Feature dependency gates
-  if (env.ENABLE_ENQUIRY_INTAKE === 'true' || env.VITE_ENABLE_ENQUIRY_API === 'true') {
-    const noticeRaw = String(env.ALLOWED_PRIVACY_NOTICE_VERSIONS ?? '').trim();
-    const retention = String(env.ENQUIRY_RETENTION_DAYS ?? '').trim();
-    if (!noticeRaw || !retention || env.LEGAL_PRIVACY_APPROVED !== 'true') {
+  // Check 14: Feature & legal approval dependency gates
+  if (mergedEnv.ENABLE_ENQUIRY_INTAKE === 'true' || mergedEnv.VITE_ENABLE_ENQUIRY_API === 'true') {
+    const noticeRaw = String(mergedEnv.ALLOWED_PRIVACY_NOTICE_VERSIONS ?? '').trim();
+    const retentionRaw = String(mergedEnv.ENQUIRY_RETENTION_DAYS ?? '').trim();
+    if (!noticeRaw || /(?:draft|local-test)/i.test(noticeRaw) || !retentionRaw || mergedEnv.LEGAL_PRIVACY_APPROVED !== 'true') {
       addIssue(
         issues,
         'UNAPPROVED_FEATURE_DEPENDENCY',
         'enquiry_gate',
-        'Enquiry intake cannot activate without approved Privacy Policy (LEGAL_PRIVACY_APPROVED=true), notice versions, and approved ENQUIRY_RETENTION_DAYS.',
+        'Enquiry intake cannot activate without approved Privacy Policy (LEGAL_PRIVACY_APPROVED=true), non-draft ALLOWED_PRIVACY_NOTICE_VERSIONS, and approved ENQUIRY_RETENTION_DAYS.',
         'Keep ENABLE_ENQUIRY_INTAKE=false and VITE_ENABLE_ENQUIRY_API=false until legal sign-off.'
       );
     }
   }
-  if ((env.ENABLE_PRICING_PUBLICATION === 'true' || env.VITE_ENABLE_PRICING_API === 'true') && env.OWNER_PRICING_APPROVED !== 'true') {
+  if ((mergedEnv.ENABLE_PRICING_PUBLICATION === 'true' || mergedEnv.VITE_ENABLE_PRICING_API === 'true') && mergedEnv.OWNER_PRICING_APPROVED !== 'true') {
     addIssue(
       issues,
       'UNAPPROVED_FEATURE_DEPENDENCY',
       'pricing_gate',
-      'Public pricing API cannot activate without OWNER_PRICING_APPROVED=true.',
+      'Public pricing API cannot activate without OWNER_PRICING_APPROVED=true (GATE-08).',
       'Keep Custom Pricing defaults until Owner pricing approval.'
+    );
+  }
+  if ((mergedEnv.ENABLE_PUBLIC_CMS_API === 'true' || mergedEnv.VITE_ENABLE_CMS_API === 'true') && mergedEnv.OWNER_CMS_APPROVED !== 'true') {
+    addIssue(
+      issues,
+      'UNAPPROVED_FEATURE_DEPENDENCY',
+      'cms_gate',
+      'Public CMS API cannot activate without OWNER_CMS_APPROVED=true (GATE-08).',
+      'Keep ENABLE_PUBLIC_CMS_API=false and VITE_ENABLE_CMS_API=false until Owner CMS approval.'
     );
   }
 
   // Check 15: Remote deployment refusal guard
-  const remoteApproved = env.OWNER_REMOTE_ACTIVATION_APPROVED === 'true';
+  const remoteApproved = mergedEnv.OWNER_REMOTE_ACTIVATION_APPROVED === 'true';
   if (checkDeployRefusal && !remoteApproved) {
     addIssue(
       issues,
@@ -877,6 +1482,8 @@ export function validateReleaseConfiguration({
   return {
     ok,
     target,
+    service,
+    hostingClass: `${target}_remote_activation`,
     releaseState,
     deployAllowed,
     ...(deployAllowed
@@ -895,21 +1502,36 @@ export function validateReleaseConfiguration({
 function parseCliArgs(argv) {
   const args = {
     target: 'local',
+    service: 'api',
     envFile: null,
     peerEnvFile: null,
+    wranglerConfigFile: null,
     checkDeployRefusal: false,
+    requirePeerEnv: false,
+    requireAccountIdentity: false,
+    previewDisabledHosting: false,
     json: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === '--target' && argv[i + 1]) {
       args.target = argv[++i];
+    } else if (token === '--service' && argv[i + 1]) {
+      args.service = argv[++i];
     } else if (token === '--env-file' && argv[i + 1]) {
       args.envFile = argv[++i];
     } else if (token === '--peer-env-file' && argv[i + 1]) {
       args.peerEnvFile = argv[++i];
+    } else if (token === '--wrangler-config' && argv[i + 1]) {
+      args.wranglerConfigFile = argv[++i];
     } else if (token === '--check-deploy-refusal') {
       args.checkDeployRefusal = true;
+    } else if (token === '--require-peer-env') {
+      args.requirePeerEnv = true;
+    } else if (token === '--require-account-identity') {
+      args.requireAccountIdentity = true;
+    } else if (token === '--preview-disabled-hosting') {
+      args.previewDisabledHosting = true;
     } else if (token === '--json') {
       args.json = true;
     }
@@ -921,17 +1543,25 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const cli = parseCliArgs(process.argv.slice(2));
   const env = cli.envFile ? parseEnvText(fs.readFileSync(cli.envFile, 'utf8')) : { ...process.env };
   const peerEnv = cli.peerEnvFile ? parseEnvText(fs.readFileSync(cli.peerEnvFile, 'utf8')) : null;
+  const wranglerConfig = cli.wranglerConfigFile
+    ? JSON.parse(stripJsonComments(fs.readFileSync(cli.wranglerConfigFile, 'utf8')))
+    : null;
   const result = validateReleaseConfiguration({
     target: cli.target,
+    service: cli.service,
     env,
     peerEnv,
-    checkDeployRefusal: cli.checkDeployRefusal || cli.target !== 'local',
+    requirePeerEnv: cli.requirePeerEnv || cli.target === 'production',
+    requireAccountIdentity: cli.requireAccountIdentity,
+    wranglerConfig,
+    checkDeployRefusal: cli.checkDeployRefusal || (cli.target !== 'local' && cli.target !== 'preview'),
+    previewDisabledHosting: cli.previewDisabledHosting,
   });
 
   if (cli.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(`Release target: ${result.target}`);
+    console.log(`Release target: ${result.target} (${result.service})`);
     console.log(`Release state:  ${result.releaseState}`);
     console.log(`Valid config:   ${result.ok ? 'PASS' : 'BLOCKED'}`);
     console.log(`Deploy allowed: ${result.deployAllowed ? 'YES' : 'NO (B10-B gate active)'}`);

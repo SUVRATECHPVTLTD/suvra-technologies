@@ -296,12 +296,16 @@ export function loadAndValidateBackupConfig(
   const allowSimLoopback = mode === 'simulation';
 
   const ociRegionRaw = overrides?.ociRegion ?? env.BACKUP_OCI_REGION?.trim();
+  const ociAccountIdRaw =
+    overrides?.ociAccountId ??
+    (env.BACKUP_OCI_TENANCY_OCID?.trim() || env.BACKUP_OCI_ACCOUNT_ID?.trim());
   const ociNamespaceRaw = overrides?.ociNamespace ?? env.BACKUP_OCI_NAMESPACE?.trim();
   const ociBucketRaw = overrides?.ociBucket ?? env.BACKUP_OCI_BUCKET?.trim();
   const ociEndpointRaw = overrides?.ociEndpoint ?? env.BACKUP_OCI_ENDPOINT?.trim();
   const r2EndpointRaw = overrides?.r2S3Endpoint ?? env.BACKUP_R2_S3_ENDPOINT?.trim();
 
   const ociRegion = ociRegionRaw ? validateOciRegion(ociRegionRaw) : undefined;
+  const ociAccountId = ociAccountIdRaw ? ociAccountIdRaw : undefined;
   const ociNamespace = ociNamespaceRaw ? validateOciNamespace(ociNamespaceRaw) : undefined;
   const ociBucket = ociBucketRaw ? validateBucketName(ociBucketRaw, 'OCI backup') : undefined;
   const ociEndpoint = ociEndpointRaw ? validateOciEndpointUrl(ociEndpointRaw, allowSimLoopback) : undefined;
@@ -360,6 +364,7 @@ export function loadAndValidateBackupConfig(
     ...(r2AccessKeyId ? { r2AccessKeyId } : {}),
     ...(r2SecretAccessKey ? { r2SecretAccessKey } : {}),
     ...(ociRegion ? { ociRegion } : {}),
+    ...(ociAccountId ? { ociAccountId } : {}),
     ...(ociNamespace ? { ociNamespace } : {}),
     ...(ociBucket ? { ociBucket } : {}),
     ...(ociEndpoint ? { ociEndpoint } : {}),

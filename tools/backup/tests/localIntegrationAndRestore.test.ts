@@ -261,6 +261,12 @@ describe('Local D1 SQLite + R2 Integration, Dedupe, Interruption & Safe Restore'
       assert.equal(erasedEnq.full_name, 'REDACTED');
       restoredDb.close();
 
+      assert.equal(restoreRes.assuranceLevel, 'restore_tested');
+      assert.equal(restoreRes.evidence.securityLockdownApplied, true);
+      assert.equal(restoreRes.evidence.reconciliationApplied, false);
+      assert.equal(restoreRes.evidence.applicationRecoveryVerified, false);
+      assert.equal(restoreRes.productionReopeningAuthorized, false);
+
       const verifyAfter = await verifyBackupArtifactSet({
         config,
         keyManager: km,
@@ -268,7 +274,7 @@ describe('Local D1 SQLite + R2 Integration, Dedupe, Interruption & Safe Restore'
         backupId: out1.run.backupId,
         deep: true,
       });
-      assert.equal(verifyAfter.assuranceLevel, 'fully_recoverable');
+      assert.equal(verifyAfter.assuranceLevel, 'restore_tested');
     } finally {
       zeroAndRemoveDir(tmp);
     }

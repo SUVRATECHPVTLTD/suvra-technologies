@@ -16,7 +16,7 @@ function FloatingControlStack() {
 
   return (
     <>
-      <div
+      <aside
         aria-label="Quick communication and navigation tools"
         className={`fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-30 flex flex-col items-end gap-2 sm:gap-3 pointer-events-none transition-opacity duration-150 ${
           isOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'
@@ -32,7 +32,7 @@ function FloatingControlStack() {
         <div className="pointer-events-auto">
           <AssistantLauncher />
         </div>
-      </div>
+      </aside>
 
       <AssistantPanel />
     </>

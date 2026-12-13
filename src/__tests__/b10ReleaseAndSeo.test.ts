@@ -327,5 +327,11 @@ describe('B10 SEO, Prerendering, CSP Headers & Confidentiality Checks (Sections 
       expect(html).not.toContain('internal_draft');
       expect(html).not.toContain('TURNSTILE_SECRET_KEY');
     }
+
+    const rootWranglerRaw = fs.readFileSync(path.resolve(process.cwd(), 'wrangler.jsonc'), 'utf8');
+    const rootWrangler = JSON.parse(rootWranglerRaw);
+    expect(rootWrangler.name).toBe('www');
+    expect(rootWrangler.assets?.not_found_handling).toBe('404-page');
+    expect(rootWrangler.assets?.html_handling).toBe('drop-trailing-slash');
   });
 });

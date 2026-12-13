@@ -10,7 +10,10 @@
     "preview": "vite preview --port=4174 --host=127.0.0.1",
     "lint": "tsc --noEmit",
     "test": "bun test src/__tests__",
-    "clean": "rm -rf ../../dist-admin"
+    "clean": "rm -rf ../../dist-admin",
+    "validate:release": "node ../../scripts/validate-production-release.mjs --service admin",
+    "deploy:staging": "node ../../scripts/guarded-deploy.mjs --target staging --service admin --env-file .env.staging --dry-run",
+    "deploy:production": "node ../../scripts/guarded-deploy.mjs --target production --service admin --env-file .env.production --peer-env-file .env.staging --dry-run"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

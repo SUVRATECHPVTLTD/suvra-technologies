@@ -147,7 +147,11 @@ export function renderOperationalReportMarkdown(status: OperationalBackupStatus)
     `## Recovery Point Summary`,
     `- **Verified Recovery Points**: ${status.totals.verifiedRuns} (Total runs: ${status.totals.totalRuns}, Shallow Checked: ${status.totals.shallowCheckedRuns}, Failed/Incomplete: ${status.totals.incompleteOrFailedRuns}, Skipped Budget: ${status.totals.skippedBudgetRuns})`,
     `- **Holds Protected**: Legal Holds=${status.totals.legalHoldCount}, Incident Holds=${status.totals.incidentHoldCount}`,
-    `- **Latest Verified Backup**: ${latest ? `${latest.backupId} (assurance=${latest.assuranceLevel}, productionActivationAllowed=${String(latest.restoreProductionActivationAllowed ?? false)})` : 'None yet'}`,
+    `- **Latest Verified Backup**: ${
+      latest
+        ? `${latest.backupId} (assurance=${latest.assuranceLevel}, securityLockdownApplied=${String(latest.evidence?.securityLockdownApplied ?? false)}, reconciliationApplied=${String(latest.evidence?.reconciliationApplied ?? false)}, applicationRecoveryVerified=${String(latest.evidence?.applicationRecoveryVerified ?? false)}, productionReopeningAuthorized=${String(latest.productionReopeningAuthorized ?? latest.evidence?.productionReopeningAuthorized ?? false)})`
+        : 'None yet'
+    }`,
     `- **Latest Restore Drill**: ${status.latestRestoreTestedAt ?? 'Not yet tested'}`,
     `- **Retention Plan**: Keep ${status.retentionPlan.keptCount}, Prune Candidates ${status.retentionPlan.pruneCandidateCount}`,
   ].join('\n');

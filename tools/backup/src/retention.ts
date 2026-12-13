@@ -1,13 +1,20 @@
 import crypto from 'node:crypto';
-import { checkPreNetworkBudgetGate, validateRemoteProviderAuthorization } from './costPreflight';
+import {
+  checkPreNetworkBudgetGate,
+  createExecutionTimeCostGuards,
+  validateRemoteProviderAuthorization,
+} from './costPreflight';
 import { sha256Hex } from './crypto';
-import type { KeyManager } from './keyManager';
+import type { KeyManager, ResolvedAuthorizationKey } from './keyManager';
 import { acquireExclusiveLock, type AcquiredLock } from './locking';
 import { verifyManifestSignature } from './manifest';
 import {
-  recordMonthlyRequests,
+  createDurableRequestAccountant,
+  OperationalStateError,
   saveOperationalState,
+  wrapDestinationWithDurableAccounting,
   type ExtendedBackupOperationalState,
+  type HookableStorageDestination,
 } from './state';
 import type { BackupStorageDestination } from './storageLocal';
 import type {
@@ -15,7 +22,9 @@ import type {
   BackupManifest,
   BackupRunRecord,
   RemoteProviderUsageEvidence,
+  RuntimeEnvironment,
   SignedManifestDocument,
+  SignedRemoteProviderUsageEvidence,
 } from './types';
 
 export const DAILY_RETENTION_COUNT = 14;
@@ -328,14 +337,21 @@ export async function executeRetentionPrune(params: {
   dryRun?: boolean;
   maxDeleteBatch?: number;
   expectedPlanDigestSha256?: string;
-  remoteProviderUsageEvidence?: RemoteProviderUsageEvidence;
+  remoteProviderUsageEvidence?: SignedRemoteProviderUsageEvidence | RemoteProviderUsageEvidence;
+  resolveUsageAuthKey?: (
+    authorizationKeyId: string,
+    expectedEnvironment: RuntimeEnvironment
+  ) => ResolvedAuthorizationKey;
+  expectedUsageEnvironment?: RuntimeEnvironment;
   requireProviderEvidence?: boolean;
   activeLock?: AcquiredLock;
   nowUtc?: string;
+  nowUtcProvider?: () => string;
 }): Promise<PruneResult> {
   const dryRun = params.dryRun ?? true;
   const maxBatch = Math.max(1, Math.min(200, params.maxDeleteBatch ?? 100));
   const nowUtc = params.nowUtc ?? new Date().toISOString();
+  const nowProvider = params.nowUtcProvider ?? (() => nowUtc);
 
   if (!dryRun && params.config.mode === 'remote' && !params.config.retentionEnabled) {
     throw new RetentionAuthError(
@@ -364,11 +380,15 @@ export async function executeRetentionPrune(params: {
     ...(params.remoteProviderUsageEvidence
       ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
       : {}),
+    ...(params.resolveUsageAuthKey ? { resolveUsageAuthKey: params.resolveUsageAuthKey } : {}),
+    ...(params.expectedUsageEnvironment
+      ? { expectedUsageEnvironment: params.expectedUsageEnvironment }
+      : {}),
     ...(params.requireProviderEvidence !== undefined
       ? { requireProviderEvidence: params.requireProviderEvidence }
       : {}),
     operation: 'prune',
-    nowIso: nowUtc,
+    nowIso: nowProvider(),
   });
   if (!preNetGate.allowed) {
     throw new RetentionAuthError(
@@ -378,7 +398,8 @@ export async function executeRetentionPrune(params: {
   }
 
   const ownedLock =
-    !dryRun && !params.activeLock
+    (!dryRun || params.destination.provider !== 'local' || params.config.mode !== 'local') &&
+    !params.activeLock
       ? acquireExclusiveLock({
           stateDir: params.config.stateDir,
           runId: `prune-${crypto.randomUUID().slice(0, 8)}`,
@@ -386,8 +407,34 @@ export async function executeRetentionPrune(params: {
         })
       : null;
   const activeLock = params.activeLock ?? ownedLock ?? undefined;
-
-  let requestsUsed = 0;
+  const guards = createExecutionTimeCostGuards({
+    config: params.config,
+    state: params.state,
+    operation: 'prune',
+    ...(params.remoteProviderUsageEvidence
+      ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
+      : {}),
+    ...(params.resolveUsageAuthKey ? { resolveUsageAuthKey: params.resolveUsageAuthKey } : {}),
+    ...(params.expectedUsageEnvironment
+      ? { expectedUsageEnvironment: params.expectedUsageEnvironment }
+      : {}),
+    ...(params.requireProviderEvidence !== undefined
+      ? { requireProviderEvidence: params.requireProviderEvidence }
+      : {}),
+  });
+  const accountant = createDurableRequestAccountant({
+    config: params.config,
+    state: params.state,
+    ...(activeLock ? { activeLock } : {}),
+    executionTimeGuard: guards.executionTimeGuard,
+    storageBudgetGuard: guards.storageBudgetGuard,
+    nowUtcProvider: nowProvider,
+  });
+  const accountedDest = wrapDestinationWithDurableAccounting({
+    destination: params.destination as HookableStorageDestination,
+    accountant,
+  });
+  const destination = accountedDest.destination;
 
   try {
     let authenticatedManifests:
@@ -397,10 +444,9 @@ export async function executeRetentionPrune(params: {
     if (params.keyManager) {
       const verified = await loadAndVerifyVaultManifests({
         runs: params.state.runs,
-        destination: params.destination,
+        destination,
         keyManager: params.keyManager,
       });
-      requestsUsed += verified.requestsUsed;
       authenticatedManifests = verified.authenticatedManifests;
     }
 
@@ -431,7 +477,7 @@ export async function executeRetentionPrune(params: {
         deletedKeys: [],
         failedDeletes: [],
         deletedManifestBackupIds: [],
-        requestsUsed,
+        requestsUsed: accountant.getRunRequestsUsed(),
         plan,
       };
     }
@@ -442,15 +488,19 @@ export async function executeRetentionPrune(params: {
       config: params.config,
       state: params.state,
       projectedRunBytes: 0,
-      projectedRunRequests: requestsUsed + batchKeys.length,
+      projectedRunRequests: batchKeys.length,
       ...(params.remoteProviderUsageEvidence
         ? { remoteProviderUsageEvidence: params.remoteProviderUsageEvidence }
+        : {}),
+      ...(params.resolveUsageAuthKey ? { resolveUsageAuthKey: params.resolveUsageAuthKey } : {}),
+      ...(params.expectedUsageEnvironment
+        ? { expectedUsageEnvironment: params.expectedUsageEnvironment }
         : {}),
       ...(params.requireProviderEvidence !== undefined
         ? { requireProviderEvidence: params.requireProviderEvidence }
         : {}),
       operation: 'prune',
-      nowIso: nowUtc,
+      nowIso: nowProvider(),
     });
     if (!deleteGate.allowed) {
       throw new RetentionAuthError(
@@ -464,13 +514,14 @@ export async function executeRetentionPrune(params: {
     for (const key of batchKeys) {
       activeLock?.verifyOwnership();
       try {
-        const res = await params.destination.deleteObject(key);
-        requestsUsed += res.requestsUsed;
+        const res = await destination.deleteObject(key);
         if (res.deleted) {
           deletedKeys.push(key);
         }
       } catch (err) {
-        requestsUsed += 1;
+        if (err instanceof OperationalStateError) {
+          throw err;
+        }
         failedDeletes.push({ key, error: (err as Error).message });
         // Stop remaining deletions cleanly on partial outage so confirmed state stays coherent
         break;
@@ -499,7 +550,6 @@ export async function executeRetentionPrune(params: {
     const deletedBackupSet = new Set(deletedManifestBackupIds);
     params.state.runs = params.state.runs.filter((r) => !deletedBackupSet.has(r.backupId));
 
-    recordMonthlyRequests(params.state, requestsUsed, nowUtc, params.config.mode);
     saveOperationalState(params.config.stateDir, params.state, activeLock);
 
     return {
@@ -510,10 +560,11 @@ export async function executeRetentionPrune(params: {
       deletedKeys,
       failedDeletes,
       deletedManifestBackupIds,
-      requestsUsed,
+      requestsUsed: accountant.getRunRequestsUsed(),
       plan,
     };
   } finally {
+    accountedDest.detach();
     if (ownedLock) {
       ownedLock.release();
     }

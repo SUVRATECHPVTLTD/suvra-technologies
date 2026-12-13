@@ -20,6 +20,7 @@ import {
 import {
   createInMemoryAuthorizationAuthority,
   createInMemoryKeyManager,
+  generateEd25519AuthorizationKeyPair,
   generateRandomAes256KeyBase64,
 } from '../src/keyManager';
 import { acquireExclusiveLock, BackupLockError } from '../src/locking';
@@ -35,9 +36,20 @@ import {
   writeFileExclusiveOrAtomic,
   zeroAndRemoveDir,
 } from '../src/pathSafety';
+import {
+  computeApplicationRecoveryResultDigest,
+  signApplicationRecoveryEvidence,
+} from '../src/appRecovery';
 import { scanRemoteS3R2Sources } from '../src/r2Source';
-import { signSecurityReconciliationLedger, SecurityReconciliationError } from '../src/reconcile';
-import { restoreBackupToIsolatedTarget } from '../src/restore';
+import {
+  signSecurityReconciliationLedger,
+  signTrustedCurrentAdminRoster,
+  SecurityReconciliationError,
+} from '../src/reconcile';
+import {
+  recordApplicationRecoveryVerification,
+  restoreBackupToIsolatedTarget,
+} from '../src/restore';
 import {
   buildRetentionPlan,
   executeRetentionPrune,
@@ -366,6 +378,29 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
         SecurityReconciliationError
       );
 
+      const signedCurrentRoster = signTrustedCurrentAdminRoster(
+        {
+          rosterFormatVersion: '1.0.0',
+          rosterId: 'roster-20261209-01',
+          rosterRevision: 1,
+          targetEnvironment: 'local',
+          issuedAtUtc: ledgerNow,
+          expiresAtUtc: ledgerExpires,
+          admins: [
+            {
+              id: 'adm-owner',
+              email: 'owner@suvra.example',
+              role: 'owner',
+              isActive: true,
+              revoked: false,
+              environment: 'local',
+              explicitRecoveryAuthorized: true,
+            },
+          ],
+        },
+        authAuthority.getActiveSigningKey('local')
+      );
+
       const targetWithLedger = path.join(tmp, 'restore-with-ledger');
       const resWithLedger = await restoreBackupToIsolatedTarget({
         config,
@@ -375,6 +410,7 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
         targetDir: targetWithLedger,
         confirmIsolatedRestore: true,
         reconciliationLedger: signedLedger,
+        signedCurrentAdminRoster: signedCurrentRoster,
         authorizationAuthority: authAuthority,
         productionReauth: true,
         nowUtc: ledgerNow,
@@ -730,14 +766,146 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
         'restore_tested'
       );
 
-      // Test #18b: Normal reconciled restore upgrades to fully_recoverable, then stale receipt mismatch resets if verifiedManifestSha256 changed
-      await restoreBackupToIsolatedTarget({
+      // Test #18b: Lockdown-only restore stays restore_tested; ONLY reconciled + verified app recovery upgrades to fully_recoverable, then corruption resets to none
+      const lockOnlyRes = await restoreBackupToIsolatedTarget({
+        config,
+        keyManager: km,
+        logger,
+        backupId: bkp1.run.backupId,
+        targetDir: path.join(tmp, 'restore-lockdown-only'),
+        confirmIsolatedRestore: true,
+      });
+      assert.equal(lockOnlyRes.assuranceLevel, 'restore_tested');
+      assert.equal(lockOnlyRes.evidence.securityLockdownApplied, true);
+      assert.equal(lockOnlyRes.evidence.reconciliationApplied, false);
+
+      const recPair18 = generateEd25519AuthorizationKeyPair();
+      const appPair18 = generateEd25519AuthorizationKeyPair();
+      const auth18 = createInMemoryAuthorizationAuthority([
+        {
+          authorizationKeyId: 'rec18-1',
+          algorithm: 'ed25519',
+          publicKeyPem: recPair18.publicKeyPem,
+          privateKeyPem: recPair18.privateKeyPem,
+          environment: 'local',
+          purpose: 'reconciliation_authorization',
+          status: 'active',
+          createdAt: '2026-12-08T03:00:00.000Z',
+        },
+        {
+          authorizationKeyId: 'app18-1',
+          algorithm: 'ed25519',
+          publicKeyPem: appPair18.publicKeyPem,
+          privateKeyPem: appPair18.privateKeyPem,
+          environment: 'local',
+          purpose: 'application_recovery_evidence',
+          status: 'active',
+          createdAt: '2026-12-08T03:00:00.000Z',
+        },
+      ]);
+      const now18 = new Date().toISOString();
+      const exp18 = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+      const recFullRes = await restoreBackupToIsolatedTarget({
         config,
         keyManager: km,
         logger,
         backupId: bkp1.run.backupId,
         targetDir: path.join(tmp, 'restore-full'),
         confirmIsolatedRestore: true,
+        reconciliationLedger: signSecurityReconciliationLedger(
+          {
+            ledgerFormatVersion: '2.0.0',
+            ledgerId: 'ledger-sec18b-1',
+            ledgerRevision: 1,
+            issuedAtUtc: now18,
+            expiresAtUtc: exp18,
+            sourceEnvironment: 'local',
+            targetEnvironment: 'local',
+            targetBackupId: bkp1.run.backupId,
+            targetManifestSha256: bkp1.run.verifiedManifestSha256!,
+            deactivatedAdminIds: [],
+            deactivatedAdminEmails: [],
+            approvedOwnerIdentities: [
+              { id: 'own-1', email: 'ofclsuvratech@gmail.com', role: 'owner', status: 'active' },
+            ],
+            explicitOwnerReauthorizedAdminIds: ['own-1'],
+            revokedClientAuthorizationIds: [],
+            erasedEnquiryIds: [],
+          },
+          auth18.getActiveSigningKey('local', 'rec18-1', 'reconciliation_authorization')
+        ),
+        signedCurrentAdminRoster: signTrustedCurrentAdminRoster(
+          {
+            rosterFormatVersion: '1.0.0',
+            rosterId: 'roster-sec18b-1',
+            rosterRevision: 1,
+            targetEnvironment: 'local',
+            issuedAtUtc: now18,
+            expiresAtUtc: exp18,
+            admins: [
+              {
+                id: 'own-1',
+                email: 'ofclsuvratech@gmail.com',
+                role: 'owner',
+                isActive: true,
+                revoked: false,
+                environment: 'local',
+                explicitRecoveryAuthorized: true,
+              },
+            ],
+          },
+          auth18.getActiveSigningKey('local', 'rec18-1', 'reconciliation_authorization')
+        ),
+        authorizationAuthority: auth18,
+        productionReauth: true,
+        nowUtc: now18,
+      });
+      assert.equal(recFullRes.assuranceLevel, 'restore_tested');
+      const allPass18 = {
+        apiHealth: true,
+        databaseReadiness: true,
+        publishedContentAvailable: true,
+        withdrawnContentDenied: true,
+        publicMediaIntegrity: true,
+        privateMediaAuthorized: true,
+        adminIdentityIsolation: true,
+        deactivatedIdentityRejected: true,
+        aiDisabledState: true,
+        notificationReplaySuppressed: true,
+      };
+      recordApplicationRecoveryVerification({
+        config,
+        authorizationAuthority: auth18,
+        backupId: bkp1.run.backupId,
+        restoreRunId: recFullRes.restoreRunId,
+        targetEnvironment: 'local',
+        signedApplicationRecoveryEvidence: signApplicationRecoveryEvidence(
+          {
+            evidenceFormatVersion: '1.0.0',
+            evidenceId: 'apprec-18b-1',
+            backupId: bkp1.run.backupId,
+            backupManifestSha256: bkp1.run.verifiedManifestSha256!,
+            restoreRunId: recFullRes.restoreRunId,
+            targetEnvironment: 'local',
+            verifiedApplicationIdentity: 'suvra-api-test',
+            verifiedAtUtc: now18,
+            expiresAtUtc: exp18,
+            checksExecuted: allPass18,
+            allChecksPassed: true,
+            resultDigestSha256: computeApplicationRecoveryResultDigest({
+              backupId: bkp1.run.backupId,
+              backupManifestSha256: bkp1.run.verifiedManifestSha256!,
+              restoreRunId: recFullRes.restoreRunId,
+              targetEnvironment: 'local',
+              verifiedApplicationIdentity: 'suvra-api-test',
+              verifiedAtUtc: now18,
+              checksExecuted: allPass18,
+              allChecksPassed: true,
+            }),
+          },
+          auth18.getActiveSigningKey('local', 'app18-1', 'application_recovery_evidence')
+        ),
+        nowUtc: now18,
       });
       const verifyFull = await verifyBackupArtifactSet({
         config,
@@ -1181,6 +1349,29 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
         authAuthority.getActiveSigningKey('local')
       );
 
+      const signedRoster = signTrustedCurrentAdminRoster(
+        {
+          rosterFormatVersion: '1.0.0',
+          rosterId: 'roster-app-recovery-1',
+          rosterRevision: 1,
+          targetEnvironment: 'local',
+          issuedAtUtc: ledgerNow,
+          expiresAtUtc: '2026-12-08T08:10:00.000Z',
+          admins: [
+            {
+              id: 'adm-owner',
+              email: 'owner@suvra.example',
+              role: 'owner',
+              isActive: true,
+              revoked: false,
+              environment: 'local',
+              explicitRecoveryAuthorized: true,
+            },
+          ],
+        },
+        authAuthority.getActiveSigningKey('local')
+      );
+
       const restoreTarget = path.join(tmp, 'isolated-app-restore');
       const res = await restoreBackupToIsolatedTarget({
         config,
@@ -1190,6 +1381,7 @@ describe('B09-R2 Mandatory Security & Recovery Integrity Regression Suite (26 Co
         targetDir: restoreTarget,
         confirmIsolatedRestore: true,
         reconciliationLedger: signedLedger,
+        signedCurrentAdminRoster: signedRoster,
         authorizationAuthority: authAuthority,
         productionReauth: true,
         nowUtc: ledgerNow,

@@ -5,7 +5,8 @@ import { sha256FileStreaming, sha256Hex } from './crypto';
 import type { BackupLogger } from './logger';
 import { assertNoSymlinksAlongPath, lstatIfExists, PathSafetyError } from './pathSafety';
 import { buildAwsSigV4Headers } from './r2Source';
-import type { BackupStorageDestination, StoredObjectStat } from './storageLocal';
+import type { HookableStorageDestination } from './state';
+import type { StoredObjectStat } from './storageLocal';
 import type { BackupConfig } from './types';
 
 export class OciStorageError extends Error {
@@ -115,7 +116,7 @@ export function createOciObjectStorageDestination(params: {
   retryBaseDelayMs?: number;
   onRequestAttempt?: () => void;
   signal?: AbortSignal;
-}): BackupStorageDestination {
+}): HookableStorageDestination {
   const { config, logger } = params;
   if (config.mode === 'remote' && !config.remoteEnabled) {
     throw new OciStorageError(
@@ -145,6 +146,7 @@ export function createOciObjectStorageDestination(params: {
   const fetchFn = params.fetchImpl ?? fetch;
   const retryBaseDelayMs = params.retryBaseDelayMs ?? 15;
   const requestTimeoutMs = config.requestTimeoutMs ?? 30_000;
+  let dynamicPreDispatchHook: (() => void) | undefined;
 
   async function requestWithRetry(
     method: 'PUT' | 'GET' | 'HEAD' | 'DELETE',
@@ -159,6 +161,7 @@ export function createOciObjectStorageDestination(params: {
       if (effSignal?.aborted) {
         throw new OciStorageError('OCI_ABORTED', `OCI ${method} operation cancelled.`, false);
       }
+      dynamicPreDispatchHook?.();
       attempts += 1;
       params.onRequestAttempt?.();
       const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '');
@@ -258,6 +261,15 @@ export function createOciObjectStorageDestination(params: {
   return {
     provider: 'oci',
     vaultLabel: `oci://${region}/${bucket}`,
+    attachPreDispatchAccounting(hook: () => void): () => void {
+      const prev = dynamicPreDispatchHook;
+      dynamicPreDispatchHook = hook;
+      return () => {
+        if (dynamicPreDispatchHook === hook) {
+          dynamicPreDispatchHook = prev;
+        }
+      };
+    },
 
     async putObject(key, data) {
       if (data.length > config.maxRunBytes) {

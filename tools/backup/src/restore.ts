@@ -2,10 +2,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { emitSanitizedAlert } from './alerting';
-import { checkPreNetworkBudgetGate, validateRemoteProviderAuthorization } from './costPreflight';
+import {
+  verifyApplicationRecoveryEvidence,
+  verifyReopeningAuthorization,
+} from './appRecovery';
+import {
+  checkPreNetworkBudgetGate,
+  createExecutionTimeCostGuards,
+  validateRemoteProviderAuthorization,
+} from './costPreflight';
 import { decryptArtifact, decryptFileStreaming, sha256Hex } from './crypto';
 import { inspectSqliteSnapshotDatabase } from './d1Snapshot';
-import type { AuthorizationAuthority, KeyManager } from './keyManager';
+import type { AuthorizationAuthority, KeyManager, ResolvedAuthorizationKey } from './keyManager';
 import { acquireExclusiveLock, type AcquiredLock } from './locking';
 import type { BackupLogger } from './logger';
 import { computeManifestSha256, verifyManifestSignature, type EncryptedInventoryPayload } from './manifest';
@@ -22,21 +30,29 @@ import {
   type PostRestoreReconciliationReport,
 } from './reconcile';
 import {
+  createDurableRequestAccountant,
   loadOperationalState,
   recordConsumedReconciliationLedger,
-  recordMonthlyRequests,
   saveOperationalState,
+  SINGLE_HOST_ANTI_REPLAY_LIMITATION,
   upsertRunRecord,
+  wrapDestinationWithDurableAccounting,
+  type HookableStorageDestination,
 } from './state';
 import { createLocalVaultDestination, type BackupStorageDestination } from './storageLocal';
 import { createOciObjectStorageDestination } from './storageOci';
 import type {
+  AssuranceLevel,
   BackupConfig,
   RemoteProviderUsageEvidence,
   RestoreAssuranceEvidence,
   RuntimeEnvironment,
+  SignedApplicationRecoveryEvidence,
   SignedManifestDocument,
+  SignedRemoteProviderUsageEvidence,
+  SignedReopeningAuthorization,
   SignedSecurityReconciliationLedger,
+  SignedTrustedCurrentAdminRoster,
   TrustedAdminRosterEntry,
 } from './types';
 
@@ -58,19 +74,39 @@ export interface RestoreBackupOptions {
   confirmIsolatedRestore: boolean;
   reconcile?: boolean;
   reconciliationLedger?: SignedSecurityReconciliationLedger;
+  signedCurrentAdminRoster?: SignedTrustedCurrentAdminRoster;
   authorizationAuthority?: AuthorizationAuthority;
   targetEnvironment?: RuntimeEnvironment;
   expectedSourceEnvironment?: RuntimeEnvironment;
+  /** @deprecated Unauthenticated arrays are rejected by reconciliation. */
   trustedCurrentAdminRoster?: TrustedAdminRosterEntry[];
-  remoteProviderUsageEvidence?: RemoteProviderUsageEvidence;
+  remoteProviderUsageEvidence?: SignedRemoteProviderUsageEvidence | RemoteProviderUsageEvidence;
+  resolveUsageAuthKey?: (
+    authorizationKeyId: string,
+    expectedEnvironment: RuntimeEnvironment
+  ) => ResolvedAuthorizationKey;
+  expectedUsageEnvironment?: RuntimeEnvironment;
   requireProviderEvidence?: boolean;
   productionReauth?: boolean;
+  applicationRecoveryEvidence?: SignedApplicationRecoveryEvidence;
+  reopeningAuthorization?: SignedReopeningAuthorization;
+  expectedApplicationIdentity?: string;
+  verifyApplicationRecoveryFn?: (ctx: {
+    backupId: string;
+    manifestSha256: string;
+    restoreRunId: string;
+    targetEnvironment: RuntimeEnvironment;
+    targetDir: string;
+    restoredSqlitePath: string;
+  }) => Promise<SignedApplicationRecoveryEvidence> | SignedApplicationRecoveryEvidence;
   erasedEnquiryIds?: string[];
   repoRoot?: string;
   repoMigrationsDir?: string;
   destinationOverride?: BackupStorageDestination;
   activeLock?: AcquiredLock;
   nowUtc?: string;
+  nowUtcProvider?: () => string;
+  simulateCrashAfterLedgerCommitBeforeReceipt?: boolean;
 }
 
 export interface RestoreBackupResult {
@@ -88,6 +124,8 @@ export interface RestoreBackupResult {
   preReconcileDigestsMatch: boolean;
   dataRestoredIsolated: true;
   productionActivationAllowed: boolean;
+  productionReopeningAuthorized: boolean;
+  assuranceLevel: AssuranceLevel;
   activationBlockedReason: string | null;
   reconciliationReport: PostRestoreReconciliationReport | null;
   evidence: RestoreAssuranceEvidence;
@@ -157,14 +195,38 @@ export async function restoreBackupToIsolatedTarget(
   const lock = options.activeLock ?? ownedLock!;
 
   let stagingDir: string | null = null;
+  let detachAccounting: (() => void) | undefined;
   const inProgressMarkerPath = path.join(safeTargetDir, '.restore-in-progress.json');
   const repoMigrationsDir = path.resolve(
     options.repoMigrationsDir ?? path.join(process.cwd(), 'workers/suvra-api/migrations')
   );
-  let requestsUsed = 0;
+  const nowProvider = options.nowUtcProvider ?? (() => nowIso);
 
   try {
     const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
+    const guards = createExecutionTimeCostGuards({
+      config,
+      state,
+      operation: 'restore',
+      ...(options.remoteProviderUsageEvidence
+        ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
+        : {}),
+      ...(options.resolveUsageAuthKey ? { resolveUsageAuthKey: options.resolveUsageAuthKey } : {}),
+      ...(options.expectedUsageEnvironment
+        ? { expectedUsageEnvironment: options.expectedUsageEnvironment }
+        : {}),
+      ...(options.requireProviderEvidence !== undefined
+        ? { requireProviderEvidence: options.requireProviderEvidence }
+        : {}),
+    });
+    const accountant = createDurableRequestAccountant({
+      config,
+      state,
+      activeLock: lock,
+      executionTimeGuard: guards.executionTimeGuard,
+      storageBudgetGuard: guards.storageBudgetGuard,
+      nowUtcProvider: nowProvider,
+    });
 
     // Pre-network budget & remote provider authorization gate BEFORE any destination I/O
     const preNetGate = checkPreNetworkBudgetGate({
@@ -174,11 +236,15 @@ export async function restoreBackupToIsolatedTarget(
       ...(options.remoteProviderUsageEvidence
         ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
         : {}),
+      ...(options.resolveUsageAuthKey ? { resolveUsageAuthKey: options.resolveUsageAuthKey } : {}),
+      ...(options.expectedUsageEnvironment
+        ? { expectedUsageEnvironment: options.expectedUsageEnvironment }
+        : {}),
       ...(options.requireProviderEvidence !== undefined
         ? { requireProviderEvidence: options.requireProviderEvidence }
         : {}),
       operation: 'restore',
-      nowIso,
+      nowIso: nowProvider(),
     });
     if (!preNetGate.allowed) {
       throw new BackupRestoreError(
@@ -193,18 +259,23 @@ export async function restoreBackupToIsolatedTarget(
       0o600
     );
 
-    const destination: BackupStorageDestination =
+    const rawDestination: HookableStorageDestination =
       options.destinationOverride ??
       (config.storageProvider === 'oci'
         ? createOciObjectStorageDestination({ config, logger })
         : createLocalVaultDestination(config.localVaultDir));
+    const accountedDest = wrapDestinationWithDurableAccounting({
+      destination: rawDestination,
+      accountant,
+    });
+    detachAccounting = accountedDest.detach;
+    const destination = accountedDest.destination;
 
     stagingDir = createPrivateStagingDir('suvra-b09-restore-');
 
     // Fetch & authenticate manifest
     const manifestKey = `manifests/${backupId}.manifest.json`;
     const mRes = await destination.getObject(manifestKey);
-    requestsUsed += mRes.requestsUsed;
     const signedDoc = JSON.parse(mRes.data.toString('utf8')) as SignedManifestDocument;
     const manifest = verifyManifestSignature(signedDoc, (kId) => keyManager.getKeyById(kId));
     const manifestSha256 = computeManifestSha256(signedDoc);
@@ -214,15 +285,19 @@ export async function restoreBackupToIsolatedTarget(
       config,
       state,
       projectedRunBytes: 0,
-      projectedRunRequests: requestsUsed + estimatedDownloadRequests,
+      projectedRunRequests: estimatedDownloadRequests,
       ...(options.remoteProviderUsageEvidence
         ? { remoteProviderUsageEvidence: options.remoteProviderUsageEvidence }
+        : {}),
+      ...(options.resolveUsageAuthKey ? { resolveUsageAuthKey: options.resolveUsageAuthKey } : {}),
+      ...(options.expectedUsageEnvironment
+        ? { expectedUsageEnvironment: options.expectedUsageEnvironment }
         : {}),
       ...(options.requireProviderEvidence !== undefined
         ? { requireProviderEvidence: options.requireProviderEvidence }
         : {}),
       operation: 'restore',
-      nowIso,
+      nowIso: nowProvider(),
     });
     if (!providerAuth.allowed) {
       throw new BackupRestoreError(
@@ -240,7 +315,6 @@ export async function restoreBackupToIsolatedTarget(
       outPath: d1EncPath,
       maxBytes: config.maxRunBytes,
     });
-    requestsUsed += dlD1.requestsUsed;
     if (dlD1.sha256 !== d1Ref.ciphertextSha256) {
       throw new BackupRestoreError('D1_CIPHERTEXT_HASH_MISMATCH', 'D1 backup blob ciphertext SHA-256 mismatch.');
     }
@@ -308,7 +382,6 @@ export async function restoreBackupToIsolatedTarget(
     // Fetch & verify encrypted R2 inventory + stream-decrypt each R2 media object
     const invRef = manifest.r2.encryptedInventory;
     const invObj = await destination.getObject(invRef.vaultKey);
-    requestsUsed += invObj.requestsUsed;
     if (sha256Hex(invObj.data) !== invRef.ciphertextSha256) {
       throw new BackupRestoreError('INVENTORY_CIPHERTEXT_HASH_MISMATCH', 'R2 inventory ciphertext SHA-256 mismatch.');
     }
@@ -360,7 +433,6 @@ export async function restoreBackupToIsolatedTarget(
           outPath: blobEncPath,
           maxBytes: config.maxRunBytes,
         });
-        requestsUsed += dlBlob.requestsUsed;
         if (dlBlob.sha256 !== entry.encryptedRef.ciphertextSha256) {
           throw new BackupRestoreError(
             'R2_CIPHERTEXT_HASH_MISMATCH',
@@ -406,10 +478,17 @@ export async function restoreBackupToIsolatedTarget(
       : runPostRestoreSecurityReconciliation({
           restoredSqlitePath,
           ...(options.reconciliationLedger ? { reconciliationLedger: options.reconciliationLedger } : {}),
+          ...(options.signedCurrentAdminRoster
+            ? { signedCurrentAdminRoster: options.signedCurrentAdminRoster }
+            : {}),
           ...(options.authorizationAuthority
             ? {
                 resolveAuthKey: (kId: string, expectedEnv: RuntimeEnvironment) =>
-                  options.authorizationAuthority!.verifyAuthorityKey(kId, expectedEnv),
+                  options.authorizationAuthority!.verifyAuthorityKey(
+                    kId,
+                    expectedEnv,
+                    'reconciliation_authorization'
+                  ),
               }
             : {}),
           expectedSourceEnvironment,
@@ -417,7 +496,7 @@ export async function restoreBackupToIsolatedTarget(
           expectedBackupId: backupId,
           expectedManifestSha256: manifestSha256,
           ...(state.reconciliationSecurity ? { antiRollbackState: state.reconciliationSecurity } : {}),
-          ...(options.trustedCurrentAdminRoster
+          ...(options.trustedCurrentAdminRoster !== undefined
             ? { trustedCurrentAdminRoster: options.trustedCurrentAdminRoster }
             : {}),
           ...(options.productionReauth !== undefined ? { productionReauth: options.productionReauth } : {}),
@@ -435,9 +514,20 @@ export async function restoreBackupToIsolatedTarget(
         environment: targetEnvironment,
         ledgerId: reconciliationReport.currentLedgerId,
         ledgerRevision: reconciliationReport.ledgerRevision,
+        ...(reconciliationReport.rosterRevision !== undefined
+          ? { rosterRevision: reconciliationReport.rosterRevision }
+          : {}),
         backupId,
         consumedAtUtc: nowIso,
       });
+      // Durably commit ledger consumption BEFORE emitting any authorization receipt or activation-ready output
+      saveOperationalState(config.stateDir, state, lock);
+      if (options.simulateCrashAfterLedgerCommitBeforeReceipt) {
+        throw new BackupRestoreError(
+          'SIMULATED_CRASH_AFTER_LEDGER_COMMIT',
+          'Simulated process termination after durable ledger consumption commit and before receipt generation.'
+        );
+      }
     }
 
     const productionActivationAllowed = reconciliationReport?.productionActivationAllowed ?? false;
@@ -445,9 +535,131 @@ export async function restoreBackupToIsolatedTarget(
       ? reconciliationReport.activationBlockedReason
       : 'SECURITY_RECONCILIATION_BYPASSED_FORENSIC_MODE';
 
-    // Remove in-progress marker & emit final verification receipt
-    if (lstatIfExists(inProgressMarkerPath)) {
-      fs.unlinkSync(inProgressMarkerPath);
+    // Compute exact verified Owners who survived current roster & ledger checks (needed for separate reopening approval)
+    let reconciledApprovedOwners: Array<{ id: string; email: string }> | undefined;
+    if (
+      productionActivationAllowed &&
+      options.reconciliationLedger &&
+      options.signedCurrentAdminRoster
+    ) {
+      const deactivatedIds = new Set(options.reconciliationLedger.ledger.deactivatedAdminIds);
+      const deactivatedEmails = new Set(
+        options.reconciliationLedger.ledger.deactivatedAdminEmails.map((e) => e.trim().toLowerCase())
+      );
+      const rosterById = new Map(
+        options.signedCurrentAdminRoster.roster.admins.map((a) => [a.id, a])
+      );
+      reconciledApprovedOwners = options.reconciliationLedger.ledger.approvedOwnerIdentities
+        .filter((o) => {
+          if (deactivatedIds.has(o.id) || deactivatedEmails.has(o.email.trim().toLowerCase())) {
+            return false;
+          }
+          const r = rosterById.get(o.id);
+          return Boolean(
+            r &&
+              r.role === 'owner' &&
+              r.isActive &&
+              !r.revoked &&
+              r.explicitRecoveryAuthorized &&
+              r.environment === targetEnvironment
+          );
+        })
+        .map((o) => ({ id: o.id, email: o.email }));
+    }
+
+    // Layer 5: Actual Application-Level Recovery Verification (never assumed from SQLite or reconciliation alone)
+    const suppliedSignedAppEvidence = options.verifyApplicationRecoveryFn
+      ? await options.verifyApplicationRecoveryFn({
+          backupId,
+          manifestSha256,
+          restoreRunId,
+          targetEnvironment,
+          targetDir: safeTargetDir,
+          restoredSqlitePath,
+        })
+      : options.applicationRecoveryEvidence;
+
+    let applicationRecoveryVerified = false;
+    let applicationRecoveryVerifiedAt: string | undefined;
+    let applicationRecoveryEvidenceId: string | undefined;
+    if (suppliedSignedAppEvidence) {
+      if (!options.authorizationAuthority) {
+        throw new BackupRestoreError(
+          'MISSING_AUTHORIZATION_AUTHORITY',
+          'AuthorizationAuthority is required to verify signed application recovery evidence.'
+        );
+      }
+      const verifiedAppEv = verifyApplicationRecoveryEvidence(
+        suppliedSignedAppEvidence,
+        (kId, env) =>
+          options.authorizationAuthority!.verifyAuthorityKey(
+            kId,
+            env,
+            'application_recovery_evidence'
+          ),
+        {
+          expectedBackupId: backupId,
+          expectedManifestSha256: manifestSha256,
+          expectedRestoreRunId: restoreRunId,
+          expectedTargetEnvironment: targetEnvironment,
+          ...(options.expectedApplicationIdentity
+            ? { expectedApplicationIdentity: options.expectedApplicationIdentity }
+            : {}),
+          nowUtc: nowProvider(),
+        }
+      );
+      applicationRecoveryVerified = true;
+      applicationRecoveryVerifiedAt = verifiedAppEv.verifiedAtUtc;
+      applicationRecoveryEvidenceId = verifiedAppEv.evidenceId;
+    }
+
+    // Layer 6: Independent Production Reopening Authorization (separate explicit signed gate after technical recovery)
+    let productionReopeningAuthorized = false;
+    let reopeningAuthorizationId: string | undefined;
+    let reopeningAuthorizedAt: string | undefined;
+    if (options.reopeningAuthorization) {
+      if (!restoreReconciled || !reconciliationReport?.currentLedgerVerified || !reconciliationReport.currentLedgerId) {
+        throw new BackupRestoreError(
+          'REOPENING_BLOCKED_WITHOUT_RECONCILIATION',
+          'Production reopening requires verified post-restore security reconciliation first.'
+        );
+      }
+      if (!productionActivationAllowed) {
+        throw new BackupRestoreError(
+          'REOPENING_BLOCKED_WITHOUT_OWNER_REAUTH',
+          `Production reopening blocked: ${activationBlockedReason ?? 'reconciliation not approved'}.`
+        );
+      }
+      if (!applicationRecoveryVerified || !applicationRecoveryEvidenceId) {
+        throw new BackupRestoreError(
+          'REOPENING_BLOCKED_WITHOUT_APP_RECOVERY',
+          'Production reopening requires verified application recovery evidence first.'
+        );
+      }
+      if (!options.authorizationAuthority) {
+        throw new BackupRestoreError(
+          'MISSING_AUTHORIZATION_AUTHORITY',
+          'AuthorizationAuthority is required to verify signed reopening authorization.'
+        );
+      }
+      const verifiedReopen = verifyReopeningAuthorization(
+        options.reopeningAuthorization,
+        (kId, env) =>
+          options.authorizationAuthority!.verifyAuthorityKey(kId, env, 'reopening_authorization'),
+        {
+          expectedBackupId: backupId,
+          expectedManifestSha256: manifestSha256,
+          expectedRestoreRunId: restoreRunId,
+          expectedApplicationRecoveryEvidenceId: applicationRecoveryEvidenceId,
+          expectedReconciliationLedgerId: reconciliationReport.currentLedgerId,
+          expectedTargetEnvironment: targetEnvironment,
+          approvedOwners: reconciledApprovedOwners ?? [],
+          nowUtc: nowProvider(),
+        }
+      );
+      productionReopeningAuthorized = true;
+      reopeningAuthorizationId = verifiedReopen.authorizationId;
+      reopeningAuthorizedAt = nowProvider();
     }
 
     const run = state.runs.find((r) => r.backupId === backupId);
@@ -457,6 +669,9 @@ export async function restoreBackupToIsolatedTarget(
       Boolean(run!.lastVerifiedAt) &&
       run!.verifiedManifestSha256 === manifestSha256;
 
+    const securityLockdownApplied = restoreReconciled;
+    const reconciliationApplied = Boolean(reconciliationReport?.currentLedgerVerified);
+
     const evidence: RestoreAssuranceEvidence = {
       artifactIntegrityVerified: verifiedSameManifest,
       ...(run?.lastVerifiedAt ? { artifactIntegrityVerifiedAt: run.lastVerifiedAt } : {}),
@@ -465,15 +680,73 @@ export async function restoreBackupToIsolatedTarget(
       isolatedRestoreVerifiedAt: nowIso,
       isolatedRestoreManifestSha256: manifestSha256,
       isolatedRestoreRunId: restoreRunId,
-      reconciliationApplied: restoreReconciled,
+      securityLockdownApplied,
+      reconciliationApplied,
       ...(reconciliationReport?.currentLedgerId
         ? { reconciliationLedgerId: reconciliationReport.currentLedgerId }
         : {}),
-      applicationRecoveryVerified: false,
-      productionReopeningAuthorized: productionActivationAllowed,
+      ...(reconciledApprovedOwners ? { reconciledApprovedOwners } : {}),
+      applicationRecoveryVerified,
+      ...(applicationRecoveryVerifiedAt ? { applicationRecoveryVerifiedAt } : {}),
+      ...(applicationRecoveryEvidenceId ? { applicationRecoveryEvidenceId } : {}),
+      productionReopeningAuthorized,
+      ...(reopeningAuthorizationId ? { reopeningAuthorizationId } : {}),
+      ...(reopeningAuthorizedAt ? { reopeningAuthorizedAt } : {}),
     };
 
+    const assuranceLevel: AssuranceLevel =
+      restoreReconciled &&
+      verifiedSameManifest &&
+      evidence.isolatedRestoreVerified &&
+      evidence.securityLockdownApplied &&
+      evidence.reconciliationApplied &&
+      evidence.applicationRecoveryVerified
+        ? 'fully_recoverable'
+        : 'restore_tested';
+
     const elapsedMs = Date.now() - startedMs;
+
+    if (run) {
+      run.lastRestoreTestedAt = nowIso;
+      run.restoreTestedManifestSha256 = manifestSha256;
+      run.restoreRunId = restoreRunId;
+      run.restoreReconciled = restoreReconciled;
+      run.restoreProductionActivationAllowed = productionActivationAllowed;
+      run.productionReopeningAuthorized = productionReopeningAuthorized;
+      run.evidence = evidence;
+      // Forensic, lockdown-only, or unverified-application restores MUST NEVER receive fully_recoverable
+      run.assuranceLevel = assuranceLevel;
+      run.updatedAt = nowIso;
+      upsertRunRecord(state, { ...run });
+    }
+    emitSanitizedAlert({
+      stateDir: config.stateDir,
+      state,
+      severity: 'info',
+      eventType: 'BACKUP_RESTORE_DRILL_PASSED',
+      backupId,
+      message: `Isolated restore completed for ${backupId} (reconciled=${restoreReconciled}, ledgerApplied=${reconciliationApplied}, appVerified=${applicationRecoveryVerified}, reopeningAuthorized=${productionReopeningAuthorized}, assurance=${assuranceLevel}, reason=${activationBlockedReason ?? 'approved'}).`,
+      metadata: {
+        elapsedMs,
+        restoreReconciled,
+        securityLockdownApplied,
+        reconciliationApplied,
+        applicationRecoveryVerified,
+        productionActivationAllowed,
+        productionReopeningAuthorized,
+        restoredPublicCmsFiles,
+        restoredPrivateFiles,
+        isolatedWithdrawnFiles,
+      },
+    });
+    // Persist full operational & anti-replay state BEFORE writing final verification receipt
+    saveOperationalState(config.stateDir, state, lock);
+
+    // Remove in-progress marker & emit final verification receipt AFTER durable state commit
+    if (lstatIfExists(inProgressMarkerPath)) {
+      fs.unlinkSync(inProgressMarkerPath);
+    }
+
     const verificationReceiptPath = path.join(safeTargetDir, 'restore-verification.json');
     const receipt = {
       backupId,
@@ -482,11 +755,15 @@ export async function restoreBackupToIsolatedTarget(
       manifestSha256,
       restoredAtUtc: nowIso,
       elapsedMs,
+      antiReplayAuthorityScope: 'single_host_local',
+      antiReplayLimitation: SINGLE_HOST_ANTI_REPLAY_LIMITATION,
       schemaFingerprintMatch,
       tableCountMatch,
       preReconcileDigestsMatch,
       dataRestoredIsolated: true,
+      assuranceLevel,
       productionActivationAllowed,
+      productionReopeningAuthorized,
       activationBlockedReason,
       restoredPublicCmsFiles,
       restoredPrivateFiles,
@@ -496,49 +773,17 @@ export async function restoreBackupToIsolatedTarget(
     };
     writeFileExclusiveOrAtomic(verificationReceiptPath, JSON.stringify(receipt, null, 2), 0o600);
 
-    if (run) {
-      run.lastRestoreTestedAt = nowIso;
-      run.restoreTestedManifestSha256 = manifestSha256;
-      run.restoreRunId = restoreRunId;
-      run.restoreReconciled = restoreReconciled;
-      run.restoreProductionActivationAllowed = productionActivationAllowed;
-      run.evidence = evidence;
-      // Forensic bypass (--no-reconcile) MUST NEVER elevate assurance to fully_recoverable
-      run.assuranceLevel =
-        restoreReconciled && verifiedSameManifest && evidence.reconciliationApplied
-          ? 'fully_recoverable'
-          : 'restore_tested';
-      run.updatedAt = nowIso;
-      upsertRunRecord(state, { ...run });
-    }
-    recordMonthlyRequests(state, requestsUsed, nowIso, config.mode);
-    emitSanitizedAlert({
-      stateDir: config.stateDir,
-      state,
-      severity: 'info',
-      eventType: 'BACKUP_RESTORE_DRILL_PASSED',
-      backupId,
-      message: `Isolated restore completed for ${backupId} (reconciled=${restoreReconciled}, activationAllowed=${productionActivationAllowed}, reason=${activationBlockedReason ?? 'approved'}).`,
-      metadata: {
-        elapsedMs,
-        restoreReconciled,
-        restoredPublicCmsFiles,
-        restoredPrivateFiles,
-        isolatedWithdrawnFiles,
-        productionActivationAllowed,
-      },
-    });
-    saveOperationalState(config.stateDir, state, lock);
-
     logger.info('BACKUP_RESTORE_COMPLETED', {
       backupId,
       restoreRunId,
       restoreReconciled,
+      assuranceLevel,
       elapsedMs,
       restoredPublicCmsFiles,
       restoredPrivateFiles,
       isolatedWithdrawnFiles,
       productionActivationAllowed,
+      productionReopeningAuthorized,
     });
 
     return {
@@ -556,6 +801,8 @@ export async function restoreBackupToIsolatedTarget(
       preReconcileDigestsMatch,
       dataRestoredIsolated: true,
       productionActivationAllowed,
+      productionReopeningAuthorized,
+      assuranceLevel,
       activationBlockedReason,
       reconciliationReport,
       evidence,
@@ -563,6 +810,7 @@ export async function restoreBackupToIsolatedTarget(
       elapsedMs,
     };
   } finally {
+    detachAccounting?.();
     if (stagingDir) {
       try {
         zeroAndRemoveDir(stagingDir);
@@ -570,6 +818,224 @@ export async function restoreBackupToIsolatedTarget(
         // Ignore cleanup errors
       }
     }
+    if (ownedLock) {
+      ownedLock.release();
+    }
+  }
+}
+
+export function recordApplicationRecoveryVerification(params: {
+  config: BackupConfig;
+  authorizationAuthority: AuthorizationAuthority;
+  backupId: string;
+  restoreRunId: string;
+  targetEnvironment: RuntimeEnvironment;
+  signedApplicationRecoveryEvidence: SignedApplicationRecoveryEvidence;
+  expectedApplicationIdentity?: string;
+  nowUtc?: string;
+  activeLock?: AcquiredLock;
+}): {
+  backupId: string;
+  restoreRunId: string;
+  assuranceLevel: AssuranceLevel;
+  evidence: RestoreAssuranceEvidence;
+} {
+  const { config, backupId, restoreRunId, targetEnvironment } = params;
+  const nowUtc = params.nowUtc ?? new Date().toISOString();
+  const ownedLock = params.activeLock
+    ? null
+    : acquireExclusiveLock({
+        stateDir: config.stateDir,
+        runId: `verify-app-${backupId}-${crypto.randomUUID().slice(0, 8)}`,
+        operation: 'restore',
+      });
+  const lock = params.activeLock ?? ownedLock!;
+
+  try {
+    const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
+    const run = state.runs.find((r) => r.backupId === backupId);
+    if (!run || !run.evidence || !run.evidence.isolatedRestoreVerified || !run.restoreTestedManifestSha256) {
+      throw new BackupRestoreError(
+        'RESTORE_EVIDENCE_MISSING',
+        `Backup "${backupId}" has no recorded isolated restore evidence to attach application verification to.`
+      );
+    }
+    if (run.restoreRunId !== restoreRunId) {
+      throw new BackupRestoreError(
+        'APP_RECOVERY_RESTORE_RUN_MISMATCH',
+        `Restore run mismatch: latest isolated restore is "${run.restoreRunId ?? 'none'}", got "${restoreRunId}".`
+      );
+    }
+
+    const verifiedAppEv = verifyApplicationRecoveryEvidence(
+      params.signedApplicationRecoveryEvidence,
+      (kId, env) =>
+        params.authorizationAuthority.verifyAuthorityKey(kId, env, 'application_recovery_evidence'),
+      {
+        expectedBackupId: backupId,
+        expectedManifestSha256: run.restoreTestedManifestSha256,
+        expectedRestoreRunId: restoreRunId,
+        expectedTargetEnvironment: targetEnvironment,
+        ...(params.expectedApplicationIdentity
+          ? { expectedApplicationIdentity: params.expectedApplicationIdentity }
+          : {}),
+        nowUtc,
+      }
+    );
+
+    const nextEvidence: RestoreAssuranceEvidence = {
+      ...run.evidence,
+      applicationRecoveryVerified: true,
+      applicationRecoveryVerifiedAt: verifiedAppEv.verifiedAtUtc,
+      applicationRecoveryEvidenceId: verifiedAppEv.evidenceId,
+    };
+
+    const canBeFullyRecoverable =
+      run.state === 'verified' &&
+      run.restoreReconciled === true &&
+      run.verifiedManifestSha256 === run.restoreTestedManifestSha256 &&
+      nextEvidence.artifactIntegrityVerified &&
+      nextEvidence.isolatedRestoreVerified &&
+      nextEvidence.securityLockdownApplied &&
+      nextEvidence.reconciliationApplied &&
+      nextEvidence.applicationRecoveryVerified;
+
+    run.evidence = nextEvidence;
+    run.assuranceLevel = canBeFullyRecoverable ? 'fully_recoverable' : 'restore_tested';
+    run.updatedAt = nowUtc;
+    upsertRunRecord(state, { ...run });
+    emitSanitizedAlert({
+      stateDir: config.stateDir,
+      state,
+      severity: 'info',
+      eventType: 'BACKUP_RESTORE_DRILL_PASSED',
+      backupId,
+      message: `Application recovery verified for ${backupId} (restoreRunId=${restoreRunId}, evidenceId=${verifiedAppEv.evidenceId}, assurance=${run.assuranceLevel}).`,
+    });
+    saveOperationalState(config.stateDir, state, lock);
+
+    return {
+      backupId,
+      restoreRunId,
+      assuranceLevel: run.assuranceLevel,
+      evidence: nextEvidence,
+    };
+  } finally {
+    if (ownedLock) {
+      ownedLock.release();
+    }
+  }
+}
+
+export function authorizeProductionReopening(params: {
+  config: BackupConfig;
+  authorizationAuthority: AuthorizationAuthority;
+  backupId: string;
+  restoreRunId: string;
+  targetEnvironment: RuntimeEnvironment;
+  signedReopeningAuthorization: SignedReopeningAuthorization;
+  approvedOwnersOverride?: Array<{ id: string; email: string }>;
+  nowUtc?: string;
+  activeLock?: AcquiredLock;
+}): {
+  backupId: string;
+  restoreRunId: string;
+  productionReopeningAuthorized: boolean;
+  reopeningAuthorizationId: string;
+  assuranceLevel: AssuranceLevel;
+  evidence: RestoreAssuranceEvidence;
+} {
+  const { config, backupId, restoreRunId, targetEnvironment } = params;
+  const nowUtc = params.nowUtc ?? new Date().toISOString();
+  const ownedLock = params.activeLock
+    ? null
+    : acquireExclusiveLock({
+        stateDir: config.stateDir,
+        runId: `reopen-${backupId}-${crypto.randomUUID().slice(0, 8)}`,
+        operation: 'restore',
+      });
+  const lock = params.activeLock ?? ownedLock!;
+
+  try {
+    const state = loadOperationalState(config.stateDir, { failOnCorrupt: true });
+    const run = state.runs.find((r) => r.backupId === backupId);
+    if (!run || !run.evidence || !run.restoreTestedManifestSha256) {
+      throw new BackupRestoreError(
+        'RESTORE_EVIDENCE_MISSING',
+        `Backup "${backupId}" has no recorded restore evidence.`
+      );
+    }
+    if (run.restoreRunId !== restoreRunId) {
+      throw new BackupRestoreError(
+        'REOPENING_RESTORE_RUN_MISMATCH',
+        `Restore run mismatch: recorded restoreRunId is "${run.restoreRunId ?? 'none'}", got "${restoreRunId}".`
+      );
+    }
+    if (
+      !run.restoreReconciled ||
+      !run.evidence.reconciliationApplied ||
+      !run.evidence.reconciliationLedgerId ||
+      !run.restoreProductionActivationAllowed
+    ) {
+      throw new BackupRestoreError(
+        'REOPENING_BLOCKED_WITHOUT_RECONCILIATION',
+        'Production reopening requires prior reconciled restore with approved active Owner reauthorization.'
+      );
+    }
+    if (!run.evidence.applicationRecoveryVerified || !run.evidence.applicationRecoveryEvidenceId) {
+      throw new BackupRestoreError(
+        'REOPENING_BLOCKED_WITHOUT_APP_RECOVERY',
+        'Production reopening requires verified application recovery evidence before authorization.'
+      );
+    }
+
+    const approvedOwners =
+      params.approvedOwnersOverride ?? run.evidence.reconciledApprovedOwners ?? [];
+    const verifiedReopen = verifyReopeningAuthorization(
+      params.signedReopeningAuthorization,
+      (kId, env) =>
+        params.authorizationAuthority.verifyAuthorityKey(kId, env, 'reopening_authorization'),
+      {
+        expectedBackupId: backupId,
+        expectedManifestSha256: run.restoreTestedManifestSha256,
+        expectedRestoreRunId: restoreRunId,
+        expectedApplicationRecoveryEvidenceId: run.evidence.applicationRecoveryEvidenceId,
+        expectedReconciliationLedgerId: run.evidence.reconciliationLedgerId,
+        expectedTargetEnvironment: targetEnvironment,
+        approvedOwners,
+        nowUtc,
+      }
+    );
+
+    const nextEvidence: RestoreAssuranceEvidence = {
+      ...run.evidence,
+      productionReopeningAuthorized: true,
+      reopeningAuthorizationId: verifiedReopen.authorizationId,
+      reopeningAuthorizedAt: nowUtc,
+    };
+    run.evidence = nextEvidence;
+    run.productionReopeningAuthorized = true;
+    run.updatedAt = nowUtc;
+    upsertRunRecord(state, { ...run });
+    emitSanitizedAlert({
+      stateDir: config.stateDir,
+      state,
+      severity: 'info',
+      eventType: 'BACKUP_RESTORE_DRILL_PASSED',
+      backupId,
+      message: `Separate production reopening authorization accepted for ${backupId} (authorizationId=${verifiedReopen.authorizationId}, restoreRunId=${restoreRunId}).`,
+    });
+    saveOperationalState(config.stateDir, state, lock);
+
+    return {
+      backupId,
+      restoreRunId,
+      productionReopeningAuthorized: true,
+      reopeningAuthorizationId: verifiedReopen.authorizationId,
+      assuranceLevel: run.assuranceLevel,
+      evidence: nextEvidence,
+    };
+  } finally {
     if (ownedLock) {
       ownedLock.release();
     }

@@ -32,18 +32,27 @@ npx wrangler secret put ADMIN_OWNER_EMAILS --env staging
 npx wrangler secret put ADMIN_EDITOR_EMAILS --env staging
 ```
 
-## 3. Release Validator Gate & Worker Deploy (Staging)
+## 3. Guarded Release Entry Point & Worker Deploy (Staging)
 
 ```bash
-# Validate staging release config + explicit Owner approval gate BEFORE deploying
-node scripts/validate-production-release.mjs \
+# 1. Validate staging release config, Wrangler D1/R2 bindings, account ID & Owner approval (dry-run first)
+node scripts/guarded-deploy.mjs \
   --target staging \
+  --service api \
   --env-file workers/suvra-api/.dev.vars.staging \
-  --check-deploy-refusal
+  --wrangler-config workers/suvra-api/wrangler.jsonc \
+  --dry-run
 
-# Deploy API Worker to staging
-bun x --cwd workers/suvra-api wrangler deploy --env staging
+# 2. Execute guarded API Worker deployment to staging only after dry-run passes and Owner approves B10-B
+CONFIRM_EXPLICIT_REMOTE_DEPLOY=true node scripts/guarded-deploy.mjs \
+  --target staging \
+  --service api \
+  --env-file workers/suvra-api/.dev.vars.staging \
+  --wrangler-config workers/suvra-api/wrangler.jsonc \
+  --execute-remote
 ```
+
+> **Governance & Boundary Note**: Repository-level wrappers (`scripts/guarded-deploy.mjs`, `package.json` scripts) enforce pre-deploy config/binding parity and abort with zero executor calls on failure, **but cannot prevent an externally privileged operator who possesses raw Cloudflare API tokens from directly invoking `wrangler deploy`**. Scoped Cloudflare API tokens, protected CI environments, and documented Owner gate approvals remain mandatory compensating controls.
 
 ## 4. Deploy Public Preview & Access-Protected Staging Admin
 

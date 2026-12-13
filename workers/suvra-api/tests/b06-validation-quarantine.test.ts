@@ -110,7 +110,7 @@ describe('B06 Upload Validation, Magic-Byte Sniffing, Quarantine & Screening Sec
       };
     };
 
-    const invalidBinaries: Array<{ bytes: Uint8Array; expectedStatus: number; label: string }> = [
+    const invalidBinaries: Array<{ bytes: Uint8Array<ArrayBuffer>; expectedStatus: number; label: string }> = [
       {
         label: 'svg-spoofed-as-png',
         bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),

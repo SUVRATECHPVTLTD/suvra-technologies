@@ -6,7 +6,9 @@ import type {
   RuntimeEnvironment,
   SecurityReconciliationLedger,
   SignedSecurityReconciliationLedger,
+  SignedTrustedCurrentAdminRoster,
   TrustedAdminRosterEntry,
+  TrustedCurrentAdminRosterDocument,
 } from './types';
 
 export const MAX_RECONCILIATION_LIST_ITEMS = 500;
@@ -80,17 +82,138 @@ function parseUtcTimestampMs(value: unknown, fieldName: string): number {
   if (typeof value !== 'string' || !value.endsWith('Z') || CONTROL_CHARS_REGEX.test(value)) {
     throw new SecurityReconciliationError(
       'INVALID_LEDGER_TIMESTAMP',
-      `Ledger timestamp "${fieldName}" must be an ISO-8601 UTC string ending in "Z".`
+      `Timestamp "${fieldName}" must be an ISO-8601 UTC string ending in "Z".`
     );
   }
   const ms = Date.parse(value);
   if (!Number.isFinite(ms)) {
     throw new SecurityReconciliationError(
       'INVALID_LEDGER_TIMESTAMP',
-      `Ledger timestamp "${fieldName}" is not a valid date.`
+      `Timestamp "${fieldName}" is not a valid date.`
     );
   }
   return ms;
+}
+
+function signCanonicalAuthorizationPayload(
+  canonicalPayload: string,
+  authKey: ResolvedAuthorizationKey,
+  expectedTargetEnvironment: RuntimeEnvironment,
+  envMismatchErrorCode: string
+): { signatureHex: string; macHex?: string } {
+  if (authKey.purpose !== 'reconciliation_authorization') {
+    throw new SecurityReconciliationError(
+      'INVALID_AUTHORIZATION_KEY',
+      'Signing requires a dedicated reconciliation_authorization key.'
+    );
+  }
+  if (authKey.status === 'revoked' || authKey.status !== 'active') {
+    throw new SecurityReconciliationError(
+      'AUTHORIZATION_KEY_UNUSABLE',
+      `Authorization key "${authKey.authorizationKeyId}" status "${authKey.status}" cannot sign.`
+    );
+  }
+  if (!authKey.canSign) {
+    throw new SecurityReconciliationError(
+      'SIGNING_CAPABILITY_UNAVAILABLE',
+      `Authorization key "${authKey.authorizationKeyId}" is verification-only and cannot sign.`
+    );
+  }
+  if (authKey.environment !== expectedTargetEnvironment) {
+    throw new SecurityReconciliationError(
+      envMismatchErrorCode,
+      `Authorization key "${authKey.authorizationKeyId}" (${authKey.environment}) does not match targetEnvironment (${expectedTargetEnvironment}).`
+    );
+  }
+
+  if (authKey.algorithm === 'ed25519') {
+    if (!authKey.privateKeyPem) {
+      throw new SecurityReconciliationError(
+        'SIGNING_CAPABILITY_UNAVAILABLE',
+        `Ed25519 private key missing for "${authKey.authorizationKeyId}".`
+      );
+    }
+    const sig = crypto.sign(null, Buffer.from(canonicalPayload, 'utf8'), authKey.privateKeyPem).toString('hex');
+    return { signatureHex: sig };
+  }
+
+  if (!authKey.hmacKey) {
+    throw new SecurityReconciliationError(
+      'SIGNING_CAPABILITY_UNAVAILABLE',
+      `HMAC signing key missing for "${authKey.authorizationKeyId}".`
+    );
+  }
+  const mac = crypto
+    .createHmac('sha256', authKey.hmacKey)
+    .update(canonicalPayload, 'utf8')
+    .digest('hex');
+  return { signatureHex: mac, macHex: mac };
+}
+
+function verifyCanonicalAuthorizationSignature(params: {
+  canonicalPayload: string;
+  auth: {
+    algorithm: string;
+    authorizationKeyId: string;
+    signerPurpose: string;
+    environment: string;
+    macHex?: string;
+    signatureHex?: string;
+  };
+  authKey: ResolvedAuthorizationKey;
+  tamperErrorCode: string;
+  invalidAuthCode: string;
+}): void {
+  const { canonicalPayload, auth, authKey, tamperErrorCode, invalidAuthCode } = params;
+  if (auth.algorithm !== authKey.algorithm) {
+    throw new SecurityReconciliationError(
+      invalidAuthCode,
+      `Authorization algorithm mismatch: document declares "${auth.algorithm}", authority key uses "${authKey.algorithm}".`
+    );
+  }
+
+  if (authKey.algorithm === 'ed25519') {
+    const sigHex = auth.signatureHex;
+    if (typeof sigHex !== 'string' || !/^[a-f0-9]{128}$/.test(sigHex) || !authKey.publicKeyPem) {
+      throw new SecurityReconciliationError(
+        invalidAuthCode,
+        'Missing or malformed Ed25519 signature.'
+      );
+    }
+    const verified = crypto.verify(
+      null,
+      Buffer.from(canonicalPayload, 'utf8'),
+      authKey.publicKeyPem,
+      Buffer.from(sigHex, 'hex')
+    );
+    if (!verified) {
+      throw new SecurityReconciliationError(
+        tamperErrorCode,
+        'Ed25519 authorization signature verification failed.'
+      );
+    }
+    return;
+  }
+
+  const sigHex = auth.signatureHex ?? auth.macHex;
+  if (typeof sigHex !== 'string' || !/^[a-f0-9]{64}$/.test(sigHex) || !authKey.hmacKey) {
+    throw new SecurityReconciliationError(
+      invalidAuthCode,
+      'Missing or malformed HMAC-SHA256 signature.'
+    );
+  }
+  const expectedHex = crypto
+    .createHmac('sha256', authKey.hmacKey)
+    .update(canonicalPayload, 'utf8')
+    .digest('hex');
+  const actualBuf = Buffer.from(sigHex, 'hex');
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+    throw new SecurityReconciliationError(
+      tamperErrorCode,
+      'HMAC-SHA256 authorization verification failed.'
+    );
+  }
 }
 
 export function validateLedgerSchema(ledger: SecurityReconciliationLedger): void {
@@ -193,44 +316,124 @@ export function validateLedgerSchema(ledger: SecurityReconciliationLedger): void
   }
 }
 
+export function validateTrustedCurrentRosterSchema(roster: TrustedCurrentAdminRosterDocument): void {
+  if (!roster || typeof roster !== 'object' || Array.isArray(roster)) {
+    throw new SecurityReconciliationError(
+      'UNAUTHENTICATED_CURRENT_ROSTER_REJECTED',
+      'Trusted current admin roster document is invalid or unauthenticated.'
+    );
+  }
+  if (roster.rosterFormatVersion !== '1.0.0') {
+    throw new SecurityReconciliationError(
+      'INVALID_ROSTER_SCHEMA',
+      `Unsupported rosterFormatVersion "${String((roster as { rosterFormatVersion?: unknown }).rosterFormatVersion)}".`
+    );
+  }
+  if (
+    typeof roster.rosterId !== 'string' ||
+    !SAFE_ID_REGEX.test(roster.rosterId) ||
+    roster.rosterId.length < 3 ||
+    typeof roster.rosterRevision !== 'number' ||
+    !Number.isInteger(roster.rosterRevision) ||
+    roster.rosterRevision < 1
+  ) {
+    throw new SecurityReconciliationError(
+      'INVALID_ROSTER_SCHEMA',
+      'Trusted current roster requires valid rosterId and integer rosterRevision >= 1.'
+    );
+  }
+  if (!VALID_ENVIRONMENTS.has(roster.targetEnvironment)) {
+    throw new SecurityReconciliationError(
+      'INVALID_ROSTER_ENVIRONMENT',
+      'Trusted current roster targetEnvironment must be local, staging, or production.'
+    );
+  }
+  parseUtcTimestampMs(roster.issuedAtUtc, 'roster.issuedAtUtc');
+  parseUtcTimestampMs(roster.expiresAtUtc, 'roster.expiresAtUtc');
+
+  if (!Array.isArray(roster.admins)) {
+    throw new SecurityReconciliationError(
+      'INVALID_ROSTER_SCHEMA',
+      'Trusted current roster admins must be an array.'
+    );
+  }
+  if (roster.admins.length > MAX_RECONCILIATION_LIST_ITEMS) {
+    throw new SecurityReconciliationError(
+      'ROSTER_SIZE_LIMIT_EXCEEDED',
+      `Trusted current roster exceeds bounded maximum (${MAX_RECONCILIATION_LIST_ITEMS}).`
+    );
+  }
+  for (let i = 0; i < roster.admins.length; i += 1) {
+    const entry = roster.admins[i];
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      typeof entry.id !== 'string' ||
+      !SAFE_ID_REGEX.test(entry.id) ||
+      typeof entry.email !== 'string' ||
+      !SAFE_EMAIL_REGEX.test(entry.email.trim()) ||
+      CONTROL_CHARS_REGEX.test(entry.email) ||
+      (entry.role !== 'owner' && entry.role !== 'editor') ||
+      typeof entry.isActive !== 'boolean' ||
+      typeof entry.revoked !== 'boolean' ||
+      !VALID_ENVIRONMENTS.has(entry.environment) ||
+      typeof entry.explicitRecoveryAuthorized !== 'boolean'
+    ) {
+      throw new SecurityReconciliationError(
+        'INVALID_ROSTER_ENTRY',
+        `Trusted current roster entry[${i}] failed schema validation (requires id, email, role, isActive, revoked, environment, explicitRecoveryAuthorized).`
+      );
+    }
+  }
+}
+
 export function signSecurityReconciliationLedger(
   ledger: SecurityReconciliationLedger,
   authKey: ResolvedAuthorizationKey
 ): SignedSecurityReconciliationLedger {
   validateLedgerSchema(ledger);
-  if (authKey.purpose !== 'reconciliation_authorization') {
-    throw new SecurityReconciliationError(
-      'INVALID_AUTHORIZATION_KEY',
-      'Ledger signing requires a dedicated reconciliation_authorization key.'
-    );
-  }
-  if (authKey.status === 'revoked' || authKey.status !== 'active') {
-    throw new SecurityReconciliationError(
-      'AUTHORIZATION_KEY_UNUSABLE',
-      `Authorization key "${authKey.authorizationKeyId}" status "${authKey.status}" cannot sign ledgers.`
-    );
-  }
-  if (authKey.environment !== ledger.targetEnvironment) {
-    throw new SecurityReconciliationError(
-      'LEDGER_AUTH_ENVIRONMENT_MISMATCH',
-      `Authorization key "${authKey.authorizationKeyId}" (${authKey.environment}) does not match ledger targetEnvironment (${ledger.targetEnvironment}).`
-    );
-  }
-
   const canonical = `suvra-b10-reconciliation-ledger-v2|${JSON.stringify(stableSortJson(ledger))}`;
-  const macHex = crypto
-    .createHmac('sha256', authKey.hmacKey)
-    .update(canonical, 'utf8')
-    .digest('hex');
+  const sig = signCanonicalAuthorizationPayload(
+    canonical,
+    authKey,
+    ledger.targetEnvironment,
+    'LEDGER_AUTH_ENVIRONMENT_MISMATCH'
+  );
 
   return {
     ledger,
     auth: {
-      algorithm: 'hmac-sha256',
+      algorithm: authKey.algorithm,
       authorizationKeyId: authKey.authorizationKeyId,
       signerPurpose: 'reconciliation_authorization',
       environment: authKey.environment,
-      macHex,
+      signatureHex: sig.signatureHex,
+      ...(sig.macHex ? { macHex: sig.macHex } : {}),
+    },
+  };
+}
+
+export function signTrustedCurrentAdminRoster(
+  roster: TrustedCurrentAdminRosterDocument,
+  authKey: ResolvedAuthorizationKey
+): SignedTrustedCurrentAdminRoster {
+  validateTrustedCurrentRosterSchema(roster);
+  const canonical = `suvra-b10-trusted-current-roster-v1|${JSON.stringify(stableSortJson(roster))}`;
+  const sig = signCanonicalAuthorizationPayload(
+    canonical,
+    authKey,
+    roster.targetEnvironment,
+    'ROSTER_AUTH_ENVIRONMENT_MISMATCH'
+  );
+
+  return {
+    roster,
+    auth: {
+      algorithm: authKey.algorithm,
+      authorizationKeyId: authKey.authorizationKeyId,
+      signerPurpose: 'reconciliation_authorization',
+      environment: authKey.environment,
+      signatureHex: sig.signatureHex,
     },
   };
 }
@@ -262,12 +465,11 @@ export function verifySecurityReconciliationLedger(
   validateLedgerSchema(l);
 
   if (
-    doc.auth.algorithm !== 'hmac-sha256' ||
+    (doc.auth.algorithm !== 'ed25519' && doc.auth.algorithm !== 'hmac-sha256') ||
     doc.auth.signerPurpose !== 'reconciliation_authorization' ||
     typeof doc.auth.authorizationKeyId !== 'string' ||
     !SAFE_ID_REGEX.test(doc.auth.authorizationKeyId) ||
-    !VALID_ENVIRONMENTS.has(doc.auth.environment) ||
-    !/^[a-f0-9]{64}$/.test(doc.auth.macHex)
+    !VALID_ENVIRONMENTS.has(doc.auth.environment)
   ) {
     throw new SecurityReconciliationError(
       'INVALID_LEDGER_AUTH',
@@ -275,7 +477,6 @@ export function verifySecurityReconciliationLedger(
     );
   }
 
-  // Freshness & bounded validity window checks
   const issuedMs = parseUtcTimestampMs(l.issuedAtUtc, 'issuedAtUtc');
   const expiresMs = parseUtcTimestampMs(l.expiresAtUtc, 'expiresAtUtc');
   const nowMs = parseUtcTimestampMs(options.nowUtc ?? new Date().toISOString(), 'nowUtc');
@@ -307,7 +508,6 @@ export function verifySecurityReconciliationLedger(
     );
   }
 
-  // Environment & manifest identity binding checks
   if (
     options.expectedSourceEnvironment &&
     l.sourceEnvironment !== options.expectedSourceEnvironment
@@ -342,13 +542,11 @@ export function verifySecurityReconciliationLedger(
     );
   }
 
-  // Verify dedicated reconciliation authorization signing key BEFORE anti-rollback state checks?
-  // Either order rejects invalid ledgers; checking signature first authenticates authority.
   const authKey = resolveAuthKey(doc.auth.authorizationKeyId, options.expectedTargetEnvironment);
   if (authKey.purpose !== 'reconciliation_authorization') {
     throw new SecurityReconciliationError(
       'INVALID_AUTHORIZATION_KEY',
-      `Key "${doc.auth.authorizationKeyId}" is not authorized to sign recovery ledgers.`
+      `Key "${doc.auth.authorizationKeyId}" is not authorized to verify recovery ledgers.`
     );
   }
   if (authKey.status === 'revoked') {
@@ -359,21 +557,14 @@ export function verifySecurityReconciliationLedger(
   }
 
   const canonical = `suvra-b10-reconciliation-ledger-v2|${JSON.stringify(stableSortJson(l))}`;
-  const expectedHex = crypto
-    .createHmac('sha256', authKey.hmacKey)
-    .update(canonical, 'utf8')
-    .digest('hex');
+  verifyCanonicalAuthorizationSignature({
+    canonicalPayload: canonical,
+    auth: doc.auth,
+    authKey,
+    tamperErrorCode: 'LEDGER_TAMPER_DETECTED',
+    invalidAuthCode: 'INVALID_LEDGER_AUTH',
+  });
 
-  const actualBuf = Buffer.from(doc.auth.macHex, 'hex');
-  const expectedBuf = Buffer.from(expectedHex, 'hex');
-  if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
-    throw new SecurityReconciliationError(
-      'LEDGER_TAMPER_DETECTED',
-      'Security reconciliation ledger HMAC-SHA256 verification failed.'
-    );
-  }
-
-  // Anti-rollback & replay rejection
   if (options.antiRollbackState) {
     const consumed = options.antiRollbackState.consumedProductionLedgerIds[l.ledgerId];
     if (consumed) {
@@ -395,12 +586,129 @@ export function verifySecurityReconciliationLedger(
   return l;
 }
 
+export function verifyTrustedCurrentAdminRoster(
+  doc: SignedTrustedCurrentAdminRoster,
+  resolveAuthKey: (authorizationKeyId: string, expectedEnv: RuntimeEnvironment) => ResolvedAuthorizationKey,
+  options: {
+    expectedTargetEnvironment: RuntimeEnvironment;
+    nowUtc?: string;
+    maxTtlMs?: number;
+    maxClockSkewMs?: number;
+    antiRollbackState?: ReconciliationAntiRollbackState;
+  }
+): TrustedCurrentAdminRosterDocument {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc) || !doc.roster || !doc.auth) {
+    throw new SecurityReconciliationError(
+      'UNAUTHENTICATED_CURRENT_ROSTER_REJECTED',
+      'Current admin roster must be cryptographically signed with trusted authorization authority.'
+    );
+  }
+  const r = doc.roster;
+  validateTrustedCurrentRosterSchema(r);
+
+  if (
+    (doc.auth.algorithm !== 'ed25519' && doc.auth.algorithm !== 'hmac-sha256') ||
+    doc.auth.signerPurpose !== 'reconciliation_authorization' ||
+    typeof doc.auth.authorizationKeyId !== 'string' ||
+    !SAFE_ID_REGEX.test(doc.auth.authorizationKeyId) ||
+    !VALID_ENVIRONMENTS.has(doc.auth.environment)
+  ) {
+    throw new SecurityReconciliationError(
+      'UNAUTHENTICATED_CURRENT_ROSTER_REJECTED',
+      'Signed current admin roster authorization metadata is invalid.'
+    );
+  }
+
+  const issuedMs = parseUtcTimestampMs(r.issuedAtUtc, 'roster.issuedAtUtc');
+  const expiresMs = parseUtcTimestampMs(r.expiresAtUtc, 'roster.expiresAtUtc');
+  const nowMs = parseUtcTimestampMs(options.nowUtc ?? new Date().toISOString(), 'nowUtc');
+  const maxTtlMs = options.maxTtlMs ?? DEFAULT_MAX_LEDGER_TTL_MS;
+  const maxClockSkewMs = options.maxClockSkewMs ?? DEFAULT_MAX_CLOCK_SKEW_MS;
+
+  if (expiresMs <= issuedMs) {
+    throw new SecurityReconciliationError(
+      'INVALID_ROSTER_VALIDITY_WINDOW',
+      'Current roster expiresAtUtc must be strictly after issuedAtUtc.'
+    );
+  }
+  if (expiresMs - issuedMs > maxTtlMs) {
+    throw new SecurityReconciliationError(
+      'ROSTER_VALIDITY_WINDOW_TOO_LONG',
+      `Current roster validity period (${expiresMs - issuedMs} ms) exceeds maximum (${maxTtlMs} ms).`
+    );
+  }
+  if (issuedMs > nowMs + maxClockSkewMs) {
+    throw new SecurityReconciliationError(
+      'ROSTER_FUTURE_DATED',
+      'Trusted current roster issuedAtUtc exceeds approved clock skew tolerance.'
+    );
+  }
+  if (nowMs > expiresMs) {
+    throw new SecurityReconciliationError(
+      'CURRENT_ROSTER_EXPIRED',
+      `Trusted current roster "${r.rosterId}" expired at ${r.expiresAtUtc}.`
+    );
+  }
+
+  if (r.targetEnvironment !== options.expectedTargetEnvironment) {
+    throw new SecurityReconciliationError(
+      'ROSTER_TARGET_ENVIRONMENT_MISMATCH',
+      `Current roster targetEnvironment "${r.targetEnvironment}" does not match "${options.expectedTargetEnvironment}".`
+    );
+  }
+  if (doc.auth.environment !== r.targetEnvironment) {
+    throw new SecurityReconciliationError(
+      'ROSTER_AUTH_ENVIRONMENT_MISMATCH',
+      `Current roster auth environment "${doc.auth.environment}" does not match targetEnvironment "${r.targetEnvironment}".`
+    );
+  }
+
+  const authKey = resolveAuthKey(doc.auth.authorizationKeyId, options.expectedTargetEnvironment);
+  if (authKey.purpose !== 'reconciliation_authorization') {
+    throw new SecurityReconciliationError(
+      'INVALID_AUTHORIZATION_KEY',
+      `Key "${doc.auth.authorizationKeyId}" is not authorized to verify current admin rosters.`
+    );
+  }
+  if (authKey.status === 'revoked') {
+    throw new SecurityReconciliationError(
+      'AUTH_KEY_REVOKED',
+      `Authorization key "${doc.auth.authorizationKeyId}" has been revoked.`
+    );
+  }
+
+  const canonical = `suvra-b10-trusted-current-roster-v1|${JSON.stringify(stableSortJson(r))}`;
+  verifyCanonicalAuthorizationSignature({
+    canonicalPayload: canonical,
+    auth: doc.auth,
+    authKey,
+    tamperErrorCode: 'ROSTER_TAMPER_DETECTED',
+    invalidAuthCode: 'UNAUTHENTICATED_CURRENT_ROSTER_REJECTED',
+  });
+
+  if (options.antiRollbackState?.highestAcceptedRosterRevisionByEnv) {
+    const prevRosterRev =
+      options.antiRollbackState.highestAcceptedRosterRevisionByEnv[options.expectedTargetEnvironment] ?? 0;
+    if (r.rosterRevision < prevRosterRev) {
+      throw new SecurityReconciliationError(
+        'ROSTER_ROLLBACK_DETECTED',
+        `Current roster revision ${r.rosterRevision} is older than previously accepted revision ${prevRosterRev} for ${options.expectedTargetEnvironment}.`
+      );
+    }
+  }
+
+  return r;
+}
+
 export interface PostRestoreReconciliationReport {
   reconciledAtUtc: string;
   dataRestoredIsolated: true;
   currentLedgerVerified: boolean;
+  currentRosterVerified: boolean;
   currentLedgerId?: string;
   ledgerRevision?: number;
+  currentRosterId?: string;
+  rosterRevision?: number;
   ledgerTargetEnvironment?: RuntimeEnvironment;
   productionActivationAllowed: boolean;
   activationBlockedReason: string | null;
@@ -426,6 +734,7 @@ export interface PostRestoreReconciliationReport {
 export function runPostRestoreSecurityReconciliation(params: {
   restoredSqlitePath: string;
   reconciliationLedger?: SignedSecurityReconciliationLedger;
+  signedCurrentAdminRoster?: SignedTrustedCurrentAdminRoster;
   resolveAuthKey?: (
     authorizationKeyId: string,
     expectedEnv: RuntimeEnvironment
@@ -435,6 +744,7 @@ export function runPostRestoreSecurityReconciliation(params: {
   expectedBackupId?: string;
   expectedManifestSha256?: string;
   antiRollbackState?: ReconciliationAntiRollbackState;
+  /** @deprecated Unauthenticated arrays are strictly rejected; kept only to detect & fail closed on legacy misuse. */
   trustedCurrentAdminRoster?: TrustedAdminRosterEntry[];
   productionReauth?: boolean;
   erasedEnquiryIds?: string[];
@@ -442,6 +752,13 @@ export function runPostRestoreSecurityReconciliation(params: {
 }): PostRestoreReconciliationReport {
   const nowUtc = params.nowUtc ?? new Date().toISOString();
   const targetEnv: RuntimeEnvironment = params.expectedTargetEnvironment ?? 'local';
+
+  if (params.trustedCurrentAdminRoster !== undefined) {
+    throw new SecurityReconciliationError(
+      'UNAUTHENTICATED_CURRENT_ROSTER_REJECTED',
+      'Unauthenticated trustedCurrentAdminRoster array rejected; production reauthorization requires a signed SignedTrustedCurrentAdminRoster.'
+    );
+  }
 
   let verifiedLedger: SecurityReconciliationLedger | undefined;
   if (params.reconciliationLedger !== undefined) {
@@ -473,7 +790,27 @@ export function runPostRestoreSecurityReconciliation(params: {
     );
   }
 
+  let verifiedRoster: TrustedCurrentAdminRosterDocument | undefined;
+  if (params.signedCurrentAdminRoster !== undefined) {
+    if (!params.resolveAuthKey) {
+      throw new SecurityReconciliationError(
+        'MISSING_AUTHORIZATION_RESOLVER',
+        'Dedicated reconciliation AuthorizationAuthority resolver is required to verify signedCurrentAdminRoster.'
+      );
+    }
+    verifiedRoster = verifyTrustedCurrentAdminRoster(
+      params.signedCurrentAdminRoster,
+      params.resolveAuthKey,
+      {
+        expectedTargetEnvironment: targetEnv,
+        ...(params.antiRollbackState ? { antiRollbackState: params.antiRollbackState } : {}),
+        nowUtc,
+      }
+    );
+  }
+
   const currentLedgerVerified = Boolean(verifiedLedger);
+  const currentRosterVerified = Boolean(verifiedRoster);
   const productionReauthRequested = params.productionReauth === true;
 
   const deactivatedAdminIds = new Set<string>(verifiedLedger?.deactivatedAdminIds ?? []);
@@ -486,8 +823,8 @@ export function runPostRestoreSecurityReconciliation(params: {
   const approvedOwnersById = new Map(
     (verifiedLedger?.approvedOwnerIdentities ?? []).map((o) => [o.id, o])
   );
-  const trustedRosterById = params.trustedCurrentAdminRoster
-    ? new Map(params.trustedCurrentAdminRoster.map((r) => [r.id, r]))
+  const trustedRosterById = verifiedRoster
+    ? new Map(verifiedRoster.admins.map((r) => [r.id, r]))
     : null;
   const revokedAuthIds = new Set<string>(verifiedLedger?.revokedClientAuthorizationIds ?? []);
 
@@ -496,11 +833,6 @@ export function runPostRestoreSecurityReconciliation(params: {
   try {
     db.exec('BEGIN IMMEDIATE;');
 
-    // 1. Historical admin_identities fail-closed quarantine & strict active Owner reauthorization:
-    // - Never promote historical editor -> owner
-    // - Never allow inactive or revoked owner
-    // - Deactivation always takes precedence over reauthorization
-    // - When trustedCurrentAdminRoster is provided, cross-check current role, active flag, revocation & environment
     const allAdmins = db
       .prepare('SELECT id, verified_email, role, is_active FROM admin_identities')
       .all() as Array<{ id: string; verified_email: string; role: string; is_active: number }>;
@@ -511,6 +843,10 @@ export function runPostRestoreSecurityReconciliation(params: {
     let explicitlyReauthorizedOwnersCount = 0;
     let deactivatedAdminsPreserved = 0;
     let rejectedReasonFromAdmins: string | null = null;
+
+    if (currentLedgerVerified && productionReauthRequested && !trustedRosterById) {
+      rejectedReasonFromAdmins = 'TRUSTED_CURRENT_ROSTER_REQUIRED';
+    }
 
     const disableAdminStmt = db.prepare(
       `UPDATE admin_identities SET is_active = 0, updated_at = ? WHERE id = ?`
@@ -540,29 +876,32 @@ export function runPostRestoreSecurityReconciliation(params: {
 
       let canRemainActiveOwner = false;
       if (currentLedgerVerified && productionReauthRequested && isListedForReauth && approvedOwnerRecord) {
-        if (admin.is_active !== 1) {
-          rejectedReasonFromAdmins ??= 'INACTIVE_OWNER_CANNOT_AUTHORIZE_RECOVERY';
-        } else if (admin.role !== 'owner') {
-          rejectedReasonFromAdmins ??= 'EDITOR_ONLY_RECOVERY_REJECTED';
-        } else if (approvedOwnerRecord.email.trim().toLowerCase() !== normalizedEmail) {
-          rejectedReasonFromAdmins ??= 'OWNER_IDENTITY_EMAIL_MISMATCH';
-        } else if (trustedRosterById) {
+        if (!trustedRosterById) {
+          rejectedReasonFromAdmins ??= 'TRUSTED_CURRENT_ROSTER_REQUIRED';
+        } else {
           const trusted = trustedRosterById.get(admin.id);
           if (!trusted) {
             rejectedReasonFromAdmins ??= 'OWNER_NOT_IN_TRUSTED_CURRENT_ROSTER';
           } else if (trusted.environment !== targetEnv) {
             rejectedReasonFromAdmins ??= 'OWNER_ROSTER_ENVIRONMENT_MISMATCH';
+          } else if (admin.role !== 'owner') {
+            rejectedReasonFromAdmins ??= 'EDITOR_ONLY_RECOVERY_REJECTED';
           } else if (trusted.role !== 'owner') {
             rejectedReasonFromAdmins ??= 'HISTORICAL_ROLE_MISMATCH';
           } else if (!trusted.isActive || trusted.revoked) {
             rejectedReasonFromAdmins ??= 'OWNER_REVOKED_OR_INACTIVE_IN_CURRENT_ROSTER';
-          } else if (trusted.email.trim().toLowerCase() !== normalizedEmail) {
+          } else if (admin.is_active !== 1) {
+            rejectedReasonFromAdmins ??= 'INACTIVE_OWNER_CANNOT_AUTHORIZE_RECOVERY';
+          } else if (trusted.explicitRecoveryAuthorized !== true) {
+            rejectedReasonFromAdmins ??= 'EXPLICIT_RECOVERY_AUTHORIZATION_REQUIRED';
+          } else if (
+            approvedOwnerRecord.email.trim().toLowerCase() !== normalizedEmail ||
+            trusted.email.trim().toLowerCase() !== normalizedEmail
+          ) {
             rejectedReasonFromAdmins ??= 'OWNER_IDENTITY_EMAIL_MISMATCH';
           } else {
             canRemainActiveOwner = true;
           }
-        } else {
-          canRemainActiveOwner = true;
         }
       } else if (
         currentLedgerVerified &&
@@ -583,24 +922,32 @@ export function runPostRestoreSecurityReconciliation(params: {
       }
     }
 
-    // Also catch cases where ledger listed IDs in explicitOwnerReauthorizedAdminIds or approvedOwnerIdentities not found or all editors
     if (
       currentLedgerVerified &&
       productionReauthRequested &&
       explicitlyReauthorizedOwnersCount === 0 &&
       rejectedReasonFromAdmins === null
     ) {
-      for (const reauthId of reauthorizedAdminIds) {
-        if (deactivatedAdminIds.has(reauthId)) continue;
-        const matched = allAdmins.find((a) => a.id === reauthId);
-        if (matched && matched.role !== 'owner') {
-          rejectedReasonFromAdmins = 'EDITOR_ONLY_RECOVERY_REJECTED';
-          break;
+      if (trustedRosterById) {
+        for (const entry of trustedRosterById.values()) {
+          if (entry.role !== 'owner') {
+            rejectedReasonFromAdmins = 'EDITOR_ONLY_RECOVERY_REJECTED';
+            break;
+          }
+        }
+      }
+      if (rejectedReasonFromAdmins === null) {
+        for (const reauthId of reauthorizedAdminIds) {
+          if (deactivatedAdminIds.has(reauthId)) continue;
+          const matched = allAdmins.find((a) => a.id === reauthId);
+          if (matched && matched.role !== 'owner') {
+            rejectedReasonFromAdmins = 'EDITOR_ONLY_RECOVERY_REJECTED';
+            break;
+          }
         }
       }
     }
 
-    // 2. Apply post-snapshot client authorization revocations & unpublish unauthorized case studies / AI knowledge entries
     let postSnapshotRevokedAuthorizationsApplied = 0;
     if (revokedAuthIds.size > 0) {
       const revokeCaStmt = db.prepare(
@@ -697,7 +1044,6 @@ export function runPostRestoreSecurityReconciliation(params: {
       }
     }
 
-    // 3. Enforce fail-closed AI kill-switch (ai_backend_enabled = 0)
     db.prepare(
       `UPDATE assistant_config
        SET ai_backend_enabled = 0, updated_at = ?, updated_by_actor = 'post_restore_reconcile'
@@ -712,7 +1058,6 @@ export function runPostRestoreSecurityReconciliation(params: {
       )
       .run(nowUtc, nowUtc);
 
-    // 4. Fail/close in-flight idempotency reservations
     const idempUpdate = db
       .prepare(
         `UPDATE idempotency_keys
@@ -721,7 +1066,6 @@ export function runPostRestoreSecurityReconciliation(params: {
       )
       .run();
 
-    // 5. Expire pending media upload sessions
     const uploadSessUpdate = db
       .prepare(
         `UPDATE media_upload_sessions
@@ -730,7 +1074,6 @@ export function runPostRestoreSecurityReconciliation(params: {
       )
       .run(nowUtc);
 
-    // 6. Suppress pending enquiry notifications
     const notifUpdate = db
       .prepare(
         `UPDATE enquiry_notifications
@@ -739,7 +1082,6 @@ export function runPostRestoreSecurityReconciliation(params: {
       )
       .run(nowUtc);
 
-    // 7. Re-apply DPDP erasure ledger respecting legal_hold = 1
     let erasedCount = 0;
     const erasureTargets = new Set<string>([
       ...(params.erasedEnquiryIds ?? []),
@@ -796,6 +1138,8 @@ export function runPostRestoreSecurityReconciliation(params: {
       activationBlockedReason = 'CURRENT_RECONCILIATION_LEDGER_UNAVAILABLE';
     } else if (!productionReauthRequested) {
       activationBlockedReason = 'OWNER_PRODUCTION_REAUTH_REQUIRED';
+    } else if (!currentRosterVerified) {
+      activationBlockedReason = rejectedReasonFromAdmins ?? 'TRUSTED_CURRENT_ROSTER_REQUIRED';
     } else if (explicitlyReauthorizedOwnersCount === 0 || Number(activeOwnerCountAfter ?? 0) === 0) {
       activationBlockedReason = rejectedReasonFromAdmins ?? 'NO_ACTIVE_REAUTHORIZED_OWNER';
     }
@@ -805,8 +1149,11 @@ export function runPostRestoreSecurityReconciliation(params: {
       reconciledAtUtc: nowUtc,
       dataRestoredIsolated: true,
       currentLedgerVerified,
+      currentRosterVerified,
       ...(verifiedLedger ? { currentLedgerId: verifiedLedger.ledgerId } : {}),
       ...(verifiedLedger ? { ledgerRevision: verifiedLedger.ledgerRevision } : {}),
+      ...(verifiedRoster ? { currentRosterId: verifiedRoster.rosterId } : {}),
+      ...(verifiedRoster ? { rosterRevision: verifiedRoster.rosterRevision } : {}),
       ...(verifiedLedger ? { ledgerTargetEnvironment: verifiedLedger.targetEnvironment } : {}),
       productionActivationAllowed,
       activationBlockedReason,

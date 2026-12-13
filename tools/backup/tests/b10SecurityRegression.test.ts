@@ -3,10 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, test } from 'node:test';
+import {
+  computeApplicationRecoveryResultDigest,
+  signApplicationRecoveryEvidence,
+  signReopeningAuthorization,
+} from '../src/appRecovery';
 import { loadAndValidateBackupConfig } from '../src/config';
 import {
   checkPreNetworkBudgetGate,
   evaluateCostPreflight,
+  signRemoteProviderUsageEvidence,
   validateRemoteProviderAuthorization,
 } from '../src/costPreflight';
 import { sha256Hex } from '../src/crypto';
@@ -15,6 +21,7 @@ import {
   BackupKeyError,
   createInMemoryAuthorizationAuthority,
   createInMemoryKeyManager,
+  generateEd25519AuthorizationKeyPair,
   loadOrCreateAuthorizationKeystore,
 } from '../src/keyManager';
 import { createSanitizedLogger } from '../src/logger';
@@ -25,17 +32,25 @@ import {
   runPostRestoreSecurityReconciliation,
   SecurityReconciliationError,
   signSecurityReconciliationLedger,
+  signTrustedCurrentAdminRoster,
   validateLedgerSchema,
   verifySecurityReconciliationLedger,
 } from '../src/reconcile';
-import { BackupRestoreError, restoreBackupToIsolatedTarget } from '../src/restore';
+import {
+  authorizeProductionReopening,
+  BackupRestoreError,
+  recordApplicationRecoveryVerification,
+  restoreBackupToIsolatedTarget,
+} from '../src/restore';
 import { executeRetentionPrune, RetentionAuthError } from '../src/retention';
 import { loadOperationalState, saveOperationalState } from '../src/state';
 import { createLocalVaultDestination } from '../src/storageLocal';
 import type {
+  ApplicationRecoveryChecksExecuted,
   BackupConfig,
   RemoteProviderUsageEvidence,
   SecurityReconciliationLedger,
+  TrustedCurrentAdminRosterDocument,
 } from '../src/types';
 import { BackupVerifyError, verifyBackupArtifactSet } from '../src/verify';
 
@@ -121,6 +136,31 @@ function makeBaseLedger(overrides: Partial<SecurityReconciliationLedger> = {}): 
     explicitOwnerReauthorizedAdminIds: ['adm-owner-active'],
     revokedClientAuthorizationIds: [],
     erasedEnquiryIds: [],
+    ...overrides,
+  };
+}
+
+function makeBaseRoster(
+  overrides: Partial<TrustedCurrentAdminRosterDocument> = {}
+): TrustedCurrentAdminRosterDocument {
+  return {
+    rosterFormatVersion: '1.0.0',
+    rosterId: 'roster-b10-rev-1',
+    rosterRevision: 1,
+    targetEnvironment: 'local',
+    issuedAtUtc: '2026-12-09T02:00:00.000Z',
+    expiresAtUtc: '2026-12-09T06:00:00.000Z',
+    admins: [
+      {
+        id: 'adm-owner-active',
+        email: 'owner@suvra.example',
+        role: 'owner',
+        isActive: true,
+        revoked: false,
+        environment: 'local',
+        explicitRecoveryAuthorized: true,
+      },
+    ],
     ...overrides,
   };
 }
@@ -335,6 +375,8 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
             makeBaseLedger({ targetBackupId: backupId, targetManifestSha256: manifestSha }),
             {
               authorizationKeyId: backupKey.keyId,
+              algorithm: 'hmac-sha256',
+              canSign: true,
               hmacKey: backupKey.manifestMacKey,
               environment: 'local',
               purpose: 'backup_encryption' as unknown as 'reconciliation_authorization',
@@ -362,6 +404,11 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
         (e: Error) => e instanceof BackupKeyError && e.code === 'AUTH_KEY_REVOKED'
       );
 
+      const signedActiveRoster = signTrustedCurrentAdminRoster(
+        makeBaseRoster({ issuedAtUtc: '2026-12-09T02:00:00.000Z', expiresAtUtc: '2026-12-09T06:00:00.000Z' }),
+        auth.getActiveSigningKey('local')
+      );
+
       // Sec 14a: Editor-only recovery attempt MUST be blocked & lock down ALL admins
       const editorDb = path.join(tmp, 'ed-db.sqlite');
       fs.copyFileSync(dbPath, editorDb);
@@ -376,9 +423,26 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
         }),
         auth.getActiveSigningKey('local')
       );
+      const editorRoster = signTrustedCurrentAdminRoster(
+        makeBaseRoster({
+          admins: [
+            {
+              id: 'adm-editor-only',
+              email: 'editor@suvra.example',
+              role: 'editor',
+              isActive: true,
+              revoked: false,
+              environment: 'local',
+              explicitRecoveryAuthorized: true,
+            },
+          ],
+        }),
+        auth.getActiveSigningKey('local')
+      );
       const editorReport = runPostRestoreSecurityReconciliation({
         restoredSqlitePath: editorDb,
         reconciliationLedger: editorSigned,
+        signedCurrentAdminRoster: editorRoster,
         resolveAuthKey: (id, env) => auth.verifyAuthorityKey(id, env),
         expectedSourceEnvironment: 'local',
         expectedTargetEnvironment: 'local',
@@ -410,9 +474,26 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
         }),
         auth.getActiveSigningKey('local')
       );
+      const inactiveOwnerRoster = signTrustedCurrentAdminRoster(
+        makeBaseRoster({
+          admins: [
+            {
+              id: 'adm-owner-inactive',
+              email: 'inactive-owner@suvra.example',
+              role: 'owner',
+              isActive: true,
+              revoked: false,
+              environment: 'local',
+              explicitRecoveryAuthorized: true,
+            },
+          ],
+        }),
+        auth.getActiveSigningKey('local')
+      );
       const inactiveReport = runPostRestoreSecurityReconciliation({
         restoredSqlitePath: inactiveDb,
         reconciliationLedger: inactiveOwnerLedger,
+        signedCurrentAdminRoster: inactiveOwnerRoster,
         resolveAuthKey: (id, env) => auth.verifyAuthorityKey(id, env),
         expectedSourceEnvironment: 'local',
         expectedTargetEnvironment: 'local',
@@ -425,27 +506,34 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
       assert.equal(inactiveReport.activationBlockedReason, 'INACTIVE_OWNER_CANNOT_AUTHORIZE_RECOVERY');
       assert.equal(inactiveReport.activeAdminsPreserved, 0);
 
-      // Sec 14c: Historical role mismatch (snapshot says owner, trustedCurrentAdminRoster says demoted editor) rejected
+      // Sec 14c: Historical role mismatch (snapshot says owner, signedCurrentAdminRoster says demoted editor) rejected
       const mismatchDb = path.join(tmp, 'mismatch-db.sqlite');
       fs.copyFileSync(dbPath, mismatchDb);
+      const mismatchRoster = signTrustedCurrentAdminRoster(
+        makeBaseRoster({
+          admins: [
+            {
+              id: 'adm-owner-active',
+              email: 'owner@suvra.example',
+              role: 'editor',
+              isActive: true,
+              revoked: false,
+              environment: 'local',
+              explicitRecoveryAuthorized: true,
+            },
+          ],
+        }),
+        auth.getActiveSigningKey('local')
+      );
       const mismatchReport = runPostRestoreSecurityReconciliation({
         restoredSqlitePath: mismatchDb,
         reconciliationLedger: validSigned,
+        signedCurrentAdminRoster: mismatchRoster,
         resolveAuthKey: (id, env) => auth.verifyAuthorityKey(id, env),
         expectedSourceEnvironment: 'local',
         expectedTargetEnvironment: 'local',
         expectedBackupId: backupId,
         expectedManifestSha256: manifestSha,
-        trustedCurrentAdminRoster: [
-          {
-            id: 'adm-owner-active',
-            email: 'owner@suvra.example',
-            role: 'editor',
-            isActive: true,
-            revoked: false,
-            environment: 'local',
-          },
-        ],
         productionReauth: true,
         nowUtc,
       });
@@ -453,32 +541,41 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
       assert.equal(mismatchReport.activationBlockedReason, 'HISTORICAL_ROLE_MISMATCH');
       assert.equal(mismatchReport.activeAdminsPreserved, 0);
 
-      // Sec 14d: Revoked owner in trustedCurrentAdminRoster rejected
+      // Sec 14d: Revoked owner in signedCurrentAdminRoster rejected
       const revokedDb = path.join(tmp, 'revoked-db.sqlite');
       fs.copyFileSync(dbPath, revokedDb);
+      const revokedRoster = signTrustedCurrentAdminRoster(
+        makeBaseRoster({
+          admins: [
+            {
+              id: 'adm-owner-active',
+              email: 'owner@suvra.example',
+              role: 'owner',
+              isActive: true,
+              revoked: true,
+              environment: 'local',
+              explicitRecoveryAuthorized: true,
+            },
+          ],
+        }),
+        auth.getActiveSigningKey('local')
+      );
       const revokedReport = runPostRestoreSecurityReconciliation({
         restoredSqlitePath: revokedDb,
         reconciliationLedger: validSigned,
+        signedCurrentAdminRoster: revokedRoster,
         resolveAuthKey: (id, env) => auth.verifyAuthorityKey(id, env),
         expectedSourceEnvironment: 'local',
         expectedTargetEnvironment: 'local',
         expectedBackupId: backupId,
         expectedManifestSha256: manifestSha,
-        trustedCurrentAdminRoster: [
-          {
-            id: 'adm-owner-active',
-            email: 'owner@suvra.example',
-            role: 'owner',
-            isActive: true,
-            revoked: true,
-            environment: 'local',
-          },
-        ],
         productionReauth: true,
         nowUtc,
       });
       assert.equal(revokedReport.productionActivationAllowed, false);
       assert.equal(revokedReport.activationBlockedReason, 'OWNER_REVOKED_OR_INACTIVE_IN_CURRENT_ROSTER');
+
+      void signedActiveRoster;
 
       // Sec 14e: Post-snapshot deactivation takes precedence over reauthorization
       const deactDb = path.join(tmp, 'deact-db.sqlite');
@@ -556,7 +653,7 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
       assert.equal(forensicRes.evidence.reconciliationApplied, false);
       assert.equal(forensicRes.evidence.isolatedRestoreVerified, true);
 
-      // Follow-up deep verification MUST NOT fabricate reconciliation or promote to fully_recoverable!
+      // Follow-up deep verification MUST preserve forensic isolatedRestoreVerified WITHOUT fabricating reconciliation or promoting to fully_recoverable!
       const verifyAfterForensic = await verifyBackupArtifactSet({
         config,
         keyManager: km,
@@ -566,16 +663,54 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
         nowUtc: '2026-12-09T04:10:00.000Z',
       });
       assert.equal(verifyAfterForensic.verified, true);
-      assert.equal(verifyAfterForensic.assuranceLevel, 'integrity_verified');
+      assert.equal(verifyAfterForensic.assuranceLevel, 'restore_tested');
 
       const stAfter = loadOperationalState(stateDir);
       const runAfter = stAfter.runs.find((r) => r.backupId === bkp.run.backupId)!;
-      assert.equal(runAfter.assuranceLevel, 'integrity_verified');
+      assert.equal(runAfter.assuranceLevel, 'restore_tested');
       assert.equal(runAfter.restoreReconciled, false);
+      assert.equal(runAfter.evidence?.isolatedRestoreVerified, true);
+      assert.equal(runAfter.evidence?.securityLockdownApplied, false);
       assert.equal(runAfter.evidence?.reconciliationApplied, false);
+      assert.equal(runAfter.evidence?.applicationRecoveryVerified, false);
+      assert.equal(runAfter.evidence?.productionReopeningAuthorized, false);
 
-      // Now execute a real reconciled restore (with valid auth ledger) -> deep verify confirms fully_recoverable
-      const auth = createInMemoryAuthorizationAuthority();
+      // Reconciled restore WITH signed ledger + roster, but BEFORE application recovery evidence -> restore_tested (never fully_recoverable)
+      const recPair = generateEd25519AuthorizationKeyPair();
+      const appPair = generateEd25519AuthorizationKeyPair();
+      const reopenPair = generateEd25519AuthorizationKeyPair();
+      const auth = createInMemoryAuthorizationAuthority([
+        {
+          authorizationKeyId: 'rec-key-1',
+          algorithm: 'ed25519',
+          publicKeyPem: recPair.publicKeyPem,
+          privateKeyPem: recPair.privateKeyPem,
+          environment: 'local',
+          purpose: 'reconciliation_authorization',
+          status: 'active',
+          createdAt: '2026-12-09T04:00:00.000Z',
+        },
+        {
+          authorizationKeyId: 'app-key-1',
+          algorithm: 'ed25519',
+          publicKeyPem: appPair.publicKeyPem,
+          privateKeyPem: appPair.privateKeyPem,
+          environment: 'local',
+          purpose: 'application_recovery_evidence',
+          status: 'active',
+          createdAt: '2026-12-09T04:00:00.000Z',
+        },
+        {
+          authorizationKeyId: 'reopen-key-1',
+          algorithm: 'ed25519',
+          publicKeyPem: reopenPair.publicKeyPem,
+          privateKeyPem: reopenPair.privateKeyPem,
+          environment: 'local',
+          purpose: 'reopening_authorization',
+          status: 'active',
+          createdAt: '2026-12-09T04:00:00.000Z',
+        },
+      ]);
       const signedLedger = signSecurityReconciliationLedger(
         makeBaseLedger({
           targetBackupId: bkp.run.backupId,
@@ -583,7 +718,14 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
           issuedAtUtc: '2026-12-09T04:12:00.000Z',
           expiresAtUtc: '2026-12-09T08:12:00.000Z',
         }),
-        auth.getActiveSigningKey('local')
+        auth.getActiveSigningKey('local', 'rec-key-1', 'reconciliation_authorization')
+      );
+      const signedRoster = signTrustedCurrentAdminRoster(
+        makeBaseRoster({
+          issuedAtUtc: '2026-12-09T04:12:00.000Z',
+          expiresAtUtc: '2026-12-09T08:12:00.000Z',
+        }),
+        auth.getActiveSigningKey('local', 'rec-key-1', 'reconciliation_authorization')
       );
       const reconciledRes = await restoreBackupToIsolatedTarget({
         config,
@@ -594,15 +736,84 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
         confirmIsolatedRestore: true,
         reconcile: true,
         reconciliationLedger: signedLedger,
+        signedCurrentAdminRoster: signedRoster,
         authorizationAuthority: auth,
         productionReauth: true,
         nowUtc: '2026-12-09T04:15:00.000Z',
       });
       assert.equal(reconciledRes.restoreReconciled, true);
       assert.equal(reconciledRes.productionActivationAllowed, true);
+      assert.equal(reconciledRes.assuranceLevel, 'restore_tested');
+      assert.equal(reconciledRes.evidence.securityLockdownApplied, true);
       assert.equal(reconciledRes.evidence.reconciliationApplied, true);
+      assert.equal(reconciledRes.evidence.applicationRecoveryVerified, false);
+      assert.equal(reconciledRes.evidence.productionReopeningAuthorized, false);
 
-      const verifyAfterReconcile = await verifyBackupArtifactSet({
+      const verifyAfterReconcileOnly = await verifyBackupArtifactSet({
+        config,
+        keyManager: km,
+        logger,
+        backupId: bkp.run.backupId,
+        deep: true,
+        nowUtc: '2026-12-09T04:18:00.000Z',
+      });
+      assert.equal(verifyAfterReconcileOnly.verified, true);
+      assert.equal(verifyAfterReconcileOnly.assuranceLevel, 'restore_tested');
+
+      // Attach signed application recovery evidence -> now reaches fully_recoverable, while productionReopeningAuthorized stays false until separate reopening approval
+      const allChecks: ApplicationRecoveryChecksExecuted = {
+        apiHealth: true,
+        databaseReadiness: true,
+        publishedContentAvailable: true,
+        withdrawnContentDenied: true,
+        publicMediaIntegrity: true,
+        privateMediaAuthorized: true,
+        adminIdentityIsolation: true,
+        deactivatedIdentityRejected: true,
+        aiDisabledState: true,
+        notificationReplaySuppressed: true,
+      };
+      const verifiedAtUtc = '2026-12-09T04:19:00.000Z';
+      const signedAppEv = signApplicationRecoveryEvidence(
+        {
+          evidenceFormatVersion: '1.0.0',
+          evidenceId: 'apprec-sec16-001',
+          backupId: bkp.run.backupId,
+          backupManifestSha256: bkp.run.verifiedManifestSha256!,
+          restoreRunId: reconciledRes.restoreRunId,
+          targetEnvironment: 'local',
+          verifiedApplicationIdentity: 'suvra-api-isolated-test',
+          verifiedAtUtc,
+          expiresAtUtc: '2026-12-09T08:19:00.000Z',
+          checksExecuted: allChecks,
+          allChecksPassed: true,
+          resultDigestSha256: computeApplicationRecoveryResultDigest({
+            backupId: bkp.run.backupId,
+            backupManifestSha256: bkp.run.verifiedManifestSha256!,
+            restoreRunId: reconciledRes.restoreRunId,
+            targetEnvironment: 'local',
+            verifiedApplicationIdentity: 'suvra-api-isolated-test',
+            verifiedAtUtc,
+            checksExecuted: allChecks,
+            allChecksPassed: true,
+          }),
+        },
+        auth.getActiveSigningKey('local', 'app-key-1', 'application_recovery_evidence')
+      );
+      const appRecOut = recordApplicationRecoveryVerification({
+        config,
+        authorizationAuthority: auth,
+        backupId: bkp.run.backupId,
+        restoreRunId: reconciledRes.restoreRunId,
+        targetEnvironment: 'local',
+        signedApplicationRecoveryEvidence: signedAppEv,
+        nowUtc: verifiedAtUtc,
+      });
+      assert.equal(appRecOut.assuranceLevel, 'fully_recoverable');
+      assert.equal(appRecOut.evidence.applicationRecoveryVerified, true);
+      assert.equal(appRecOut.evidence.productionReopeningAuthorized, false);
+
+      const verifyAfterAppRec = await verifyBackupArtifactSet({
         config,
         keyManager: km,
         logger,
@@ -610,8 +821,36 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
         deep: true,
         nowUtc: '2026-12-09T04:20:00.000Z',
       });
-      assert.equal(verifyAfterReconcile.verified, true);
-      assert.equal(verifyAfterReconcile.assuranceLevel, 'fully_recoverable');
+      assert.equal(verifyAfterAppRec.verified, true);
+      assert.equal(verifyAfterAppRec.assuranceLevel, 'fully_recoverable');
+
+      const reopenOut = authorizeProductionReopening({
+        config,
+        authorizationAuthority: auth,
+        backupId: bkp.run.backupId,
+        restoreRunId: reconciledRes.restoreRunId,
+        targetEnvironment: 'local',
+        signedReopeningAuthorization: signReopeningAuthorization(
+          {
+            authorizationFormatVersion: '1.0.0',
+            authorizationId: 'reopen-sec16-001',
+            backupId: bkp.run.backupId,
+            backupManifestSha256: bkp.run.verifiedManifestSha256!,
+            restoreRunId: reconciledRes.restoreRunId,
+            applicationRecoveryEvidenceId: 'apprec-sec16-001',
+            reconciliationLedgerId: signedLedger.ledger.ledgerId,
+            targetEnvironment: 'local',
+            approvedByOwnerId: 'adm-owner-active',
+            approvedByOwnerEmail: 'owner@suvra.example',
+            issuedAtUtc: '2026-12-09T04:21:00.000Z',
+            expiresAtUtc: '2026-12-09T06:21:00.000Z',
+            explicitReopeningApproved: true,
+          },
+          auth.getActiveSigningKey('local', 'reopen-key-1', 'reopening_authorization')
+        ),
+        nowUtc: '2026-12-09T04:21:00.000Z',
+      });
+      assert.equal(reopenOut.productionReopeningAuthorized, true);
 
       // Replaying the same ledger immediately after fails closed!
       await assert.rejects(
@@ -625,6 +864,7 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
             confirmIsolatedRestore: true,
             reconcile: true,
             reconciliationLedger: signedLedger,
+            signedCurrentAdminRoster: signedRoster,
             authorizationAuthority: auth,
             productionReauth: true,
             nowUtc: '2026-12-09T04:25:00.000Z',
@@ -636,7 +876,7 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
     }
   });
 
-  test('[Sec 17] Enforces remote provider usage evidence, destination identity, capacity ceilings, and runtime dedupe-miss headroom across all operations', async () => {
+  test('[Sec 17] Enforces authenticated remote provider usage evidence, destination identity, capacity ceilings, and runtime dedupe-miss headroom across all operations', async () => {
     const tmp = createPrivateStagingDir('suvra-b10-sec17-');
     try {
       const vaultDir = path.join(tmp, 'vault');
@@ -647,17 +887,31 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
         BACKUP_LOCAL_VAULT_DIR: vaultDir,
         BACKUP_STATE_DIR: stateDir,
         BACKUP_OCI_BUCKET: 'suvra-prod-backup-bucket',
+        BACKUP_OCI_REGION: 'ap-hyderabad-1',
+        BACKUP_OCI_NAMESPACE: 'nssynthetic1',
+        BACKUP_OCI_TENANCY_OCID: 'ocid1.tenancy.synthetic',
         BACKUP_MAX_STORAGE_BYTES: '1000000',
         BACKUP_MAX_MONTHLY_REQUESTS: '5000',
       });
       const state = loadOperationalState(stateDir);
+      const auth = createInMemoryAuthorizationAuthority(undefined, 'local', {
+        defaultPurpose: 'provider_usage_evidence',
+      });
+      const usageKey = auth.getActiveSigningKey('local', undefined, 'provider_usage_evidence');
+      const resolveUsageAuthKey = (id: string, env: 'local' | 'staging' | 'production') =>
+        auth.verifyAuthorityKey(id, env, 'provider_usage_evidence');
       const nowIso = '2026-12-09T05:00:00.000Z';
 
-      const validEvidence: RemoteProviderUsageEvidence = {
-        evidenceFormatVersion: '1.0.0',
+      const baseEvidence: RemoteProviderUsageEvidence = {
+        evidenceFormatVersion: '2.0.0',
+        evidenceId: 'usage-sec17-001',
         provider: 'oci',
         accountId: 'ocid1.tenancy.synthetic',
+        region: 'ap-hyderabad-1',
+        namespace: 'nssynthetic1',
         destinationIdentity: 'suvra-prod-backup-bucket',
+        sourceIdentities: {},
+        allowedOperations: ['preflight', 'backup', 'verify', 'restore', 'prune'],
         alwaysFreeEligibleVerified: true,
         explicitRemoteActivationApproved: true,
         capturedAtUtc: '2026-12-09T04:50:00.000Z',
@@ -667,6 +921,21 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
         accountStorageAllowanceBytes: 1_000_000,
         accountMonthlyRequestAllowance: 5_000,
       };
+      const signedValid = signRemoteProviderUsageEvidence(baseEvidence, usageKey);
+
+      // 0. Unauthenticated self-declared JSON rejected
+      assert.equal(
+        validateRemoteProviderAuthorization({
+          config: cfg,
+          state,
+          requireProviderEvidence: true,
+          remoteProviderUsageEvidence: baseEvidence,
+          resolveUsageAuthKey,
+          expectedUsageEnvironment: 'local',
+          nowIso,
+        }).reasonCode,
+        'REMOTE_PROVIDER_EVIDENCE_UNAUTHENTICATED'
+      );
 
       // 1. Missing / expired / unverified / wrong destination rejected
       assert.equal(
@@ -674,6 +943,8 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
           config: cfg,
           state,
           requireProviderEvidence: true,
+          resolveUsageAuthKey,
+          expectedUsageEnvironment: 'local',
           nowIso,
         }).reasonCode,
         'REMOTE_PROVIDER_EVIDENCE_MISSING'
@@ -684,10 +955,12 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
           config: cfg,
           state,
           requireProviderEvidence: true,
-          remoteProviderUsageEvidence: {
-            ...validEvidence,
-            expiresAtUtc: '2026-12-09T04:55:00.000Z',
-          },
+          remoteProviderUsageEvidence: signRemoteProviderUsageEvidence(
+            { ...baseEvidence, expiresAtUtc: '2026-12-09T04:55:00.000Z' },
+            usageKey
+          ),
+          resolveUsageAuthKey,
+          expectedUsageEnvironment: 'local',
           nowIso,
         }).reasonCode,
         'REMOTE_PROVIDER_EVIDENCE_EXPIRED'
@@ -698,10 +971,12 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
           config: cfg,
           state,
           requireProviderEvidence: true,
-          remoteProviderUsageEvidence: {
-            ...validEvidence,
-            alwaysFreeEligibleVerified: false,
-          },
+          remoteProviderUsageEvidence: signRemoteProviderUsageEvidence(
+            { ...baseEvidence, alwaysFreeEligibleVerified: false },
+            usageKey
+          ),
+          resolveUsageAuthKey,
+          expectedUsageEnvironment: 'local',
           nowIso,
         }).reasonCode,
         'PROVIDER_ELIGIBILITY_UNVERIFIED'
@@ -712,10 +987,12 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
           config: cfg,
           state,
           requireProviderEvidence: true,
-          remoteProviderUsageEvidence: {
-            ...validEvidence,
-            destinationIdentity: 'wrong-bucket',
-          },
+          remoteProviderUsageEvidence: signRemoteProviderUsageEvidence(
+            { ...baseEvidence, destinationIdentity: 'wrong-bucket' },
+            usageKey
+          ),
+          resolveUsageAuthKey,
+          expectedUsageEnvironment: 'local',
           nowIso,
         }).reasonCode,
         'DESTINATION_IDENTITY_MISMATCH'
@@ -729,18 +1006,23 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
           requireProviderEvidence: true,
           projectedRunBytes: 750_000, // 100_000 + ceil(750_000 * 1.25) = 1_037_500 > 1_000_000
           projectedRunRequests: 10,
-          remoteProviderUsageEvidence: validEvidence,
+          remoteProviderUsageEvidence: signedValid,
+          resolveUsageAuthKey,
+          expectedUsageEnvironment: 'local',
           nowIso,
         }).reasonCode,
         'ACCOUNT_WIDE_STORAGE_CEILING_EXCEEDED'
       );
 
-      // 3. Valid remote evidence passes checkPreNetworkBudgetGate & evaluateCostPreflight
+      // 3. Valid signed remote evidence passes checkPreNetworkBudgetGate & evaluateCostPreflight
       const okPre = checkPreNetworkBudgetGate({
         config: cfg,
         state,
         requireProviderEvidence: true,
-        remoteProviderUsageEvidence: validEvidence,
+        remoteProviderUsageEvidence: signedValid,
+        resolveUsageAuthKey,
+        expectedUsageEnvironment: 'local',
+        operation: 'backup',
         nowIso,
       });
       assert.equal(okPre.allowed, true);
@@ -756,12 +1038,15 @@ describe('B10.1 Final Security Release Gates (Sections 13–17)', () => {
           estimatedApiRequests: 12,
         },
         requireProviderEvidence: true,
-        remoteProviderUsageEvidence: validEvidence,
+        remoteProviderUsageEvidence: signedValid,
+        resolveUsageAuthKey,
+        expectedUsageEnvironment: 'local',
         nowIso,
       });
       assert.equal(okCost.allowed, true);
+      assert.equal(okCost.storageUsageSource, 'authenticated_remote_account');
 
-      // 4. Verify / Restore / Retention fail closed before network when provider evidence missing or expired
+      // 4. Verify / Restore / Retention fail closed before network when provider evidence missing
       const km = createInMemoryKeyManager();
       const logger = createSanitizedLogger({ quiet: true });
       await assert.rejects(
