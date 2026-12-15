@@ -52,7 +52,7 @@ const ENV_PATH_PATTERN = /(^|\/)\.env($|\.)/;
 export const FORBIDDEN_SENSITIVE_ARTIFACT_RULES = Object.freeze([
   {
     code: 'TRACKED_GENERATED_BUILD_OUTPUT',
-    pattern: /^(dist|dist-admin|dist-[^/]+-e2e|build|coverage)\//,
+    pattern: /^(dist|dist-staging|dist-admin|dist-[^/]+-e2e|build|coverage)\//,
     label: 'Generated build output directory',
   },
   {
@@ -402,6 +402,7 @@ function collectEnvFilesFromDisk(repoRoot) {
     '.git',
     'node_modules',
     'dist',
+    'dist-staging',
     'dist-admin',
     'build',
     'coverage',

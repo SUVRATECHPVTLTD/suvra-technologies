@@ -1,18 +1,25 @@
 # Suvra Technologies — B10 Owner Execution Checklist
 
 **Authorized By**: `Ravi Ranjan` (Founder & CEO, Suvra Technologies)  
-**Starting Point**: After verifying the consolidated `B10-R2` 32-point completion report (`READY FOR OWNER-REVIEWED GITHUB SYNCHRONIZATION — B10-R2 COMPLETE`) and reviewing the repository diff.
+**Updated**: `2026-12-15` (`B10-B.4` Secure `workers.dev` Infrastructure & Deployment Readiness)  
+**Policy**: `ZERO-COST FIRST` · **Live Public Website**: `https://www.suvratech.workers.dev` *(Untouched)*
 
 ---
 
-## Step 0: Owner GitHub Cleanup & Synchronization (`GATE-01`)
+## Verified Current Cloud Inventory (`98f006bee4385d7eb9111708b291723f`)
 
-1. Inspect `git status` and diff carefully on Owner's local clone.
-2. Notice `.gitignore` excludes `dist/`, `dist-admin/`, `.backup-state/`, keystores, anti-replay/accounting files, and all `.env*` files except the directly tracked `.env.example`, `apps/admin/.env.example`, and `tools/backup/.env.example` templates. The `4` staging/production sanitized templates (`.env.staging.example`, `.env.production.example`, `apps/admin/.env.staging.example`, `apps/admin/.env.production.example`) are deterministically generated from the version-controlled authoritative sources in `config/env-templates/` (`public-staging.env.template`, `public-production.env.template`, `admin-staging.env.template`, `admin-production.env.template`), which AI Studio exports cleanly. If `dist-admin/` (or any previously tracked generated/secret file) was committed earlier on Owner's Git clone, run **once** cleanly:
-   ```bash
-   git rm -r --cached dist-admin
-   ```
-3. Before committing or pushing from Owner's local clone, validate tracked templates and materialize + verify the generated `.env.{staging,production}.example` files locally:
+- **Live Website**: `www` (`https://www.suvratech.workers.dev`, GitHub-connected) — **do NOT modify**.
+- **Staging D1 (`suvra-d1-staging`, `03a93673-b1ba-4b0e-8c64-c45e8660e2ac`)**: **Already migrated & initialized remotely** (`6` migrations, `22` app tables, `74` init queries, `0.57 MB`, `14` unpublished INR pricing rows, `ai_backend_enabled = 0`, `0` enquiries, `0` Admin identities). **Do NOT reset, recreate, or re-run migrations.**
+- **Production D1 (`suvra-d1-production`, `5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff`)**: Provisioned **empty (`0` tables)** — gated behind staging verification and OCI backup readiness.
+- **Zero Trust**: Team `https://suvratech.cloudflareaccess.com`, Account-wide Access **OFF**, reusable policy `Suvra-Owner-Only` (`58d30394-d397-4823-9043-a063ef716c15`, Allow `thedreamjob11@gmail.com`, 24h). **Not yet attached to any Access application.**
+- **Turnstile**: Production widget `suvra-turnstile-production` (`www.suvratech.workers.dev`, Managed, Pre-clearance Disabled, secret rotated). Staging widget not yet created.
+
+---
+
+## Step 0: Owner GitHub Cleanup & Local Pre-Flight (`GATE-01`)
+
+1. Inspect `git status` and diff carefully on Owner's local clone. Notice `.gitignore` excludes `dist/`, `dist-staging/`, `dist-admin/`, `.backup-state/`, keystores, anti-replay/accounting files, and secret `.env*` / `.dev.vars*` files.
+2. Validate repository hygiene, template materialization, builds, and release configuration locally before pushing:
    ```bash
    bun run lint
    bun run env:validate-sources --json
@@ -21,28 +28,37 @@
    git ls-files -z | tr '\0' '\n' | node scripts/validate-tracked-env-templates.mjs --stdin --json
    node scripts/validate-tracked-env-templates.mjs --require-materialized --json
    bun run build
+   bun run build:staging
+   bun run --cwd apps/admin lint && bun run --cwd apps/admin build
    node scripts/validate-production-release.mjs --target local --json
    ```
-4. Commit after Owner inspection using:
-   ```text
-   fix(ci): resolve AI Studio dotfile synchronization with secure template materialization
-   ```
-5. Push manually only after Owner review and confirm GitHub Actions (`verify-frontend`, `verify-admin`, `verify-backend`, `verify-backups`) all pass green remotely.
+3. Push manually only after Owner review and confirm all 4 GitHub Actions jobs (`verify-frontend`, `verify-admin`, `verify-backend`, `verify-backups`) pass green remotely.
 
-## Step 1–15: Staged B10-B Remote Activation Sequence (Execute Only With Explicit Approval Per Step)
+---
 
-- [ ] **1. Legal Entity & Official Domain Selection (`GATE-02`)**: Confirm entity details and register official custom domain; configure Cloudflare DNS (`B10-DOMAIN-DNS-TLS-GUIDE.md`) + DNSSEC + Strict TLS (`Full (Strict)`).
-- [ ] **2. Account Free-Tier Verification**: Verify Cloudflare Workers/D1/Access limits and real account payment/free-tier eligibility before enabling R2 (`GATE-09`) or Zero Trust Access.
-- [ ] **3. Staging D1 & Worker Setup (`GATE-03`)**: `suvra-d1-staging` (`03a93673-b1ba-4b0e-8c64-c45e8660e2ac`) is provisioned (empty) and bound in `workers/suvra-api/wrangler.jsonc`. Next: run `guarded-d1-migrate.mjs --target staging --database-id 03a93673-b1ba-4b0e-8c64-c45e8660e2ac --execute-remote` with `OWNER_REMOTE_MIGRATION_APPROVED=true`, initialize via `init-db.ts --env staging`, put Worker staging secrets, validate via `validate-production-release.mjs --target staging --check-deploy-refusal`, and deploy staging `suvra-api-staging`.
-- [ ] **4. Staging Zero Trust Access & Admin Console**: Create Cloudflare Access policy (`<= 50` seats) protecting `staging-admin` and `/api/admin/*`; deploy staging `dist-admin/`.
-- [ ] **5. Staging Turnstile & Synthetic Intake Test (`GATE-04`)**: Configure staging Turnstile widget & test synthetic enquiry creation -> Admin triage -> DPDP erasure -> delete synthetic test row.
-- [ ] **6. Optional R2 Screening Readiness (`GATE-09`)**: If media storage is needed now, provision `external_webhook` scanner + staging R2 buckets; otherwise leave `ENABLE_MEDIA_STORAGE=false`.
-- [ ] **7. OCI Tenancy & Remote Staging Backup (`GATE-10`)**: Confirm Always Free home region & eligibility, configure `₹1`/`$1` Billing Budget, create private bucket `suvra-encrypted-backups`, offline Ed25519 signing + AES keystores (public `verify-only` on runner hosts), signed `SignedRemoteProviderUsageEvidence`, and execute the 16-step remote staging backup + isolated restore drill (`--trusted-current-roster`, `--auth-key-file`, `verify-app` + `authorize-reopening`).
-- [ ] **8. Legal Policy Counsel Sign-Off (`GATE-05`)**: Finalize `/privacy-policy`, `/terms-and-conditions`, `/refund-policy`, `/cookie-policy` (`LEGAL-POLICY-PUBLICATION-CHECKLIST.md` + `B10-LEGAL-AND-PRIVACY-APPROVAL-MATRIX.md`).
-- [ ] **9. Production D1, API & Zero Trust Provisioning (`GATE-06`)**: `suvra-d1-production` (`5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff`) is provisioned (empty) and bound separately in `workers/suvra-api/wrangler.jsonc`. Next (only after staging migration + backup readiness verification): apply `0000`–`0005` via `guarded-d1-migrate.mjs --target production --database-id 5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff --execute-remote`, initialize clean baseline via `init-db.ts --env production` (AI `0`, 14 `Custom Pricing`, `0` synthetic/customer/test-admin rows), deploy Access + `suvra-api-prod` (`validate-production-release.mjs --target production --peer-env-file ... --check-deploy-refusal`).
-- [ ] **10. Initial Production Website Deploy (`noindex` Pre-Launch)**: Deploy `dist/` to custom domain initially with `ALLOW_INDEXING=false` to verify live TLS, CSP, routes, headers, external Lighthouse, and manual WCAG AT / `@axe-core/cli` contrast & screen-reader checks.
-- [ ] **11. Feature Activation Gates (`GATE-07`, `GATE-08`)**: Enable `ENABLE_ENQUIRY_INTAKE` / `ENABLE_PUBLIC_CMS_API` / `ENABLE_PRICING_PUBLICATION` individually only when Owner prerequisites pass.
-- [ ] **12. Optional Live AI Activation (`GATE-12`)**: Remain disabled (`FAQ only`) unless Owner & legal counsel explicitly sign off `@cf/meta/llama-3.1-8b-instruct-fp8-fast` Neuron pricing & disclosures (`B10-AI-PRODUCTION-ACTIVATION-GUIDE.md`).
-- [ ] **13. Backup Schedule Monitoring (`GATE-11`)**: Enable `BACKUP_REMOTE_ENABLED=true` & scheduled daily backup only after Owner staging acceptance; keep retention pruning off until 14-day history audited.
-- [ ] **14. Public Search Indexing (`GATE-13`)**: Confirm GSC sitemap processing on `https://www.suvratech.workers.dev` (external pending), and upon custom domain cutover set `ALLOW_INDEXING=true`, `VITE_ALLOW_INDEXING=true`, `OWNER_INDEXING_APPROVED=true`, custom `SITE_URL`, deploy fresh prerendered `dist/`, verify `index, follow` on canonical origin (`noindex` preserved on unapproved `*.workers.dev`), submit `sitemap.xml` in Google Search Console.
-- [ ] **15. Post-Launch Monitoring Verification**: Confirm `/api/ready`, sanitized logs, and Owner daily checks follow `B10-MONITORING-AND-INCIDENT-RESPONSE-GUIDE.md`.
+## Step 1–16: Staged Remote Activation Checklist (Execute Only With Explicit Owner Action Per Step)
+
+- [ ] **1. Legal Entity & Custom Domain Deferral (`GATE-02`)**: Owner decision recorded (`2026-12-15`): custom domain purchase postponed; temporary isolated `workers.dev` endpoints approved for staging (`suvra-staging`, `suvra-api-staging`, `suvra-admin-staging`) without waiving production compliance/legal/security/backup gates.
+- [ ] **2. Account Free-Tier Verification**: Confirm Workers Free, Durable Objects Free, D1 Free, Zero Trust Free (`<= 50` seats, Account-wide Access remains **OFF**), and R2 eligibility if R2 is ever requested (`GATE-09`).
+- [x] **3. Staging D1 Provisioning & Baseline Schema (`suvra-d1-staging`)**: Owner provisioned, remotely migrated (`6/6`), and initialized (`22` tables, `14` unpublished INR rows, `ai_backend_enabled = 0`, `0` enquiries/admins). Keep remote state untouched (`bun x --cwd workers/suvra-api wrangler d1 migrations list DB --env staging --remote` to inspect read-only if needed).
+- [ ] **4. Provision Staging Zero Trust Access Application (`GATE-03`)**:
+  1. Keep **Account-wide Access OFF**.
+  2. Create a Self-Hosted Access application covering `suvra-admin-staging.suvratech.workers.dev` (plus `suvra-api-staging.suvratech.workers.dev/api/admin/*`) and attach reusable policy `Suvra-Owner-Only` (`58d30394-d397-4823-9043-a063ef716c15`).
+  3. Copy the resulting Application Audience Tag (`AUD`) into staging `CLOUDFLARE_ACCESS_AUD` (`wrangler secret put` on `suvra-api-staging`).
+- [ ] **5. Deploy Staging API, Same-Origin Admin Gateway & Staging Public Site (`GATE-03`)**:
+  1. Put `suvra-api-staging` Worker secrets (`CLOUDFLARE_ACCESS_AUD`, `ADMIN_OWNER_EMAILS`, `TURNSTILE_SECRET_KEY`, `IP_HASH_SALT`, `NOTIFICATION_SIGNING_SECRET`, `CLOUDFLARE_ACCOUNT_ID=98f006bee4385d7eb9111708b291723f`) + staging `.env` with `ALLOWED_ORIGINS=https://suvra-staging.suvratech.workers.dev`, `ADMIN_ALLOWED_ORIGINS=https://suvra-admin-staging.suvratech.workers.dev`.
+  2. Validate staging deploys via `node scripts/validate-production-release.mjs --target staging --service <api|admin|public> ... --check-deploy-refusal`.
+  3. Build `bun run --cwd apps/admin build` (or staging build with `VITE_API_BASE_URL=""`) and `bun run build:staging` (`ALLOW_INDEXING=false`, `VITE_API_BASE_URL=https://suvra-api-staging.suvratech.workers.dev`).
+  4. Deploy via `node scripts/guarded-deploy.mjs --target staging --service api|admin|public --env-file <staging-env> --execute-remote`.
+  5. Confirm unauthenticated `https://suvra-admin-staging.suvratech.workers.dev` hits Cloudflare Access, `/api/health` returns `200`, cross-origin `/api/admin/*` from `suvra-staging` returns `403`, and non-admin `/api/*` on Admin returns `404`.
+- [ ] **6. Create Staging Turnstile Widget & Run Non-Prod Verification (`GATE-04`)**: Create dedicated Staging Turnstile widget for `suvra-staging.suvratech.workers.dev`, bind staging secrets, test synthetic enquiry -> Access-authenticated Admin triage -> DPDP erasure -> delete synthetic row.
+- [ ] **7. Optional R2 Screening Readiness (`GATE-09`)**: Leave `ENABLE_MEDIA_STORAGE=false` and `r2_buckets: []` unless external webhook malware scanner + buckets are approved.
+- [ ] **8. OCI Tenancy & Remote Staging Backup (`GATE-10`)**: Confirm Always Free home region & eligibility, configure `₹1`/`$1` Billing Budget, create private bucket `suvra-encrypted-backups`, offline Ed25519 signing + AES keystores (public `verify-only` on runner hosts), signed `SignedRemoteProviderUsageEvidence`, and execute the remote staging backup + isolated restore drill.
+- [ ] **9. Legal Policy Counsel Sign-Off (`GATE-05`)**: Finalize `/privacy-policy`, `/terms-and-conditions`, `/refund-policy`, `/cookie-policy` (`LEGAL-POLICY-PUBLICATION-CHECKLIST.md` + `B10-LEGAL-AND-PRIVACY-APPROVAL-MATRIX.md`). Required before public `workers.dev` or custom-domain commercial activation.
+- [ ] **10. Production D1 Guarded Migration & Clean Init (`GATE-06`)**: Only after Steps 5–8 pass: migrate `suvra-d1-production` (`5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff`) via `scripts/guarded-d1-migrate.mjs --target production --execute-remote` and initialize clean baseline via `workers/suvra-api/scripts/init-db.ts --env production` (`14` unpublished INR rows, `ai_backend_enabled = 0`, `0` enquiries/admins).
+- [ ] **11. Production Zero Trust Access Application & Secret Put (`GATE-06`)**: Create a distinct Production Self-Hosted Access App covering `suvra-admin-prod.suvratech.workers.dev` (plus `suvra-api-prod.suvratech.workers.dev/api/admin/*` or future custom domains), attach `Suvra-Owner-Only` (`58d30394-...`), and set distinct Production `CLOUDFLARE_ACCESS_AUD` + Production Turnstile Secret Key on `suvra-api-prod`.
+- [ ] **12. Restricted Production `workers.dev` Deployment OR Custom-Domain Cutover**: Require `OWNER_REMOTE_ACTIVATION_APPROVED=true` and `OWNER_WORKERS_DEV_DEFERRAL_APPROVED=true` (for temporary `workers.dev` Admin/API) OR `CUSTOM_DOMAIN_MIGRATION_APPROVED=true` + custom DNS/TLS (`B10-DOMAIN-DNS-TLS-GUIDE.md`) + disjoint `--peer-env-file`.
+- [ ] **13. Controlled Feature Activation (`GATE-07`, `GATE-08`, `GATE-12`)**: Keep enquiry intake, CMS/INR pricing publication, R2 media, and live AI (`@cf/meta/llama-3.1-8b-instruct-fp8-fast`) disabled until each specific Owner & legal gate is approved.
+- [ ] **14. Backup Schedule & Monitoring (`GATE-11`)**: Enable `BACKUP_REMOTE_ENABLED=true` and scheduled daily backup only after staging drill acceptance; keep retention pruning disabled until 14-day history audit.
+- [ ] **15. Search Indexing & Future Custom-Domain Migration (`GATE-13`)**: Keep `https://www.suvratech.workers.dev` GSC allowlist untouched until custom domain cutover; keep `suvra-staging`, `suvra-admin-staging`, and `suvra-admin-prod` permanently `noindex`.
+- [ ] **16. Post-Cutover Verification**: Verify `/api/ready`, sanitized logs, backup checks, and Owner daily checks per `B10-MONITORING-AND-INCIDENT-RESPONSE-GUIDE.md`.

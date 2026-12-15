@@ -1,6 +1,7 @@
 node_modules/
 build/
 dist/
+dist-staging/
 dist-admin/
 dist-admin-e2e/
 dist-*-e2e/

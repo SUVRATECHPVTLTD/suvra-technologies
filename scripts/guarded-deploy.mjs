@@ -13,7 +13,7 @@ import {
 const DEFAULT_WRANGLER_CONFIGS = {
   api: 'workers/suvra-api/wrangler.jsonc',
   public: 'wrangler.jsonc',
-  admin: null,
+  admin: 'apps/admin/wrangler.jsonc',
 };
 
 function sha256Text(text) {
@@ -307,6 +307,27 @@ export async function executeGuardedDeploy({
       env: { ...process.env },
     };
   } else if (service === 'public') {
+    if (!isPreviewHosting && target === 'staging' && executor === defaultExecutor) {
+      const distStagingDir = path.join(resolvedRoot, 'dist-staging');
+      if (!fs.existsSync(distStagingDir)) {
+        if (dryRunOutDir) fs.rmSync(dryRunOutDir, { recursive: true, force: true });
+        return {
+          ok: false,
+          executed: false,
+          blockedReason:
+            'Missing dist-staging/ build output. Run "bun run build:staging" before staging public deployment.',
+          issues: [
+            {
+              code: 'MISSING_STAGING_BUILD_OUTPUT',
+              check: 'guarded_deploy',
+              severity: 'blocker',
+              message: `Staging public static asset directory is missing at ${distStagingDir}.`,
+            },
+          ],
+          validation,
+        };
+      }
+    }
     const cwd = wranglerSnap ? path.dirname(wranglerSnap.path) : resolvedRoot;
     const args = ['x', 'wrangler', 'deploy', '--config', wranglerSnap.path];
     if (!isPreviewHosting && target !== 'preview' && wranglerConfig?.env?.[target]) {
@@ -329,25 +350,64 @@ export async function executeGuardedDeploy({
       env: { ...process.env },
     };
   } else {
-    // Admin console static deployment artifact check / wrangler pages dry-run
+    // Admin console Worker + Static Assets gateway with same-origin Service Binding (`apps/admin/wrangler.jsonc`)
     const distAdminDir = path.join(resolvedRoot, 'dist-admin');
-    const args = ['x', 'wrangler', 'pages', 'deploy', distAdminDir, '--project-name', `suvra-admin-${target}`];
-    if (dryRun) {
-      args.push('--branch', target);
+    if (executor === defaultExecutor && !fs.existsSync(distAdminDir)) {
+      if (dryRunOutDir) fs.rmSync(dryRunOutDir, { recursive: true, force: true });
+      return {
+        ok: false,
+        executed: false,
+        blockedReason: 'Missing dist-admin/ build output. Run "bun run --cwd apps/admin build" before Admin deployment.',
+        issues: [
+          {
+            code: 'MISSING_ADMIN_BUILD_OUTPUT',
+            check: 'guarded_deploy',
+            severity: 'blocker',
+            message: `Admin static asset directory is missing at ${distAdminDir}.`,
+          },
+        ],
+        validation,
+      };
     }
-    invocation = {
-      command: 'bun',
-      args,
-      cwd: resolvedRoot,
-      dryRun,
-      service,
-      target,
-      configPath: null,
-      configSha256: null,
-      envFilePath: envSnap ? envSnap.path : null,
-      envSha256: envSnap ? envSnap.sha256 : null,
-      env: { ...process.env },
-    };
+
+    if (wranglerSnap) {
+      const cwd = path.dirname(wranglerSnap.path);
+      const args = ['x', 'wrangler', 'deploy', '--config', wranglerSnap.path, '--env', target];
+      if (dryRun && dryRunOutDir) {
+        args.push('--dry-run', '--outdir', dryRunOutDir);
+      }
+      invocation = {
+        command: 'bun',
+        args,
+        cwd,
+        dryRun,
+        service,
+        target,
+        configPath: wranglerSnap.path,
+        configSha256: wranglerSnap.sha256,
+        envFilePath: envSnap ? envSnap.path : null,
+        envSha256: envSnap ? envSnap.sha256 : null,
+        env: { ...process.env },
+      };
+    } else {
+      const args = ['x', 'wrangler', 'pages', 'deploy', distAdminDir, '--project-name', `suvra-admin-${target}`];
+      if (dryRun) {
+        args.push('--branch', target);
+      }
+      invocation = {
+        command: 'bun',
+        args,
+        cwd: resolvedRoot,
+        dryRun,
+        service,
+        target,
+        configPath: null,
+        configSha256: null,
+        envFilePath: envSnap ? envSnap.path : null,
+        envSha256: envSnap ? envSnap.sha256 : null,
+        env: { ...process.env },
+      };
+    }
   }
 
   // Never spawn an actual non-dry-run remote deploy without explicit runtime confirmation token

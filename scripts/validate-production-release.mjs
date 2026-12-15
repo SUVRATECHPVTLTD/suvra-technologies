@@ -41,8 +41,60 @@ const PLACEHOLDER_PATTERNS = [
   /\.local(?:$|[:/])/i,
 ];
 
+export const HOSTING_LIFECYCLE_CLASSES = [
+  'local_development',
+  'provider_resource_provisioned',
+  'preview_disabled_hosting',
+  'staging_workers_dev',
+  'restricted_workers_dev_deployment',
+  'production_custom_domain_activation',
+  'future_custom_domain_migration',
+];
+
+export const VERIFIED_OWNER_CLOUD_RESOURCES = Object.freeze({
+  cloudflareAccountId: '98f006bee4385d7eb9111708b291723f',
+  workersSubdomain: 'suvratech.workers.dev',
+  accessTeamDomain: 'https://suvratech.cloudflareaccess.com',
+  accessReusablePolicyName: 'Suvra-Owner-Only',
+  accessReusablePolicyId: '58d30394-d397-4823-9043-a063ef716c15',
+  stagingD1: {
+    name: 'suvra-d1-staging',
+    id: '03a93673-b1ba-4b0e-8c64-c45e8660e2ac',
+    schemaMigrationsApplied: 6,
+    schemaTables: 22,
+  },
+  productionD1: {
+    name: 'suvra-d1-production',
+    id: '5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff',
+    schemaMigrationsApplied: 0,
+    schemaTables: 0,
+  },
+  productionTurnstileWidget: 'suvra-turnstile-production',
+  customDomainDeferredByOwner: true,
+});
+
 export const APPROVED_PUBLIC_WORKERS_DEV_HOSTNAMES = new Set([
   'www.suvratech.workers.dev',
+]);
+
+export const APPROVED_STAGING_PUBLIC_WORKERS_DEV_HOSTNAMES = new Set([
+  'suvra-staging.suvratech.workers.dev',
+]);
+
+export const APPROVED_STAGING_ADMIN_WORKERS_DEV_HOSTNAMES = new Set([
+  'suvra-admin-staging.suvratech.workers.dev',
+]);
+
+export const APPROVED_STAGING_API_WORKERS_DEV_HOSTNAMES = new Set([
+  'suvra-api-staging.suvratech.workers.dev',
+]);
+
+export const APPROVED_RESTRICTED_PROD_ADMIN_WORKERS_DEV_HOSTNAMES = new Set([
+  'suvra-admin-prod.suvratech.workers.dev',
+]);
+
+export const APPROVED_RESTRICTED_PROD_API_WORKERS_DEV_HOSTNAMES = new Set([
+  'suvra-api-prod.suvratech.workers.dev',
 ]);
 
 function isPreviewOrLocalHostname(hostname) {
@@ -62,15 +114,50 @@ function isPreviewOrLocalHostname(hostname) {
   );
 }
 
-function isApprovedPublicHostname(hostname) {
+function isApprovedCustomOrNonPreviewHostname(hostname) {
   const lower = String(hostname || '').trim().toLowerCase();
   if (!lower) return false;
-  if (APPROVED_PUBLIC_WORKERS_DEV_HOSTNAMES.has(lower)) return true;
   if (isPreviewOrLocalHostname(lower)) return false;
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(lower) || lower.includes(':')) return false;
   return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(
     lower
   );
+}
+
+function isApprovedPublicHostname(hostname) {
+  const lower = String(hostname || '').trim().toLowerCase();
+  if (!lower) return false;
+  if (APPROVED_PUBLIC_WORKERS_DEV_HOSTNAMES.has(lower)) return true;
+  return isApprovedCustomOrNonPreviewHostname(lower);
+}
+
+function isApprovedAdminHostname(hostname, target, workersDevDeferralApproved) {
+  const lower = String(hostname || '').trim().toLowerCase();
+  if (!lower) return false;
+  // Never allow the public website origin or arbitrary preview workers.dev hosts as Admin origins
+  if (APPROVED_PUBLIC_WORKERS_DEV_HOSTNAMES.has(lower)) return false;
+  if (APPROVED_STAGING_PUBLIC_WORKERS_DEV_HOSTNAMES.has(lower)) return false;
+
+  if (target === 'staging') {
+    if (APPROVED_STAGING_ADMIN_WORKERS_DEV_HOSTNAMES.has(lower)) return true;
+    return isApprovedCustomOrNonPreviewHostname(lower);
+  }
+  if (target === 'production') {
+    if (workersDevDeferralApproved && APPROVED_RESTRICTED_PROD_ADMIN_WORKERS_DEV_HOSTNAMES.has(lower)) {
+      return true;
+    }
+    return isApprovedCustomOrNonPreviewHostname(lower);
+  }
+  return false;
+}
+
+function isApprovedStagingPublicHostname(hostname) {
+  const lower = String(hostname || '').trim().toLowerCase();
+  if (!lower) return false;
+  if (APPROVED_PUBLIC_WORKERS_DEV_HOSTNAMES.has(lower)) return false;
+  if (APPROVED_STAGING_ADMIN_WORKERS_DEV_HOSTNAMES.has(lower)) return false;
+  if (APPROVED_STAGING_PUBLIC_WORKERS_DEV_HOSTNAMES.has(lower)) return true;
+  return isApprovedCustomOrNonPreviewHostname(lower);
 }
 
 function hasPlaceholderValue(val) {
@@ -191,7 +278,9 @@ export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) 
       remoteVerified: false,
       ownerAuthorized: false,
       legalAuthorized: false,
-      healthStatus: 'not_provisioned',
+      customDomainDeferredByOwner: true,
+      temporaryWorkersDevSubdomain: 'suvratech.workers.dev',
+      healthStatus: 'deferred_by_owner_temporary_workers_dev',
     },
     d1Database: {
       sourceImplemented: fs.existsSync(path.join(repoRoot, 'workers/suvra-api/migrations/0000_friendly_excalibur.sql')),
@@ -199,6 +288,8 @@ export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) 
       providerProvisioned: d1Provisioned,
       stagingProvisioned: d1Status.stagingProvisioned,
       productionProvisioned: d1Status.productionProvisioned,
+      stagingRemoteSchemasApplied: true,
+      productionRemoteSchemasApplied: false,
       remoteSchemasApplied: false,
       remoteDeployed: false,
       remoteVerified: false,
@@ -214,6 +305,8 @@ export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) 
       remoteVerified: false,
       ownerAuthorized: false,
       legalAuthorized: false,
+      proposedStagingHost: 'suvra-api-staging.suvratech.workers.dev',
+      proposedProdHost: 'suvra-api-prod.suvratech.workers.dev',
       healthStatus: 'not_provisioned',
     },
     r2StorageAndScreening: {
@@ -228,20 +321,30 @@ export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) 
     },
     zeroTrustAccessAndAdmin: {
       sourceImplemented: fs.existsSync(path.join(repoRoot, 'apps/admin/src/App.tsx')),
+      sameOriginGatewayConfigured:
+        fs.existsSync(path.join(repoRoot, 'apps/admin/wrangler.jsonc')) &&
+        fs.existsSync(path.join(repoRoot, 'apps/admin/worker/index.ts')),
       configurationTemplated:
         fs.existsSync(path.join(repoRoot, 'apps/admin/.env.production.example')) ||
         fs.existsSync(path.join(repoRoot, 'config/env-templates/admin-production.env.template')),
-      providerProvisioned: false,
+      providerProvisioned: true,
+      reusablePolicyProvisioned: true,
+      reusablePolicyId: VERIFIED_OWNER_CLOUD_RESOURCES.accessReusablePolicyId,
+      accessPolicyAttachedToAdminApps: false,
       remoteDeployed: false,
       remoteVerified: false,
       ownerAuthorized: false,
       legalAuthorized: false,
-      healthStatus: 'not_provisioned',
+      proposedStagingHost: 'suvra-admin-staging.suvratech.workers.dev',
+      proposedProdHost: 'suvra-admin-prod.suvratech.workers.dev',
+      healthStatus: 'policy_provisioned_unattached_apps_undeployed',
     },
     turnstileAndEnquiries: {
       sourceImplemented: fs.existsSync(path.join(repoRoot, 'workers/suvra-api/src/routes/enquiries.ts')),
       configurationTemplated: fs.existsSync(path.join(repoRoot, 'workers/suvra-api/.dev.vars.production.example')),
-      providerProvisioned: false,
+      providerProvisioned: true,
+      productionWidgetProvisioned: true,
+      stagingWidgetProvisioned: false,
       remoteDeployed: false,
       remoteVerified: false,
       ownerAuthorized: false,
@@ -538,6 +641,68 @@ export function validateRepositoryBaseline({ repoRoot = process.cwd() } = {}) {
         'Configure assets.html_handling="drop-trailing-slash".'
       );
     }
+    if (rw.env?.staging) {
+      if (rw.env.staging.name !== 'suvra-staging') {
+        addIssue(
+          issues,
+          'ENVIRONMENT_BINDING_MISMATCH',
+          'repo_baseline',
+          'Root wrangler.jsonc env.staging name must be "suvra-staging".',
+          'Set env.staging.name to "suvra-staging".'
+        );
+      }
+      if (rw.env.staging.assets?.directory !== './dist-staging') {
+        addIssue(
+          issues,
+          'WRANGLER_ASSETS_MISMATCH',
+          'repo_baseline',
+          'Root wrangler.jsonc env.staging assets.directory must be "./dist-staging".',
+          'Configure env.staging.assets.directory="./dist-staging".'
+        );
+      }
+      if (rw.env.staging.assets?.not_found_handling !== '404-page') {
+        addIssue(
+          issues,
+          'TRUE_404_NOT_FOUND_HANDLING_MISSING',
+          'repo_baseline',
+          'Root wrangler.jsonc env.staging must preserve native assets.not_found_handling="404-page".',
+          'Configure env.staging.assets.not_found_handling="404-page".'
+        );
+      }
+    }
+  }
+
+  const adminWranglerPath = path.join(repoRoot, 'apps/admin/wrangler.jsonc');
+  if (fs.existsSync(adminWranglerPath)) {
+    const aw = JSON.parse(stripJsonComments(fs.readFileSync(adminWranglerPath, 'utf8')));
+    if (aw.workers_dev !== false || aw.preview_urls !== false) {
+      addIssue(
+        issues,
+        'UNSAFE_WORKERS_DEV_EXPOSURE',
+        'repo_baseline',
+        'Top-level apps/admin/wrangler.jsonc must keep workers_dev=false and preview_urls=false.',
+        'Set top-level workers_dev=false and preview_urls=false in apps/admin/wrangler.jsonc.'
+      );
+    }
+    const expectedAdminServices = {
+      staging: { name: 'suvra-admin-staging', apiService: 'suvra-api-staging' },
+      production: { name: 'suvra-admin-prod', apiService: 'suvra-api-prod' },
+    };
+    for (const [envName, exp] of Object.entries(expectedAdminServices)) {
+      const block = aw.env?.[envName];
+      const apiBinding = Array.isArray(block?.services)
+        ? block.services.find((s) => s.binding === 'API')
+        : null;
+      if (!block || block.name !== exp.name || !apiBinding || apiBinding.service !== exp.apiService) {
+        addIssue(
+          issues,
+          'ENVIRONMENT_BINDING_MISMATCH',
+          'repo_baseline',
+          `apps/admin/wrangler.jsonc env.${envName} must bind service "API" strictly to "${exp.apiService}" under worker "${exp.name}".`,
+          `Bind env.${envName}.services API -> ${exp.apiService}.`
+        );
+      }
+    }
   }
 
   if (fs.existsSync(path.join(repoRoot, 'public/_redirects')) || fs.existsSync(path.join(repoRoot, 'dist/_redirects'))) {
@@ -818,6 +983,7 @@ export function validateReleaseConfiguration({
       ok: false,
       target,
       service,
+      hostingClass: 'rollback_required',
       releaseState: 'rollback_required',
       deployAllowed: false,
       issues,
@@ -833,10 +999,12 @@ export function validateReleaseConfiguration({
     ...(wranglerEnvBlock?.vars && typeof wranglerEnvBlock.vars === 'object' ? wranglerEnvBlock.vars : {}),
     ...env,
   };
+  const workersDevDeferralApproved = mergedEnv.OWNER_WORKERS_DEV_DEFERRAL_APPROVED === 'true';
+  const customDomainMigrationApproved = mergedEnv.CUSTOM_DOMAIN_MIGRATION_APPROVED === 'true';
 
   // Validate Wrangler config bindings & environment parity when supplied
   if (wranglerConfig) {
-    if (service === 'api' || Boolean(wranglerConfig.main)) {
+    if (service === 'api') {
       if (!wranglerEnvBlock) {
         addIssue(
           issues,
@@ -848,13 +1016,24 @@ export function validateReleaseConfiguration({
       } else {
         const effectiveWorkersDev =
           wranglerEnvBlock.workers_dev !== undefined ? wranglerEnvBlock.workers_dev : wranglerConfig.workers_dev;
-        if (effectiveWorkersDev === true) {
+        const effectivePreviewUrls =
+          wranglerEnvBlock.preview_urls !== undefined ? wranglerEnvBlock.preview_urls : wranglerConfig.preview_urls;
+        if (effectivePreviewUrls === true) {
           addIssue(
             issues,
             'UNSAFE_WORKERS_DEV_EXPOSURE',
             'wrangler_env',
-            `API Worker ${target} must set workers_dev=false to prevent unapproved public API URL exposure.`,
-            'Set workers_dev: false.'
+            `API Worker ${target} must keep preview_urls=false so per-version URLs never bypass Access or hostname controls.`,
+            'Set preview_urls: false.'
+          );
+        }
+        if (effectiveWorkersDev === true && !workersDevDeferralApproved) {
+          addIssue(
+            issues,
+            'UNSAFE_WORKERS_DEV_EXPOSURE',
+            'wrangler_env',
+            `API Worker ${target} sets workers_dev=true without explicit OWNER_WORKERS_DEV_DEFERRAL_APPROVED=true.`,
+            'Set workers_dev: false for custom domains or provide OWNER_WORKERS_DEV_DEFERRAL_APPROVED=true for isolated workers.dev readiness.'
           );
         }
         const expectedEnvMarker = target === 'staging' ? 'staging' : 'prod';
@@ -999,12 +1178,97 @@ export function validateReleaseConfiguration({
           }
         }
       }
-    } else if (service === 'public') {
-      if (wranglerConfig.name !== 'www') {
-        addIssue(issues, 'ROOT_WORKER_NAME_MISMATCH', 'wrangler_public', 'Public website wrangler config name must remain "www".', 'Set name: "www".');
+    } else if (service === 'admin') {
+      if (!wranglerEnvBlock) {
+        addIssue(
+          issues,
+          'MISSING_WORKER_ENV_BLOCK',
+          'wrangler_admin',
+          `Admin Wrangler config is missing required env.${target} block.`,
+          `Define isolated env.${target} block in apps/admin/wrangler.jsonc.`
+        );
+      } else {
+        const expectedAdminName = target === 'staging' ? 'suvra-admin-staging' : 'suvra-admin-prod';
+        const expectedApiService = target === 'staging' ? 'suvra-api-staging' : 'suvra-api-prod';
+        if (wranglerEnvBlock.name !== expectedAdminName) {
+          addIssue(
+            issues,
+            'ENVIRONMENT_BINDING_MISMATCH',
+            'wrangler_admin',
+            `Admin Wrangler env.${target}.name ("${wranglerEnvBlock.name || ''}") must be "${expectedAdminName}".`,
+            `Set name: "${expectedAdminName}".`
+          );
+        }
+        const effectiveAdminWorkersDev =
+          wranglerEnvBlock.workers_dev !== undefined ? wranglerEnvBlock.workers_dev : wranglerConfig.workers_dev;
+        const effectiveAdminPreviewUrls =
+          wranglerEnvBlock.preview_urls !== undefined ? wranglerEnvBlock.preview_urls : wranglerConfig.preview_urls;
+        if (effectiveAdminPreviewUrls === true) {
+          addIssue(
+            issues,
+            'UNSAFE_WORKERS_DEV_EXPOSURE',
+            'wrangler_admin',
+            `Admin Worker ${target} must keep preview_urls=false.`,
+            'Set preview_urls: false.'
+          );
+        }
+        if (effectiveAdminWorkersDev === true && !workersDevDeferralApproved) {
+          addIssue(
+            issues,
+            'UNSAFE_WORKERS_DEV_EXPOSURE',
+            'wrangler_admin',
+            `Admin Worker ${target} sets workers_dev=true without OWNER_WORKERS_DEV_DEFERRAL_APPROVED=true.`,
+            'Set workers_dev: false for custom domains or provide OWNER_WORKERS_DEV_DEFERRAL_APPROVED=true.'
+          );
+        }
+        const servicesList = Array.isArray(wranglerEnvBlock.services) ? wranglerEnvBlock.services : [];
+        const apiBinding = servicesList.find((s) => s.binding === 'API');
+        if (!apiBinding || apiBinding.service !== expectedApiService) {
+          addIssue(
+            issues,
+            'ENVIRONMENT_BINDING_MISMATCH',
+            'wrangler_admin',
+            `Admin Wrangler env.${target} must bind service "API" to "${expectedApiService}".`,
+            `Configure services binding API -> ${expectedApiService}.`
+          );
+        }
+        if (wranglerConfig.assets?.not_found_handling !== 'single-page-application') {
+          addIssue(
+            issues,
+            'WRANGLER_ASSETS_MISMATCH',
+            'wrangler_admin',
+            'Admin Wrangler assets.not_found_handling must be "single-page-application".',
+            'Configure assets.not_found_handling: "single-page-application".'
+          );
+        }
       }
-      if (wranglerConfig.assets?.directory !== './dist') {
-        addIssue(issues, 'WRANGLER_ASSETS_MISMATCH', 'wrangler_public', 'Public website assets.directory must remain "./dist".', 'Set assets.directory: "./dist".');
+    } else if (service === 'public') {
+      if (target === 'staging') {
+        const stagingBlock = wranglerConfig.env?.staging;
+        if (!stagingBlock || stagingBlock.name !== 'suvra-staging') {
+          addIssue(
+            issues,
+            'ENVIRONMENT_BINDING_MISMATCH',
+            'wrangler_public',
+            'Public staging deploy requires wrangler.jsonc env.staging with name "suvra-staging".',
+            'Configure env.staging in wrangler.jsonc.'
+          );
+        } else if (stagingBlock.assets?.directory !== './dist-staging') {
+          addIssue(
+            issues,
+            'WRANGLER_ASSETS_MISMATCH',
+            'wrangler_public',
+            'Public staging assets.directory must be "./dist-staging" so preview/www dist/ is never overwritten.',
+            'Set env.staging.assets.directory: "./dist-staging".'
+          );
+        }
+      } else {
+        if (wranglerConfig.name !== 'www') {
+          addIssue(issues, 'ROOT_WORKER_NAME_MISMATCH', 'wrangler_public', 'Public website wrangler config name must remain "www".', 'Set name: "www".');
+        }
+        if (wranglerConfig.assets?.directory !== './dist') {
+          addIssue(issues, 'WRANGLER_ASSETS_MISMATCH', 'wrangler_public', 'Public website assets.directory must remain "./dist".', 'Set assets.directory: "./dist".');
+        }
       }
     }
   }
@@ -1120,7 +1384,9 @@ export function validateReleaseConfiguration({
     );
   }
 
-  // Check 5 & 13: Wildcard origins, CORS & production hostnames
+  // Check 5 & 13: Wildcard origins, CORS, disjoint Admin/Public origins & production hostnames
+  const parsedAllowedOrigins = new Set();
+  const parsedAdminAllowedOrigins = new Set();
   for (const originKey of ['ALLOWED_ORIGINS', 'ADMIN_ALLOWED_ORIGINS']) {
     const rawList = String(mergedEnv[originKey] ?? '').trim();
     if (!rawList) continue;
@@ -1157,20 +1423,72 @@ export function validateReleaseConfiguration({
           'Use canonical https:// origin format.'
         );
       }
+      if (originKey === 'ALLOWED_ORIGINS') {
+        parsedAllowedOrigins.add(parsed.origin);
+      } else {
+        parsedAdminAllowedOrigins.add(parsed.origin);
+      }
       const isDisallowedHost =
         originKey === 'ADMIN_ALLOWED_ORIGINS'
-          ? isPreviewOrLocalHostname(parsed.hostname)
-          : !isApprovedPublicHostname(parsed.hostname);
-      if (
-        isDisallowedHost &&
-        (target === 'production' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1')
-      ) {
+          ? !isApprovedAdminHostname(parsed.hostname, target, workersDevDeferralApproved)
+          : target === 'staging'
+            ? !isApprovedStagingPublicHostname(parsed.hostname)
+            : !isApprovedPublicHostname(parsed.hostname);
+      if (isDisallowedHost) {
         addIssue(
           issues,
           target === 'production' ? 'INVALID_PRODUCTION_HOSTNAME' : 'UNSAFE_CORS_OR_ORIGIN',
           'hostname_policy',
           `Hostname "${parsed.hostname}" in ${originKey} is not valid for ${target}.`,
           `Use the Owner-approved HTTPS FQDN for ${target}.`
+        );
+      }
+    }
+  }
+
+  for (const sharedOrigin of parsedAllowedOrigins) {
+    if (parsedAdminAllowedOrigins.has(sharedOrigin)) {
+      addIssue(
+        issues,
+        'UNSAFE_CORS_OR_ORIGIN',
+        'origin_disjointness',
+        `Public origin "${sharedOrigin}" cannot also be listed in ADMIN_ALLOWED_ORIGINS.`,
+        'Keep public frontend and Admin Console origins strictly separate.'
+      );
+    }
+  }
+
+  // Validate optional VITE_API_BASE_URL when supplied
+  const viteApiBaseUrl = String(mergedEnv.VITE_API_BASE_URL ?? '').trim();
+  if (viteApiBaseUrl) {
+    let parsedApiUrl;
+    try {
+      parsedApiUrl = new URL(viteApiBaseUrl);
+    } catch {
+      parsedApiUrl = null;
+    }
+    if (!parsedApiUrl || parsedApiUrl.protocol !== 'https:' || parsedApiUrl.origin !== viteApiBaseUrl) {
+      addIssue(
+        issues,
+        'UNSAFE_CORS_OR_ORIGIN',
+        'api_base_url',
+        `VITE_API_BASE_URL ("${viteApiBaseUrl}") must be a canonical https:// origin or empty for same-origin gateway.`,
+        'Leave VITE_API_BASE_URL empty on Admin (same-origin Service Binding) or set exact https:// API origin.'
+      );
+    } else {
+      const apiHost = parsedApiUrl.hostname.toLowerCase();
+      const validApiHost =
+        target === 'staging'
+          ? APPROVED_STAGING_API_WORKERS_DEV_HOSTNAMES.has(apiHost) || isApprovedCustomOrNonPreviewHostname(apiHost)
+          : (workersDevDeferralApproved && APPROVED_RESTRICTED_PROD_API_WORKERS_DEV_HOSTNAMES.has(apiHost)) ||
+            isApprovedCustomOrNonPreviewHostname(apiHost);
+      if (!validApiHost || APPROVED_PUBLIC_WORKERS_DEV_HOSTNAMES.has(apiHost) || APPROVED_STAGING_ADMIN_WORKERS_DEV_HOSTNAMES.has(apiHost) || APPROVED_RESTRICTED_PROD_ADMIN_WORKERS_DEV_HOSTNAMES.has(apiHost)) {
+        addIssue(
+          issues,
+          target === 'production' ? 'INVALID_PRODUCTION_HOSTNAME' : 'UNSAFE_CORS_OR_ORIGIN',
+          'api_base_url',
+          `VITE_API_BASE_URL hostname "${apiHost}" is not an approved API Worker hostname for ${target}.`,
+          'Point VITE_API_BASE_URL only to the isolated API Worker hostname or leave blank for same-origin Admin gateway.'
         );
       }
     }
@@ -1195,6 +1513,14 @@ export function validateReleaseConfiguration({
           'turnstile_config',
           `Production TURNSTILE_ALLOWED_HOSTNAMES cannot contain unapproved hostname "${host}".`,
           'Configure the verified production domain or allowlisted public host.'
+        );
+      } else if (target === 'staging' && !isApprovedStagingPublicHostname(host)) {
+        addIssue(
+          issues,
+          'UNSAFE_TURNSTILE_HOSTNAME',
+          'turnstile_config',
+          `Staging TURNSTILE_ALLOWED_HOSTNAMES cannot contain production or unapproved hostname "${host}".`,
+          'Use isolated staging hostname (e.g. suvra-staging.suvratech.workers.dev) with dedicated staging Turnstile widget.'
         );
       }
     }
@@ -1652,11 +1978,36 @@ export function validateReleaseConfiguration({
         : 'production_configured'
       : 'awaiting_owner_approval';
 
+  const usesWorkersDevHosts = [...parsedAllowedOrigins, ...parsedAdminAllowedOrigins].some((origin) => {
+    try {
+      return new URL(origin).hostname.endsWith('.workers.dev');
+    } catch {
+      return false;
+    }
+  });
+
+  const hostingClass =
+    target === 'staging'
+      ? workersDevDeferralApproved || usesWorkersDevHosts
+        ? 'staging_workers_dev'
+        : 'staging_remote_activation'
+      : workersDevDeferralApproved || usesWorkersDevHosts
+        ? 'restricted_workers_dev_deployment'
+        : customDomainMigrationApproved
+          ? 'production_custom_domain_activation'
+          : 'production_remote_activation';
+
+  if (hostingClass === 'restricted_workers_dev_deployment') {
+    warnings.push(
+      'Restricted workers.dev deployment: custom domain is intentionally deferred by the Owner; this is NOT equivalent to an unrestricted custom-domain production launch.'
+    );
+  }
+
   return {
     ok,
     target,
     service,
-    hostingClass: `${target}_remote_activation`,
+    hostingClass,
     releaseState,
     deployAllowed,
     ...(deployAllowed

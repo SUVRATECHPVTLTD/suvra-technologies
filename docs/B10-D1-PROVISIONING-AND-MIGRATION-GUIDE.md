@@ -1,21 +1,23 @@
 # Suvra Technologies — B10 D1 Provisioning & Migration Guide
 
-**Covered Sections**: 31–33, 38  
-**B10-B.1 Status**: `STAGING & PRODUCTION D1 BINDINGS CONFIGURED (EMPTY / UNMIGRATED REMOTELY — LOCAL SENTINEL PRESERVED)`  
-**Verified Baseline Commit**: `53430fa0053372c5a61d42efcc6775472c63ed74`
+**Covered Sections**: 31–33, 38 (`B10-B.4` Updated `2026-12-15`)  
+**Current Verified Remote D1 State**:
+- **Staging (`suvra-d1-staging`)**: `REMOTELY MIGRATED & INITIALIZED BY OWNER` (`6` migrations applied, `0` pending, `22` app tables / `25` visible SQLite tables, `74` init queries, `0.57 MB`, `14` unpublished INR pricing rows, `ai_backend_enabled = 0`, `0` enquiries, `0` Admin identities — **DO NOT RESET OR RE-APPLY**)
+- **Production (`suvra-d1-production`)**: `PROVISIONED EMPTY (0 TABLES)` — gated behind staging verification and backup readiness (`GATE-06` / `GATE-10`)
+**Verified Baseline Commit**: `4596b3c31c7afa107ad306ff9be5a7ef1a72eeb5`
 
 ---
 
 ## 1. Environment Isolation & Provisioned D1 Inventory
 
-| Environment | Worker Name | Binding | Database Name | Database ID | Migrations Dir / Table | Current Remote Schema State |
+| Environment | Worker Name | Binding | Database Name | Database ID | Migrations Dir / Table | Current Remote Schema State (`2026-12-15`) |
 |---|---|---|---|---|---|---|
 | **local** | `suvra-api` | `DB` | `suvra-d1-local` | `00000000-0000-0000-0000-000000000000` (Sentinel) | `migrations` / `d1_migrations` | Local Miniflare only (`--persist-to` isolated) |
-| **staging** | `suvra-api-staging` | `DB` | `suvra-d1-staging` | `03a93673-b1ba-4b0e-8c64-c45e8660e2ac` | `migrations` / `d1_migrations` | Provisioned by Owner; `0` tables (`0000`–`0005` pending) |
-| **production** | `suvra-api-prod` | `DB` | `suvra-d1-production` | `5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff` | `migrations` / `d1_migrations` | Provisioned by Owner; `0` tables (`0000`–`0005` pending) |
+| **staging** | `suvra-api-staging` | `DB` | `suvra-d1-staging` | `03a93673-b1ba-4b0e-8c64-c45e8660e2ac` | `migrations` / `d1_migrations` | **Migrated & Initialized by Owner** (`6/6` applied, `22` app tables, `14` unpublished INR rows, `ai_backend_enabled = 0`, `0` enquiries, `0` Admin identities — do not modify) |
+| **production** | `suvra-api-prod` | `DB` | `suvra-d1-production` | `5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff` | `migrations` / `d1_migrations` | **Provisioned empty by Owner**; `0` tables (`0000`–`0005` pending guarded cutover) |
 
 - **Strict Isolation**: `workers/suvra-api/wrangler.jsonc` keeps `00000000-0000-0000-0000-000000000000` strictly on top-level local binding. `scripts/validate-production-release.mjs` and `scripts/guarded-d1-migrate.mjs` reject local sentinel IDs remotely and block any shared `database_id` or `database_name` across staging and production.
-- **Disabled Activation Preservation**: Remote `r2_buckets` remain `[]`, `workers_dev` remains `false`, Workers AI binding remains omitted, and all operational flags (`ENABLE_ASSISTANT_AI`, `ENABLE_ENQUIRY_INTAKE`, `ENABLE_PUBLIC_CMS_API`, `ENABLE_PRICING_PUBLICATION`, `ENABLE_MEDIA_STORAGE`) remain `"false"`.
+- **Disabled Activation Preservation**: Remote `r2_buckets` remain `[]`, `preview_urls` remains `false`, Workers AI binding remains omitted, and all operational flags (`ENABLE_ASSISTANT_AI`, `ENABLE_ENQUIRY_INTAKE`, `ENABLE_PUBLIC_CMS_API`, `ENABLE_PRICING_PUBLICATION`, `ENABLE_MEDIA_STORAGE`) remain `"false"`.
 
 ### Verified Migration Chain (`6` Files -> `22` Application Tables + `d1_migrations`)
 
@@ -40,31 +42,24 @@ Remote migrations are **never** run automatically on Git push, CI, or local test
 5. `OWNER_REMOTE_MIGRATION_APPROVED=true` and `CONFIRM_EXPLICIT_REMOTE_MIGRATION=true` are explicitly present.
 6. Production additionally requires staging completion evidence (`STAGING_MIGRATION_VERIFIED=true` or `--staging-verified-evidence`) and pre-change backup readiness (`PRODUCTION_BACKUP_READINESS_VERIFIED=true`).
 
-### Exact Owner-Executable Commands (Do Not Execute Until Gate Ready)
+### Exact Read-Only Inspection & Production Cutover Commands
 
-#### Staging (`suvra-d1-staging` · `03a93673-b1ba-4b0e-8c64-c45e8660e2ac`)
+#### Staging (`suvra-d1-staging` · `03a93673-b1ba-4b0e-8c64-c45e8660e2ac` — Already Migrated & Initialized)
 ```bash
-# 1. Inspect local migration plan (dry-run; safe offline)
-node scripts/guarded-d1-migrate.mjs --target staging --database-id 03a93673-b1ba-4b0e-8c64-c45e8660e2ac --dry-run --json
-
-# 2. Check remote migration state (read-only)
+# Do NOT reset, recreate, or re-run migrations on staging unless explicitly authorized by Owner.
+# Read-only inspection only (when Owner verifies remotely):
 bun x --cwd workers/suvra-api wrangler d1 migrations list DB --env staging --remote
 
-# 3. Apply migrations 0000-0005 to staging remotely after Owner sign-off
-OWNER_REMOTE_MIGRATION_APPROVED=true CONFIRM_EXPLICIT_REMOTE_MIGRATION=true \
-  node scripts/guarded-d1-migrate.mjs --target staging --database-id 03a93673-b1ba-4b0e-8c64-c45e8660e2ac --execute-remote
-
-# 4. Verify 22 application tables + d1_migrations
 bun x --cwd workers/suvra-api wrangler d1 execute suvra-d1-staging --env staging --remote \
   --command "SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';"
 ```
 
-#### Production (`suvra-d1-production` · `5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff`)
+#### Production (`suvra-d1-production` · `5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff` — Currently Empty, Pending `GATE-06`)
 ```bash
-# 1. Inspect production migration plan (dry-run)
+# 1. Inspect production migration plan (dry-run; safe offline)
 node scripts/guarded-d1-migrate.mjs --target production --database-id 5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff --dry-run --json
 
-# 2. Pre-change production backup/export check
+# 2. Pre-change production export/backup check
 bun x --cwd workers/suvra-api wrangler d1 export suvra-d1-production --env production --remote \
   --output /tmp/pre-migration-suvra-d1-production.sql
 
@@ -79,7 +74,7 @@ STAGING_MIGRATION_VERIFIED=true PRODUCTION_BACKUP_READINESS_VERIFIED=true \
 ## 3. Separated Environment Initialization (`workers/suvra-api/scripts/init-db.ts`)
 
 1. **Local Development** (`--env local`): Initializes local disposable Miniflare state (`--persist-to`) cleanly. Never targets remote databases.
-2. **Staging Verification** (`--env staging --database-id 03a93673-b1ba-4b0e-8c64-c45e8660e2ac`): Initializes baseline + optional `--synthetic-verification` (non-PII audit verification marker strictly prohibited on production).
+2. **Staging Verification** (`--env staging --database-id 03a93673-b1ba-4b0e-8c64-c45e8660e2ac`): **Already executed remotely by Owner (`74` init queries, clean `0` enquiries/admins, `14` unpublished INR pricing rows, `ai_backend_enabled = 0`)**. Optional `--synthetic-verification` exists solely for non-prod audit verification and is strictly banned on production.
 3. **Production Clean Baseline Only** (`--env production --database-id 5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff`):
    - **Fail-closed bans**: Rejects `--synthetic-verification`, `--dev-fixtures`, `--seed-test-admin`, `--publish-pricing`, and `--enable-ai`.
    - Initializes strictly: `14` `pricing_configs` (`pricing_status = 'unpublished'`, `is_published = 0`, INR `en-IN`), `assistant_config` (`id = 'default'`, `ai_backend_enabled = 0`), `assistant_circuit_breaker` (`closed`), `storage_usage_counters` (`public_cms` & `private_attachments` at `0` bytes), verified baseline insights/blueprints (`is_concept = 1`), and grounding FAQs.

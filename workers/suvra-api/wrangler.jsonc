@@ -4,6 +4,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-29",
   "workers_dev": false,
+  "preview_urls": false,
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1
@@ -74,6 +75,9 @@
   "env": {
     "staging": {
       "name": "suvra-api-staging",
+      // Isolated temporary workers.dev hosting (suvra-api-staging.suvratech.workers.dev) with preview_urls disabled; Admin console routes via same-origin Service Binding.
+      "workers_dev": true,
+      "preview_urls": false,
       // Isolated staging D1 provisioned by Owner (remote schema migrations & activation remain gated until B10-B approval).
       "d1_databases": [
         {
@@ -128,6 +132,9 @@
     },
     "production": {
       "name": "suvra-api-prod",
+      // Temporary Owner-approved workers.dev hosting (suvra-api-prod.suvratech.workers.dev) while custom domain is deferred; set workers_dev=false and bind routes during custom-domain migration.
+      "workers_dev": true,
+      "preview_urls": false,
       // Isolated production D1 provisioned by Owner (remote schema migrations & activation remain gated until staging verification and B10-B approval).
       "d1_databases": [
         {

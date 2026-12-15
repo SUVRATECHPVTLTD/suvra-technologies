@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "NODE_ENV=production vite build",
+    "build:staging": "ALLOW_INDEXING=false VITE_ALLOW_INDEXING=false NODE_ENV=production vite build --outDir dist-staging",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist dist-staging dist-admin server.js",
     "lint": "tsc --noEmit",
     "env:validate-sources": "node scripts/materialize-env-templates.mjs --mode validate-sources",
     "env:materialize": "node scripts/materialize-env-templates.mjs --mode materialize",

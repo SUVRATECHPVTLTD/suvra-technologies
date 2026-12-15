@@ -86,7 +86,17 @@ jobs:
             exit 1
           fi
           bun run deploy:preview:dry-run
-          echo "Frontend bundle confidentiality, true-404 config, and guarded preview dry-run checks passed."
+          bun run build:staging
+          grep -q "Disallow: /" dist-staging/robots.txt
+          grep -q 'noindex, nofollow' dist-staging/index.html
+          bun run --cwd apps/admin lint
+          bun run --cwd apps/admin build
+          ADMIN_DRY_OUT=$(mktemp -d)
+          ./workers/suvra-api/node_modules/.bin/wrangler deploy --config wrangler.jsonc --env staging --dry-run --outdir "$ADMIN_DRY_OUT/public-staging"
+          ./workers/suvra-api/node_modules/.bin/wrangler deploy --config apps/admin/wrangler.jsonc --env staging --dry-run --outdir "$ADMIN_DRY_OUT/staging"
+          ./workers/suvra-api/node_modules/.bin/wrangler deploy --config apps/admin/wrangler.jsonc --env production --dry-run --outdir "$ADMIN_DRY_OUT/production"
+          rm -rf "$ADMIN_DRY_OUT" dist-admin dist-staging
+          echo "Frontend bundle confidentiality, true-404 config, staging build, Admin gateway dry-runs, and guarded preview dry-run checks passed."
 
       - name: Audit frontend production and dev dependencies
         run: |
@@ -308,9 +318,9 @@ jobs:
       - name: Execute 34-scenario B09-R2 isolated E2E verification suite (including isolated Worker recovery)
         run: node scripts/verify-b09-e2e.mjs
 
-      - name: Verify no generated dist, dist-admin, state, or secret artifacts are tracked in git
+      - name: Verify no generated dist, dist-staging, dist-admin, state, or secret artifacts are tracked in git
         run: |
-          if git ls-files | grep -E '^(dist/|dist-admin/|dist-.*-e2e/|\.backup-state/|.*\.backup-state/)'; then
+          if git ls-files | grep -E '^(dist/|dist-staging/|dist-admin/|dist-.*-e2e/|\.backup-state/|.*\.backup-state/)'; then
             echo "ERROR: Generated build artifacts or backup state directories are tracked in git!"
             exit 1
           fi
