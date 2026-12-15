@@ -495,6 +495,67 @@ describe('B10 SEO, Prerendering, CSP Headers & Confidentiality Checks (Sections 
       expect(headersText).toContain('/admin\n  X-Robots-Tag: noindex, nofollow');
       expect(headersText).toContain('/api/*\n  X-Robots-Tag: noindex, nofollow');
       expect(headersText).toContain('/404.html\n  X-Robots-Tag: noindex, nofollow');
+
+      // Inspect pre-rendered /founder HTML & unified Schema.org JSON-LD graph
+      expect(pathnames).toContain('/founder');
+      const founderHtml = fs.readFileSync(path.join(tmpOut, 'founder', 'index.html'), 'utf8');
+      expect(founderHtml).toContain(
+        'Ravi Ranjan is an Indian Software Engineer, MCA graduate, and entrepreneur based in Jagdishpur, Muzaffarpur, Bihar, India. He is the Founder &amp; CEO of Suvra Technologies and the Founder of SUVRIXA, an India-focused hyperlocal second-hand book marketplace.'
+      );
+      expect(founderHtml).toContain('href="https://suvrixa.in/"');
+      expect(founderHtml).toContain('href="https://suvrixa.in/about"');
+      expect(founderHtml).toContain('href="https://www.linkedin.com/in/ravimeranjan/"');
+      expect(founderHtml).toContain('Jagdishpur, Muzaffarpur, Bihar, India');
+      expect(founderHtml).toContain('Ramdyalu, Muzaffarpur, Bihar, India');
+      expect(founderHtml).toContain('<meta property="og:type" content="profile" />');
+      expect(founderHtml).toContain(
+        '<link rel="canonical" href="https://www.suvratech.workers.dev/founder" />'
+      );
+
+      const jsonLdMatch = founderHtml.match(
+        /<script id="suvra-route-jsonld" type="application\/ld\+json">([\s\S]*?)<\/script>/
+      );
+      expect(Boolean(jsonLdMatch)).toBe(true);
+      const jsonLd = JSON.parse(jsonLdMatch![1]) as {
+        '@context': string;
+        '@graph': Array<Record<string, unknown>>;
+      };
+      expect(jsonLd['@context']).toBe('https://schema.org');
+      expect(Array.isArray(jsonLd['@graph'])).toBe(true);
+
+      const profilePages = jsonLd['@graph'].filter((n) => n['@type'] === 'ProfilePage');
+      const persons = jsonLd['@graph'].filter((n) => n['@type'] === 'Person');
+      const orgs = jsonLd['@graph'].filter((n) => n['@type'] === 'Organization');
+      const breadcrumbs = jsonLd['@graph'].filter((n) => n['@type'] === 'BreadcrumbList');
+
+      expect(profilePages).toHaveLength(1);
+      expect(persons).toHaveLength(1);
+      expect(orgs).toHaveLength(2);
+      expect(breadcrumbs).toHaveLength(1);
+
+      expect(profilePages[0].url).toBe('https://www.suvratech.workers.dev/founder');
+      expect(profilePages[0].mainEntity).toEqual({ '@id': 'https://suvrixa.in/about#founder' });
+
+      const person = persons[0];
+      expect(person['@id']).toBe('https://suvrixa.in/about#founder');
+      expect(person.name).toBe('Ravi Ranjan');
+      expect(person.url).toBe(undefined);
+      expect(person.mainEntityOfPage).toBe(undefined);
+      expect((person.homeLocation as Record<string, unknown>).name).toBe(
+        'Jagdishpur, Muzaffarpur, Bihar, India'
+      );
+      expect(person.sameAs).toContain('https://www.linkedin.com/in/ravimeranjan/');
+
+      const suvraOrg = orgs.find(
+        (o) => o['@id'] === 'https://www.suvratech.workers.dev/#organization'
+      );
+      const suvrixaOrg = orgs.find((o) => o['@id'] === 'https://suvrixa.in/#organization');
+      expect(Boolean(suvraOrg)).toBe(true);
+      expect(Boolean(suvrixaOrg)).toBe(true);
+      expect((suvraOrg!.address as Record<string, unknown>).postalCode).toBe('842002');
+      expect(suvrixaOrg!.url).toBe('https://suvrixa.in/');
+      expect(suvraOrg!.founder).toEqual({ '@id': 'https://suvrixa.in/about#founder' });
+      expect(suvrixaOrg!.founder).toEqual({ '@id': 'https://suvrixa.in/about#founder' });
     } finally {
       fs.rmSync(tmpOut, { recursive: true, force: true });
     }

@@ -157,9 +157,13 @@ export interface FounderProfile {
   positioning: string;
   establishedYear: number;
   headquarters: string;
+  founderLocation: string;
   linkedInUrl: string;
+  suvrixaUrl: string;
+  suvrixaAboutUrl: string;
   email: string;
   supportingHeadline: string;
+  founderIntroduction: string;
   supportingBiography: string;
   suvrixaDisclosure: string;
   displayMode: 'editorial_typography';

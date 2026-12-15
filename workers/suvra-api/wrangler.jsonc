@@ -74,8 +74,16 @@
   "env": {
     "staging": {
       "name": "suvra-api-staging",
-      // Isolated: no local D1/R2 inherited; remote bindings provisioned only after compliance gate approval.
-      "d1_databases": [],
+      // Isolated staging D1 provisioned by Owner (remote schema migrations & activation remain gated until B10-B approval).
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "suvra-d1-staging",
+          "database_id": "03a93673-b1ba-4b0e-8c64-c45e8660e2ac",
+          "migrations_dir": "migrations",
+          "migrations_table": "d1_migrations"
+        }
+      ],
       "r2_buckets": [],
       "vars": {
         "APP_ENV": "staging",
@@ -120,8 +128,16 @@
     },
     "production": {
       "name": "suvra-api-prod",
-      // Isolated: no local D1/R2 inherited; remote bindings provisioned only after compliance gate approval.
-      "d1_databases": [],
+      // Isolated production D1 provisioned by Owner (remote schema migrations & activation remain gated until staging verification and B10-B approval).
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "suvra-d1-production",
+          "database_id": "5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff",
+          "migrations_dir": "migrations",
+          "migrations_table": "d1_migrations"
+        }
+      ],
       "r2_buckets": [],
       "vars": {
         "APP_ENV": "production",

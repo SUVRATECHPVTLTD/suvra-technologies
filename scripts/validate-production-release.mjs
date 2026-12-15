@@ -115,8 +115,61 @@ function addIssue(issues, code, check, message, remediation) {
   });
 }
 
+function inspectWranglerD1Status(repoRoot) {
+  const workerWranglerPath = path.join(repoRoot, 'workers/suvra-api/wrangler.jsonc');
+  if (!fs.existsSync(workerWranglerPath)) {
+    return {
+      stagingProvisioned: false,
+      productionProvisioned: false,
+      isolated: false,
+    };
+  }
+  try {
+    const ww = JSON.parse(stripJsonComments(fs.readFileSync(workerWranglerPath, 'utf8')));
+    const stDb = Array.isArray(ww.env?.staging?.d1_databases)
+      ? ww.env.staging.d1_databases.find((d) => d.binding === 'DB') ?? ww.env.staging.d1_databases[0]
+      : null;
+    const prDb = Array.isArray(ww.env?.production?.d1_databases)
+      ? ww.env.production.d1_databases.find((d) => d.binding === 'DB') ?? ww.env.production.d1_databases[0]
+      : null;
+
+    const validEntry = (db, expectedName) =>
+      Boolean(
+        db &&
+          db.binding === 'DB' &&
+          db.database_name === expectedName &&
+          isValidUuid(db.database_id) &&
+          db.database_id !== LOCAL_SENTINEL_D1_ID &&
+          !hasPlaceholderValue(db.database_id) &&
+          db.migrations_dir === 'migrations' &&
+          db.migrations_table === 'd1_migrations'
+      );
+
+    const stagingProvisioned = validEntry(stDb, 'suvra-d1-staging');
+    const productionProvisioned = validEntry(prDb, 'suvra-d1-production');
+    const isolated =
+      Boolean(stDb && prDb) &&
+      stDb.database_id !== prDb.database_id &&
+      stDb.database_name !== prDb.database_name;
+
+    return {
+      stagingProvisioned,
+      productionProvisioned,
+      isolated,
+    };
+  } catch {
+    return {
+      stagingProvisioned: false,
+      productionProvisioned: false,
+      isolated: false,
+    };
+  }
+}
+
 export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) {
   const remoteApproved = env.OWNER_REMOTE_ACTIVATION_APPROVED === 'true';
+  const d1Status = inspectWranglerD1Status(repoRoot);
+  const d1Provisioned = d1Status.stagingProvisioned && d1Status.productionProvisioned && d1Status.isolated;
   return {
     websiteHosting: {
       sourceImplemented: fs.existsSync(path.join(repoRoot, 'wrangler.jsonc')),
@@ -143,12 +196,15 @@ export function buildCapabilityStatusMatrix(repoRoot = process.cwd(), env = {}) 
     d1Database: {
       sourceImplemented: fs.existsSync(path.join(repoRoot, 'workers/suvra-api/migrations/0000_friendly_excalibur.sql')),
       configurationTemplated: fs.existsSync(path.join(repoRoot, 'workers/suvra-api/wrangler.jsonc')),
-      providerProvisioned: false,
+      providerProvisioned: d1Provisioned,
+      stagingProvisioned: d1Status.stagingProvisioned,
+      productionProvisioned: d1Status.productionProvisioned,
+      remoteSchemasApplied: false,
       remoteDeployed: false,
       remoteVerified: false,
-      ownerAuthorized: false,
+      ownerAuthorized: remoteApproved,
       legalAuthorized: false,
-      healthStatus: 'not_provisioned',
+      healthStatus: d1Provisioned ? 'provisioned_unmigrated_inactive' : 'not_provisioned',
     },
     apiWorker: {
       sourceImplemented: fs.existsSync(path.join(repoRoot, 'workers/suvra-api/src/app.ts')),
@@ -519,20 +575,79 @@ export function validateRepositoryBaseline({ repoRoot = process.cwd() } = {}) {
 
   if (fs.existsSync(workerWranglerPath)) {
     const ww = JSON.parse(stripJsonComments(fs.readFileSync(workerWranglerPath, 'utf8')));
+    const localDb = (ww.d1_databases || []).find((db) => db.binding === 'DB');
+    if (!localDb || localDb.database_id !== LOCAL_SENTINEL_D1_ID || localDb.database_name !== 'suvra-d1-local') {
+      addIssue(
+        issues,
+        'LOCAL_D1_SENTINEL_MISSING',
+        'repo_baseline',
+        'Top-level worker wrangler.jsonc must preserve suvra-d1-local with local sentinel D1 ID.',
+        `Configure top-level DB binding with ${LOCAL_SENTINEL_D1_ID}.`
+      );
+    }
+
+    const expectedByEnv = {
+      staging: 'suvra-d1-staging',
+      production: 'suvra-d1-production',
+    };
+    const seenIds = new Set();
+    const seenNames = new Set();
+
     for (const envName of ['staging', 'production']) {
       const targetEnv = ww.env?.[envName];
       if (!targetEnv) {
         addIssue(issues, 'MISSING_WORKER_ENV_BLOCK', 'repo_baseline', `Missing env.${envName} in worker wrangler.jsonc.`, 'Add isolated env block.');
         continue;
       }
-      if ((targetEnv.d1_databases || []).some((db) => db.database_id === LOCAL_SENTINEL_D1_ID)) {
+      const d1Entries = Array.isArray(targetEnv.d1_databases) ? targetEnv.d1_databases : [];
+      if (d1Entries.some((db) => db.database_id === LOCAL_SENTINEL_D1_ID)) {
         addIssue(
           issues,
           'LOCAL_SENTINEL_D1_ID',
           'repo_baseline',
           `Local sentinel D1 ID leaked into env.${envName} in wrangler.jsonc.`,
-          'Keep env.staging/production d1_databases empty until remote provisioning.'
+          'Use isolated remote D1 UUIDs in staging and production.'
         );
+      }
+      const primaryDb = d1Entries.find((db) => db.binding === 'DB') ?? d1Entries[0];
+      if (!primaryDb || primaryDb.binding !== 'DB' || !isValidUuid(primaryDb.database_id)) {
+        addIssue(
+          issues,
+          'MISSING_D1_BINDING',
+          'repo_baseline',
+          `Worker env.${envName} must bind D1 database "DB" with a valid UUID.`,
+          `Configure provisioned ${envName} D1 binding in wrangler.jsonc.`
+        );
+      } else {
+        if (primaryDb.database_name !== expectedByEnv[envName]) {
+          addIssue(
+            issues,
+            'D1_DATABASE_NAME_MISMATCH',
+            'repo_baseline',
+            `Worker env.${envName} D1 database_name ("${primaryDb.database_name}") must be "${expectedByEnv[envName]}".`,
+            `Set database_name to "${expectedByEnv[envName]}".`
+          );
+        }
+        if (primaryDb.migrations_dir !== 'migrations' || primaryDb.migrations_table !== 'd1_migrations') {
+          addIssue(
+            issues,
+            'INVALID_D1_MIGRATIONS_CONFIG',
+            'repo_baseline',
+            `Worker env.${envName} D1 binding must declare migrations_dir="migrations" and migrations_table="d1_migrations".`,
+            'Set migrations_dir and migrations_table explicitly.'
+          );
+        }
+        if (seenIds.has(primaryDb.database_id) || seenNames.has(primaryDb.database_name)) {
+          addIssue(
+            issues,
+            'SHARED_STAGING_PRODUCTION_RESOURCES',
+            'repo_baseline',
+            'Worker staging and production D1 bindings must never share database_id or database_name.',
+            'Configure distinct staging and production D1 databases.'
+          );
+        }
+        seenIds.add(primaryDb.database_id);
+        seenNames.add(primaryDb.database_name);
       }
       if (targetEnv.vars?.DEV_AUTH_BYPASS === 'true' || targetEnv.vars?.ENABLE_DEV_TURNSTILE_BYPASS === 'true') {
         addIssue(
@@ -793,6 +908,24 @@ export function validateReleaseConfiguration({
               );
             }
           }
+          if (primaryDb?.migrations_dir && primaryDb.migrations_dir !== 'migrations') {
+            addIssue(
+              issues,
+              'INVALID_D1_MIGRATIONS_CONFIG',
+              'wrangler_d1',
+              `Wrangler env.${target} D1 migrations_dir ("${primaryDb.migrations_dir}") must be "migrations".`,
+              'Set migrations_dir: "migrations".'
+            );
+          }
+          if (primaryDb?.migrations_table && primaryDb.migrations_table !== 'd1_migrations') {
+            addIssue(
+              issues,
+              'INVALID_D1_MIGRATIONS_CONFIG',
+              'wrangler_d1',
+              `Wrangler env.${target} D1 migrations_table ("${primaryDb.migrations_table}") must be "d1_migrations".`,
+              'Set migrations_table: "d1_migrations".'
+            );
+          }
           if (primaryDb?.database_id && mergedEnv.D1_DATABASE_ID && primaryDb.database_id !== String(mergedEnv.D1_DATABASE_ID).trim()) {
             addIssue(
               issues,
@@ -800,6 +933,23 @@ export function validateReleaseConfiguration({
               'wrangler_d1',
               `Wrangler env.${target} D1 database_id ("${primaryDb.database_id}") does not match env D1_DATABASE_ID ("${mergedEnv.D1_DATABASE_ID}").`,
               'Align Wrangler D1 database_id and environment D1_DATABASE_ID.'
+            );
+          }
+          const peerWranglerEnv = target === 'production' ? wranglerConfig?.env?.staging : wranglerConfig?.env?.production;
+          const peerD1List = Array.isArray(peerWranglerEnv?.d1_databases) ? peerWranglerEnv.d1_databases : [];
+          const peerPrimaryDb = peerD1List.find((db) => db.binding === 'DB') ?? peerD1List[0];
+          if (
+            primaryDb &&
+            peerPrimaryDb &&
+            ((primaryDb.database_id && peerPrimaryDb.database_id && primaryDb.database_id === peerPrimaryDb.database_id) ||
+              (primaryDb.database_name && peerPrimaryDb.database_name && primaryDb.database_name === peerPrimaryDb.database_name))
+          ) {
+            addIssue(
+              issues,
+              'SHARED_STAGING_PRODUCTION_RESOURCES',
+              'wrangler_d1',
+              `Wrangler staging and production D1 configurations share identical database_id or database_name.`,
+              'Keep staging and production D1 databases strictly isolated.'
             );
           }
         }

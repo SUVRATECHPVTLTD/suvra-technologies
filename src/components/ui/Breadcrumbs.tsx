@@ -8,13 +8,23 @@ export interface BreadcrumbItem {
   to?: string;
 }
 
-export function Breadcrumbs({ items }: { items: BreadcrumbItem[] }) {
+export function Breadcrumbs({
+  items,
+  emitJsonLd = true,
+}: {
+  items: BreadcrumbItem[];
+  emitJsonLd?: boolean;
+}) {
   const { pathname } = useLocation();
 
   useEffect(() => {
     const scriptId = 'suvra-breadcrumb-jsonld';
     const existing = document.getElementById(scriptId);
     if (existing) existing.remove();
+
+    if (!emitJsonLd) {
+      return;
+    }
 
     const origin = resolveSiteOrigin();
     const resolveHref = (path: string) => (origin ? `${origin}${path}` : path);
@@ -47,7 +57,7 @@ export function Breadcrumbs({ items }: { items: BreadcrumbItem[] }) {
     return () => {
       document.getElementById(scriptId)?.remove();
     };
-  }, [items, pathname]);
+  }, [items, pathname, emitJsonLd]);
 
   return (
     <nav aria-label="Breadcrumb" className="mb-6">

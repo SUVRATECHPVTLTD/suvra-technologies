@@ -12,6 +12,10 @@ import {
 import { INDUSTRIES_DATA, getIndustryBySlug } from '../data/industries.ts';
 import { LEGAL_POLICY_LIST, getLegalPolicyBySlug, isPolicyPublished } from '../data/legalPolicies.ts';
 import { SERVICES_DATA, getServiceBySlug } from '../data/services.ts';
+import {
+  FOUNDER_PAGE_SEO,
+  buildFounderPageJsonLd,
+} from './founderSchema.ts';
 import { getAllKnownPublicRoutes, isNonIndexablePreviewOrigin } from './seoRoutes.ts';
 import { BRAND_ASSETS, SITE_CONFIG } from './site.ts';
 import type { LegalPolicySlug } from '../types/legal.ts';
@@ -25,12 +29,13 @@ export interface PrerenderRouteMeta {
   route: string;
   fullTitle: string;
   description: string;
-  ogType: 'website' | 'article';
+  ogType: 'website' | 'article' | 'profile';
   eyebrow: string;
   heading: string;
   lead: string;
+  secondaryParagraphs?: string[];
   highlights: string[];
-  links: Array<{ label: string; to: string }>;
+  links: Array<{ label: string; to: string; external?: boolean }>;
   breadcrumbs: PrerenderBreadcrumb[];
   forceNoIndex: boolean;
 }
@@ -281,20 +286,39 @@ export function resolvePrerenderRouteMeta(route: string): PrerenderRouteMeta {
   if (route === '/founder') {
     return {
       route,
-      fullTitle: formatFullTitle(`Founder — ${FOUNDER_EXECUTIVE_PROFILE.name}`),
-      description: `Executive profile of ${FOUNDER_EXECUTIVE_PROFILE.name}, ${FOUNDER_EXECUTIVE_PROFILE.designation} of ${FOUNDER_EXECUTIVE_PROFILE.company}, headquartered in Muzaffarpur, Bihar serving India and global markets.`,
-      ogType: 'website',
-      eyebrow: `${FOUNDER_EXECUTIVE_PROFILE.designation} · ${FOUNDER_EXECUTIVE_PROFILE.company}`,
+      fullTitle: FOUNDER_PAGE_SEO.fullTitle,
+      description: FOUNDER_PAGE_SEO.description,
+      ogType: 'profile',
+      eyebrow: `${FOUNDER_EXECUTIVE_PROFILE.designation} · Indian Software Engineer, MCA Graduate & Entrepreneur`,
       heading: FOUNDER_EXECUTIVE_PROFILE.name,
-      lead: FOUNDER_EXECUTIVE_PROFILE.supportingBiography,
-      highlights: [
-        FOUNDER_EXECUTIVE_PROFILE.supportingHeadline,
-        FOUNDER_EXECUTIVE_PROFILE.headquarters,
+      lead: FOUNDER_EXECUTIVE_PROFILE.founderIntroduction,
+      secondaryParagraphs: [
+        FOUNDER_EXECUTIVE_PROFILE.supportingBiography,
         FOUNDER_EXECUTIVE_PROFILE.suvrixaDisclosure,
       ],
+      highlights: [
+        `Founder Location: ${FOUNDER_EXECUTIVE_PROFILE.founderLocation}`,
+        `Roles: Founder & CEO of ${FOUNDER_EXECUTIVE_PROFILE.company}; Founder of SUVRIXA`,
+        `Suvra Technologies Headquarters: ${FOUNDER_EXECUTIVE_PROFILE.headquarters}`,
+      ],
       links: [
+        {
+          label: 'SUVRIXA Official Platform',
+          to: FOUNDER_EXECUTIVE_PROFILE.suvrixaUrl,
+          external: true,
+        },
+        {
+          label: 'About Ravi Ranjan on SUVRIXA',
+          to: FOUNDER_EXECUTIVE_PROFILE.suvrixaAboutUrl,
+          external: true,
+        },
+        {
+          label: 'LinkedIn Profile',
+          to: FOUNDER_EXECUTIVE_PROFILE.linkedInUrl,
+          external: true,
+        },
         { label: 'About Suvra Technologies', to: '/about' },
-        { label: 'Contact Leadership Desk', to: '/contact' },
+        { label: 'Contact Suvra Technologies', to: '/contact' },
       ],
       breadcrumbs: [
         { label: 'Home', path: '/' },
@@ -571,8 +595,21 @@ export function resolvePrerenderRouteMeta(route: string): PrerenderRouteMeta {
   };
 }
 
-export function buildPrerenderJsonLd(meta: PrerenderRouteMeta, siteOrigin: string): Record<string, unknown>[] {
+export function buildPrerenderJsonLd(
+  meta: PrerenderRouteMeta,
+  siteOrigin: string,
+  canonicalUrl?: string
+): Record<string, unknown>[] {
   const cleanOrigin = siteOrigin ? siteOrigin.replace(/\/$/, '') : '';
+  if (meta.route === '/founder') {
+    return [
+      buildFounderPageJsonLd({
+        siteOrigin: cleanOrigin,
+        canonicalUrl,
+      }),
+    ];
+  }
+
   const items: Record<string, unknown>[] = [
     {
       '@context': 'https://schema.org',
@@ -639,6 +676,16 @@ export function renderSemanticInitialBodyHtml(meta: PrerenderRouteMeta): string 
           .join(' / ')}</nav>`
       : '';
 
+  const secondaryHtml =
+    meta.secondaryParagraphs && meta.secondaryParagraphs.length > 0
+      ? meta.secondaryParagraphs
+          .map(
+            (p) =>
+              `<p class="mt-4 text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed max-w-3xl">${escapeHtml(p)}</p>`
+          )
+          .join('')
+      : '';
+
   const highlightsHtml =
     meta.highlights.length > 0
       ? `<ul class="mt-6 space-y-2 text-sm text-[var(--text-secondary)] list-disc pl-5">${meta.highlights
@@ -651,10 +698,10 @@ export function renderSemanticInitialBodyHtml(meta: PrerenderRouteMeta): string 
     meta.links.length > 0
       ? `<div class="mt-8 flex flex-wrap gap-3">${meta.links
           .slice(0, 8)
-          .map(
-            (link) =>
-              `<a href="${escapeHtml(link.to)}" class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]">${escapeHtml(link.label)}</a>`
-          )
+          .map((link) => {
+            const relAttrs = link.external ? ' target="_blank" rel="noopener noreferrer"' : '';
+            return `<a href="${escapeHtml(link.to)}"${relAttrs} class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]">${escapeHtml(link.label)}</a>`;
+          })
           .join('')}</div>`
       : '';
 
@@ -680,6 +727,7 @@ export function renderSemanticInitialBodyHtml(meta: PrerenderRouteMeta): string 
     `<p class="font-mono text-xs uppercase tracking-[0.14em] text-[#2563EB] dark:text-[#06B6D4] mb-3">${escapeHtml(meta.eyebrow)}</p>`,
     `<h1 class="font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[var(--text-primary)]">${escapeHtml(meta.heading)}</h1>`,
     `<p class="mt-5 text-base sm:text-lg text-[var(--text-secondary)] leading-relaxed max-w-3xl">${escapeHtml(meta.lead)}</p>`,
+    secondaryHtml,
     highlightsHtml,
     linksHtml,
     `</main>`,
@@ -727,7 +775,7 @@ export function injectPrerenderedRouteHtml(
     ? `${cleanSiteUrl}${BRAND_ASSETS.ogImage}`
     : BRAND_ASSETS.ogImage;
 
-  const jsonLdItems = buildPrerenderJsonLd(meta, cleanSiteUrl);
+  const jsonLdItems = buildPrerenderJsonLd(meta, cleanSiteUrl, canonicalUrl || undefined);
   const jsonLdScript = `    <script id="suvra-route-jsonld" type="application/ld+json">${serializeJsonLdSafe(
     jsonLdItems.length === 1 ? jsonLdItems[0] : jsonLdItems
   )}</script>`;

@@ -15,13 +15,18 @@ export const FOUNDER_EXECUTIVE_PROFILE: FounderProfile = {
   positioning: 'Technology & Innovation Company',
   establishedYear: 2026,
   headquarters: 'Ramdyalu, Muzaffarpur, Bihar, India — 842002',
+  founderLocation: 'Jagdishpur, Muzaffarpur, Bihar, India',
   linkedInUrl: 'https://www.linkedin.com/in/ravimeranjan/',
+  suvrixaUrl: 'https://suvrixa.in/',
+  suvrixaAboutUrl: 'https://suvrixa.in/about',
   email: 'ofclsuvratech@gmail.com',
   supportingHeadline: 'Building Technology with Purpose.',
+  founderIntroduction:
+    'Ravi Ranjan is an Indian Software Engineer, MCA graduate, and entrepreneur based in Jagdishpur, Muzaffarpur, Bihar, India. He is the Founder & CEO of Suvra Technologies and the Founder of SUVRIXA, an India-focused hyperlocal second-hand book marketplace.',
   supportingBiography:
     'Ravi Ranjan is the Founder & CEO of Suvra Technologies, a Technology & Innovation Company focused on software engineering, intelligent automation, digital transformation and product innovation.',
   suvrixaDisclosure:
-    'Ravi Ranjan is also the Founder of SUVRIXA, an independent local initiative helping students buy and sell second-hand books locally—kept completely distinct from Suvra Technologies’ commercial services and proprietary product roadmap.',
+    'Ravi Ranjan is also the Founder of SUVRIXA, an independent India-focused hyperlocal second-hand book marketplace helping students buy and sell second-hand books locally—kept completely distinct from Suvra Technologies’ commercial services and proprietary product roadmap.',
   displayMode: 'editorial_typography',
   optionalMedia: {
     enabled: false,

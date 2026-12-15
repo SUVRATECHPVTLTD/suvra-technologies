@@ -8,7 +8,15 @@ import { Breadcrumbs } from '../components/ui/Breadcrumbs';
 import { Container, SectionHeader } from '../components/ui/Container';
 import { AnimatedHeading, RevealOnScroll } from '../components/ui/MotionPrimitives';
 import { SeoHead } from '../components/ui/SeoHead';
-import { SITE_CONFIG } from '../config/site';
+import {
+  FOUNDER_PAGE_SEO,
+  buildFounderPageJsonLd,
+} from '../config/founderSchema';
+import {
+  SITE_CONFIG,
+  isProductionIndexingAllowed,
+  resolveSiteOrigin,
+} from '../config/site';
 import {
   CAREERS_ROLES,
   FOUNDER_EXECUTIVE_PROFILE,
@@ -134,17 +142,34 @@ export function AboutPage() {
 
 export function FounderPage() {
   const profile = FOUNDER_EXECUTIVE_PROFILE;
+  const origin = resolveSiteOrigin();
+  const canIndex = isProductionIndexingAllowed(origin);
+  const canonicalUrl =
+    SITE_CONFIG.siteUrl && canIndex ? `${SITE_CONFIG.siteUrl}/founder` : undefined;
+  const founderStructuredData = buildFounderPageJsonLd({
+    siteOrigin: origin,
+    canonicalUrl,
+  });
 
   return (
     <>
       <SeoHead
-        title={`Founder — ${profile.name}`}
-        description={`Executive profile of ${profile.name}, ${profile.designation} of ${profile.company}, headquartered in Muzaffarpur, Bihar serving India and global markets.`}
+        title={FOUNDER_PAGE_SEO.title}
+        description={FOUNDER_PAGE_SEO.description}
+        ogType="profile"
+        overrideDefaultSchema
+        structuredData={founderStructuredData}
       />
 
       <section className="py-14 sm:py-20 bg-[var(--bg-canvas)]">
         <Container className="space-y-14">
-          <Breadcrumbs items={[{ label: 'Founder & Leadership' }]} />
+          <Breadcrumbs
+            items={[
+              { label: 'About Us', to: '/about' },
+              { label: profile.name },
+            ]}
+            emitJsonLd={false}
+          />
 
           {/* 1. Primary Photo-Free Editorial Executive Header */}
           <FounderExecutiveProfile variant="page" />
@@ -291,13 +316,33 @@ export function FounderPage() {
                 </p>
               </div>
 
-              <div className="mt-6 pt-5 border-t border-slate-800">
+              <div className="mt-6 pt-5 border-t border-slate-800 space-y-3">
                 <p className="font-mono text-[11px] uppercase tracking-wider text-slate-400">
                   Independent Initiative Disclosure
                 </p>
-                <p className="mt-1.5 text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                   {profile.suvrixaDisclosure}
                 </p>
+                <div className="flex flex-wrap items-center gap-4 text-xs font-medium">
+                  <a
+                    href={profile.suvrixaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-[#06B6D4] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#06B6D4] rounded-sm"
+                  >
+                    <span>SUVRIXA Official Platform</span>
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                  <a
+                    href={profile.suvrixaAboutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-[#06B6D4] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#06B6D4] rounded-sm"
+                  >
+                    <span>About SUVRIXA &amp; Founder</span>
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                </div>
               </div>
             </RevealOnScroll>
           </div>

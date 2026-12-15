@@ -10,8 +10,9 @@ import {
 interface SeoHeadProps {
   title: string;
   description: string;
-  ogType?: 'website' | 'article';
+  ogType?: 'website' | 'article' | 'profile';
   structuredData?: Record<string, unknown> | Record<string, unknown>[];
+  overrideDefaultSchema?: boolean;
   noIndex?: boolean;
 }
 
@@ -30,6 +31,7 @@ export function SeoHead({
   description,
   ogType = 'website',
   structuredData,
+  overrideDefaultSchema = false,
   noIndex = false,
 }: SeoHeadProps) {
   const { pathname } = useLocation();
@@ -119,19 +121,25 @@ export function SeoHead({
           }
         : null;
 
-    const ldItems: Record<string, unknown>[] = [baseOrganization];
-    if (websiteSchema) ldItems.push(websiteSchema);
-    if (structuredData) {
-      if (Array.isArray(structuredData)) ldItems.push(...structuredData);
-      else ldItems.push(structuredData);
+    let scriptPayload: unknown;
+    if (overrideDefaultSchema && structuredData) {
+      scriptPayload = structuredData;
+    } else {
+      const ldItems: Record<string, unknown>[] = [baseOrganization];
+      if (websiteSchema) ldItems.push(websiteSchema);
+      if (structuredData) {
+        if (Array.isArray(structuredData)) ldItems.push(...structuredData);
+        else ldItems.push(structuredData);
+      }
+      scriptPayload = ldItems.length === 1 ? ldItems[0] : ldItems;
     }
 
     const script = document.createElement('script');
     script.id = scriptId;
     script.type = 'application/ld+json';
-    script.textContent = JSON.stringify(ldItems.length === 1 ? ldItems[0] : ldItems);
+    script.textContent = JSON.stringify(scriptPayload);
     document.head.appendChild(script);
-  }, [title, description, ogType, pathname, structuredData, noIndex]);
+  }, [title, description, ogType, pathname, structuredData, overrideDefaultSchema, noIndex]);
 
   return null;
 }

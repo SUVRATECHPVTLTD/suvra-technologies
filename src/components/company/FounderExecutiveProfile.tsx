@@ -103,13 +103,41 @@ export function FounderExecutiveProfile({ variant = 'home' }: FounderExecutivePr
                 {profile.supportingHeadline}
               </p>
 
+              {variant === 'page' && (
+                <p className="text-sm sm:text-base font-medium text-[var(--text-primary)] leading-relaxed max-w-2xl">
+                  {profile.founderIntroduction}
+                </p>
+              )}
+
               <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed max-w-2xl">
                 {profile.supportingBiography}
               </p>
 
-              <p className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed max-w-2xl pt-1">
-                {profile.suvrixaDisclosure}
-              </p>
+              <div className="text-xs sm:text-sm text-[var(--text-muted)] leading-relaxed max-w-2xl pt-1 space-y-2">
+                <p>{profile.suvrixaDisclosure}</p>
+                {variant === 'page' && (
+                  <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium">
+                    <a
+                      href={profile.suvrixaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[#2563EB] dark:text-[#06B6D4] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded-sm"
+                    >
+                      <span>Visit SUVRIXA</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                    <a
+                      href={profile.suvrixaAboutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[#2563EB] dark:text-[#06B6D4] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] rounded-sm"
+                    >
+                      <span>Founder Bio on SUVRIXA</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>
+                  </p>
+                )}
+              </div>
             </motion.div>
 
             {/* Primary Actions */}
@@ -204,14 +232,26 @@ export function FounderExecutiveProfile({ variant = 'home' }: FounderExecutivePr
               </div>
             </div>
 
-            <div className="p-5">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#06B6D4]" aria-hidden="true" />
-                <span>Headquarters</span>
-              </p>
-              <p className="mt-1.5 text-sm text-[var(--text-primary)] leading-snug">
-                {profile.headquarters}
-              </p>
+            <div className="p-5 space-y-3">
+              <div>
+                <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#06B6D4]" aria-hidden="true" />
+                  <span>Company Headquarters</span>
+                </p>
+                <p className="mt-1.5 text-sm text-[var(--text-primary)] leading-snug">
+                  {profile.headquarters}
+                </p>
+              </div>
+              {variant === 'page' && (
+                <div className="pt-2 border-t border-[var(--border-subtle)]">
+                  <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Founder Location
+                  </p>
+                  <p className="mt-1 text-sm text-[var(--text-primary)] leading-snug">
+                    {profile.founderLocation}
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="p-5">

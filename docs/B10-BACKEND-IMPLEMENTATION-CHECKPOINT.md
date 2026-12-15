@@ -1,31 +1,35 @@
 # SUVRA TECHNOLOGIES — B10 IMPLEMENTATION CHECKPOINT
 
-> **Final B10-A / B10-R2 Consolidated Closure**: `2026-12-13T03:40:00-08:00`  
+> **B10-B.1 Infrastructure Update**: `2026-12-15`  
+> Baseline commit `53430fa0053372c5a61d42efcc6775472c63ed74` (CI run `49131736575` green, `184` automated tests + `34/34` B09 DR) preserved. Owner-provisioned Cloudflare D1 databases (`suvra-d1-staging` `03a93673-b1ba-4b0e-8c64-c45e8660e2ac` and `suvra-d1-production` `5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff`) are now bound in `workers/suvra-api/wrangler.jsonc` with guarded remote migration (`scripts/guarded-d1-migrate.mjs`) and separated initialization (`workers/suvra-api/scripts/init-db.ts`). Remote databases remain **empty/unmigrated**, remote Workers remain **undeployed**, and all activation flags remain **disabled** pending explicit Owner B10-B execution.
+
+> **Prior B10-A / B10-R2 Consolidated Closure**: `2026-12-13T03:40:00-08:00`  
 > Verified all `20/20` governing sections of `B10-R2 Consolidated Edition` (`docs/B10-POST-IMPLEMENTATION-SECURITY-REQUIREMENTS.md`) alongside all `80/80` `B10-R1` requirements, preserved `https://www.suvratech.workers.dev/` GSC allowlist fix, executed synthetic Git CI template guard + `verify-browser.mjs` (`58/58` routes), and stopped strictly prior to `B10-B`.
 
 ## 1. Metadata & Authorization State
 
 | Field | Value |
 |---|---|
-| **Requirements Revisions** | `B10-R1 Consolidated (Sec 1–80)` + `B10-R2 Consolidated Edition (Sec 1–20 across Parts 1–3)` |
+| **Requirements Revisions** | `B10-R1 Consolidated (Sec 1–80)` + `B10-R2 Consolidated Edition (Sec 1–20 across Parts 1–3)` + `B10-B.1 D1 Infrastructure Config` |
 | **Total Governing Sections** | `80` (`docs/B10-IMPLEMENTATION-REQUIREMENTS.md`) + `20` (`docs/B10-POST-IMPLEMENTATION-SECURITY-REQUIREMENTS.md`) — `100% VERIFIED` |
-| **Repository Baseline References** | `e35a0ca6de2556915be30bf5e645aae0f618defc` (B10-A) -> `f079fba3ebbb5b3458565030507304eb136a95fb` (B10-R2); `.git` absent in container (`NO_GIT_METADATA`) |
-| **Previous Engineering Phase Status** | `B01–B09-R2` & `B10-A` Preserved & Re-Verified (`B04`–`B10` E2Es all PASS on `2026-12-13`) |
-| **Current Phase** | `B10-R2 COMPLETE` · `B10-B` Not Started |
-| **Remote Activation Authorization (`B10-B`)** | `not granted` |
+| **Repository Baseline References** | `53430fa0053372c5a61d42efcc6775472c63ed74` (Accepted GitHub CI `49131736575`); `.git` absent in AI Studio container (`NO_GIT_METADATA`) |
+| **Previous Engineering Phase Status** | `B01–B09-R2`, `B10-A`, `B10-R2` & `/founder` Identity SEO Preserved |
+| **Current Phase** | `B10-B.1 D1 INFRASTRUCTURE CONFIGURED` · Remote Migration / Deploy Not Executed |
+| **Remote D1 Provisioned (Empty)** | `suvra-d1-staging` (`03a93673-b1ba-4b0e-8c64-c45e8660e2ac`), `suvra-d1-production` (`5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff`); Capability status: `provisioned_unmigrated_inactive` |
+| **Remote Activation Authorization (`B10-B`)** | `not granted` (`deployAllowed: false` for staging/production) |
 | **Production Launch Authorization** | `not granted` |
 | **Paid Infrastructure Authorization** | `not granted` (Strict `₹0` Zero-Cost-First Policy Enforced) |
-| **Exact Next Owner-Authorized Task** | Review local repository diff, run `git status` / `git rm -r --cached dist-admin` (if tracked) & manually push commit `fix(production): complete B10-R2 security acceptance and guarded infrastructure readiness` (`GATE-01`), verify all GitHub Actions CI jobs green, then request explicit Owner sign-off for `GATE-02` / Staging `B10-B`. |
+| **Exact Next Owner-Authorized Task** | Review repository diff, push cleanly to GitHub (`GATE-01`), verify all 4 CI jobs green, then follow `docs/B10-D1-PROVISIONING-AND-MIGRATION-GUIDE.md` to run staging `guarded-d1-migrate.mjs` (`GATE-03`) before any Worker deployment or production changes. |
 
 ---
 
-## 2. Ten B10 Stage Status Matrix (Final Consolidated `B10-R2` Complete)
+## 2. Ten B10 Stage Status Matrix
 
-| Stage | Description | Local Implementation (`B10-A` + `B10-R2.1–R2.12`) | Remote Activation (`B10-B`) | Governing Sections |
+| Stage | Description | Local Implementation (`B10-A` + `B10-R2` + `B10-B.1`) | Remote Activation (`B10-B`) | Governing Sections |
 |---|---|---|---|---|
 | **B10.1** | Final security corrections and release gates | `COMPLETE & VERIFIED` | `NOT APPLICABLE` (Gate for B10-B) | B10 Sec 13–21, 30, 75; B10-R2 Sec 1–20 |
 | **B10.2** | Domain, DNS and TLS preparation | `COMPLETE` | `AWAITING OWNER APPROVAL` | 23–25 |
-| **B10.3** | Production D1 architecture and deployment preparation | `COMPLETE` | `AWAITING OWNER APPROVAL` | 29–38 |
+| **B10.3** | Production D1 architecture and deployment preparation | `COMPLETE` (B10-B.1 Staging & Prod D1 bindings + guarded migrations/init ready) | `PROVISIONED EMPTY — REMOTE MIGRATION AWAITING OWNER` | 29–38 |
 | **B10.4** | R2 and secure media activation preparation | `COMPLETE` | `AWAITING OWNER APPROVAL` | 39–41 |
 | **B10.5** | Zero Trust and private Admin deployment preparation | `COMPLETE` | `AWAITING OWNER APPROVAL` | 42–46 |
 | **B10.6** | Turnstile and enquiry activation preparation | `COMPLETE` | `AWAITING OWNER APPROVAL` | 47–52 |

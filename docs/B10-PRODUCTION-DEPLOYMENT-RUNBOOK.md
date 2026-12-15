@@ -9,7 +9,7 @@
 
 1. Staging (`docs/B10-STAGING-DEPLOYMENT-RUNBOOK.md`) verified green with zero unapproved `workers.dev` or staging identifiers copied into production configs.
 2. Owner purchased official domain and verified Cloudflare DNS + Strict TLS + DNSSEC (`docs/B10-DOMAIN-DNS-TLS-GUIDE.md`).
-3. Separate production D1 (`suvra-d1-production`), API Worker secrets, and Cloudflare Zero Trust Access application (`admin.<official-domain>`) configured.
+3. Isolated production D1 (`suvra-d1-production`, ID `5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff`, bound in `workers/suvra-api/wrangler.jsonc`), API Worker secrets, and Cloudflare Zero Trust Access application (`admin.<official-domain>`) configured.
 4. Release configuration validator passes all checks across **Wrangler bindings, account ID, peer staging vs production isolation, numeric ceilings, and Owner approvals**:
 
 ```bash
@@ -26,7 +26,7 @@ node scripts/validate-production-release.mjs \
 
 ## 2. Production Deployment Sequence
 
-1. **Provision & Migrate Production D1**: Apply `0000`–`0005` (`wrangler d1 migrations apply DB --env production --remote`) + seed **non-demo clean baseline** (`assistant_config.ai_backend_enabled = 0`, 14 `services_pricing` as `Custom Pricing` with `is_published = 0`).
+1. **Migrate & Initialize Production D1 (`suvra-d1-production`)**: Execute pre-change snapshot readiness check, apply `0000`–`0005` via guarded workflow (`OWNER_REMOTE_MIGRATION_APPROVED=true CONFIRM_EXPLICIT_REMOTE_MIGRATION=true STAGING_MIGRATION_VERIFIED=true PRODUCTION_BACKUP_READINESS_VERIFIED=true node scripts/guarded-d1-migrate.mjs --target production --database-id 5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff --execute-remote`), then initialize **clean baseline only** via `workers/suvra-api/scripts/init-db.ts --env production --database-id 5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff --execute-remote` (`assistant_config.ai_backend_enabled = 0`, `14` unpublished INR `pricing_configs`, `0` enquiries, `0` test admins, `0` synthetic markers).
 2. **Deploy Production API Worker (`suvra-api`) via Guarded Entry Point**: Push secrets via `wrangler secret put ... --env production`, confirm `DEV_AUTH_BYPASS="false"`, `ENABLE_DEV_TURNSTILE_BYPASS="false"`, `ENFORCE_ZERO_TRUST="true"`, `ENFORCE_TURNSTILE="true"`, validate with `--dry-run`, then execute through `scripts/guarded-deploy.mjs`:
    ```bash
    node scripts/guarded-deploy.mjs --target production --service api \

@@ -50,7 +50,8 @@ DEV_AUTH_BYPASS="false"
 
 # Local D1 database (`DB`) & R2 buckets (`PUBLIC_MEDIA_BUCKET`, `PRIVATE_ATTACHMENTS_BUCKET`)
 # are emulated locally via `wrangler.jsonc` and `.wrangler/state`.
-# Staging/production bindings stay empty (`d1_databases: []`, `r2_buckets: []`) until compliance gate sign-off.
+# Staging/production D1 bindings (`suvra-d1-staging`, `suvra-d1-production`) are configured in `wrangler.jsonc`
+# while remote migrations, `r2_buckets: []`, and activation flags remain gated/disabled until compliance sign-off.
 
 # Deferred cloud secrets (set ONLY via `wrangler secret put` in staging/production):
 # TURNSTILE_SECRET_KEY=""
