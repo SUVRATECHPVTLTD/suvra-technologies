@@ -10,7 +10,9 @@ import {
 import {
   buildRobotsTxt,
   buildSitemapXml,
+  isApprovedPublicOrigin,
   isNonIndexablePreviewOrigin,
+  type PublicOriginApprovalOptions,
 } from './src/config/seoRoutes.ts';
 import { LEGAL_POLICY_LIST, isPolicyPublished } from './src/data/legalPolicies.ts';
 
@@ -23,13 +25,30 @@ function resolveEnvSiteOrigin(envMap: Record<string, string | undefined>): strin
   return raw.trim().replace(/\/$/, '');
 }
 
+function resolveOriginApprovalOptions(
+  envMap: Record<string, string | undefined>
+): PublicOriginApprovalOptions {
+  return {
+    customDomainMigrationApproved:
+      (envMap.CUSTOM_DOMAIN_MIGRATION_APPROVED || envMap.VITE_CUSTOM_DOMAIN_MIGRATION_APPROVED) ===
+      'true',
+    approvedCustomOrigin: (
+      envMap.APPROVED_CUSTOM_PUBLIC_ORIGIN ||
+      envMap.VITE_APPROVED_CUSTOM_PUBLIC_ORIGIN ||
+      ''
+    )
+      .trim()
+      .replace(/\/$/, ''),
+  };
+}
+
 function isEnvIndexingAllowed(siteOrigin: string, envMap: Record<string, string | undefined>): boolean {
   const flag =
     (envMap.VITE_ALLOW_INDEXING || envMap.ALLOW_INDEXING) === 'true';
   const explicitProdUrl = Boolean(
     (envMap.VITE_SITE_URL || envMap.SITE_URL || '').trim()
   );
-  return flag && explicitProdUrl && !isNonIndexablePreviewOrigin(siteOrigin);
+  return flag && explicitProdUrl && isApprovedPublicOrigin(siteOrigin, resolveOriginApprovalOptions(envMap));
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -129,6 +148,7 @@ export default defineConfig(({ mode }) => {
     ...process.env,
   };
   const envOrigin = resolveEnvSiteOrigin(mergedEnv);
+  const originApprovalOpts = resolveOriginApprovalOptions(mergedEnv);
   const explicitSiteUrl = (mergedEnv.VITE_SITE_URL || mergedEnv.SITE_URL || '').trim().replace(/\/$/, '');
   const allowIndexing = isEnvIndexingAllowed(envOrigin, mergedEnv);
   const gscVerification = (
@@ -147,6 +167,12 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_SITE_URL': JSON.stringify(explicitSiteUrl),
       'import.meta.env.VITE_ALLOW_INDEXING': JSON.stringify(
         allowIndexing ? 'true' : 'false'
+      ),
+      'import.meta.env.VITE_CUSTOM_DOMAIN_MIGRATION_APPROVED': JSON.stringify(
+        originApprovalOpts.customDomainMigrationApproved ? 'true' : 'false'
+      ),
+      'import.meta.env.VITE_APPROVED_CUSTOM_PUBLIC_ORIGIN': JSON.stringify(
+        originApprovalOpts.approvedCustomOrigin || ''
       ),
       'import.meta.env.VITE_GSC_VERIFICATION': JSON.stringify(gscVerification),
     },
@@ -209,11 +235,11 @@ export default defineConfig(({ mode }) => {
             const requestOrigin =
               envOrigin || (host ? `${proto}://${host}` : 'http://localhost:3000');
             const isPreview =
-              !allowIndexing || isNonIndexablePreviewOrigin(requestOrigin);
+              !allowIndexing || isNonIndexablePreviewOrigin(requestOrigin, originApprovalOpts);
 
             if (reqUrl === '/robots.txt') {
               res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-              res.end(buildRobotsTxt(requestOrigin, allowIndexing));
+              res.end(buildRobotsTxt(requestOrigin, allowIndexing, originApprovalOpts));
               return;
             }
 
@@ -231,11 +257,12 @@ export default defineConfig(({ mode }) => {
           });
 
           const buildOrigin = envOrigin || 'http://localhost:3000';
-          const isPreview = !allowIndexing || isNonIndexablePreviewOrigin(buildOrigin);
+          const isPreview =
+            !allowIndexing || isNonIndexablePreviewOrigin(buildOrigin, originApprovalOpts);
 
           fs.writeFileSync(
             path.join(resolvedOutDir, 'robots.txt'),
-            buildRobotsTxt(buildOrigin, allowIndexing),
+            buildRobotsTxt(buildOrigin, allowIndexing, originApprovalOpts),
             'utf8'
           );
           fs.writeFileSync(
@@ -257,6 +284,8 @@ export default defineConfig(({ mode }) => {
               siteUrl: explicitSiteUrl,
               allowIndexing,
               gscVerification,
+              customDomainMigrationApproved: originApprovalOpts.customDomainMigrationApproved,
+              approvedCustomOrigin: originApprovalOpts.approvedCustomOrigin,
             };
 
             for (const route of getAllPrerenderRoutes()) {

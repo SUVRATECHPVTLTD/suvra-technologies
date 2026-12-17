@@ -4,6 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  D1EvidenceError,
+  readCanonicalRegularFileStrict,
+  VERIFIED_CLOUDFLARE_ACCOUNT_ID,
+  verifyProductionD1WritePreconditions,
+  type D1VerifiedExecutionContext,
+} from '../../../scripts/lib/d1ProductionEvidence.mjs';
+import {
   buildBaselineAiKnowledgeSeedRows,
   buildBaselineAssistantSeedRow,
   buildBaselineCircuitBreakerSeedRow,
@@ -20,11 +27,18 @@ export const EXPECTED_REMOTE_DB_IDS = {
 
 export const LOCAL_SENTINEL_D1_ID = '00000000-0000-0000-0000-000000000000';
 
+export interface InitDbExecutorResult {
+  status: number | null;
+  stdout?: string;
+  stderr?: string;
+}
+
 export interface InitDbOptions {
   target: InitTargetEnv;
   databaseId?: string;
   dryRun?: boolean;
   executeRemote?: boolean;
+  requireExecutionGates?: boolean;
   persistTo?: string | null;
   syntheticVerification?: boolean;
   devFixtures?: boolean;
@@ -33,6 +47,21 @@ export interface InitDbOptions {
   enableAi?: boolean;
   env?: Record<string, string | undefined>;
   wranglerConfigPath?: string;
+  migrationsDir?: string;
+  authKeystoreFile?: string | null;
+  ownerRosterFile?: string | null;
+  stagingEvidenceFile?: string | null;
+  backupReadinessFile?: string | null;
+  productionAuthFile?: string | null;
+  antiReplayStateFile?: string | null;
+  nowUtc?: string;
+  executor?: (invocation: {
+    command: string;
+    args: string[];
+    cwd: string;
+    env: Record<string, string | undefined>;
+  }) => InitDbExecutorResult | Promise<InitDbExecutorResult>;
+  beforeExecuteHook?: (() => void | Promise<void>) | null;
 }
 
 function sqlString(value: string): string {
@@ -51,9 +80,112 @@ function stripJsonComments(input: string): string {
   return input.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 }
 
+interface MigrationChainSnapshot {
+  idx: number;
+  tag: string;
+  fileName: string;
+  path: string;
+  sha256: string;
+}
+
+function readDrizzleMigrationChainStrict(
+  migrationsDir: string
+): { ok: true; migrations: MigrationChainSnapshot[] } | { ok: false; issue: { code: string; message: string } } {
+  const resolvedDir = path.resolve(migrationsDir);
+  if (!fs.existsSync(resolvedDir)) {
+    return {
+      ok: false,
+      issue: { code: 'MISSING_MIGRATIONS_DIR', message: `Migrations directory missing at ${resolvedDir}.` },
+    };
+  }
+  const journalPath = path.join(resolvedDir, 'meta', '_journal.json');
+  let journal: { entries?: Array<{ idx: number; tag: string }> };
+  try {
+    const snap = readCanonicalRegularFileStrict(journalPath, 'Drizzle migration journal');
+    journal = JSON.parse(snap.raw) as { entries?: Array<{ idx: number; tag: string }> };
+  } catch (err) {
+    return {
+      ok: false,
+      issue: {
+        code: 'INVALID_MIGRATION_JOURNAL',
+        message: err instanceof Error ? err.message : String(err),
+      },
+    };
+  }
+  const entries = Array.isArray(journal.entries) ? journal.entries : [];
+  if (entries.length === 0) {
+    return {
+      ok: false,
+      issue: { code: 'EMPTY_MIGRATION_JOURNAL', message: 'Migration journal contains zero entries.' },
+    };
+  }
+  const diskSqlFiles = fs
+    .readdirSync(resolvedDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  const seenFiles = new Set<string>();
+  const migrations: MigrationChainSnapshot[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry || entry.idx !== i || typeof entry.tag !== 'string' || !entry.tag.trim()) {
+      return {
+        ok: false,
+        issue: {
+          code: 'MIGRATION_ORDER_MISMATCH',
+          message: `Migration journal entry at index ${i} is invalid.`,
+        },
+      };
+    }
+    const fileName = `${entry.tag}.sql`;
+    seenFiles.add(fileName);
+    try {
+      const sqlSnap = readCanonicalRegularFileStrict(
+        path.join(resolvedDir, fileName),
+        `migration ${fileName}`
+      );
+      if (!sqlSnap.raw.trim()) {
+        return {
+          ok: false,
+          issue: { code: 'EMPTY_MIGRATION_FILE', message: `Migration SQL file ${fileName} is empty.` },
+        };
+      }
+      migrations.push({
+        idx: i,
+        tag: entry.tag,
+        fileName,
+        path: sqlSnap.path,
+        sha256: sqlSnap.sha256,
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        issue: {
+          code: err instanceof D1EvidenceError ? err.code : 'MISSING_MIGRATION_FILE',
+          message: err instanceof Error ? err.message : String(err),
+        },
+      };
+    }
+  }
+  for (const diskFile of diskSqlFiles) {
+    if (!seenFiles.has(diskFile)) {
+      return {
+        ok: false,
+        issue: {
+          code: 'UNJOURNALED_MIGRATION_FILE',
+          message: `Unjournaled migration SQL file ${diskFile} exists in migrations directory.`,
+        },
+      };
+    }
+  }
+  return { ok: true, migrations };
+}
+
 export function validateInitializationOptions(options: InitDbOptions): {
   ok: boolean;
   issues: Array<{ code: string; message: string }>;
+  verifiedContext?: D1VerifiedExecutionContext | null;
+  wranglerSnapshot?: { path: string; sha256: string } | null;
+  migrationChain?: MigrationChainSnapshot[];
 } {
   const issues: Array<{ code: string; message: string }> = [];
   const runtimeEnv = options.env ?? process.env;
@@ -113,6 +245,10 @@ export function validateInitializationOptions(options: InitDbOptions): {
     });
   }
 
+  let verifiedContext: D1VerifiedExecutionContext | null = null;
+  let wranglerSnapshot: { path: string; sha256: string } | null = null;
+  let migrationChain: MigrationChainSnapshot[] = [];
+
   if (options.target === 'staging' || options.target === 'production') {
     const expectedId = EXPECTED_REMOTE_DB_IDS[options.target];
     const providedId = (options.databaseId ?? '').trim();
@@ -133,12 +269,15 @@ export function validateInitializationOptions(options: InitDbOptions): {
       });
     }
 
-    // Verify wrangler.jsonc parity when present
     const scriptDir = path.dirname(fileURLToPath(import.meta.url));
     const wranglerPath =
       options.wranglerConfigPath ?? path.resolve(scriptDir, '../wrangler.jsonc');
-    if (fs.existsSync(wranglerPath)) {
-      const parsed = JSON.parse(stripJsonComments(fs.readFileSync(wranglerPath, 'utf8')));
+    try {
+      const snap = readCanonicalRegularFileStrict(wranglerPath, 'worker wrangler configuration');
+      wranglerSnapshot = { path: snap.path, sha256: snap.sha256 };
+      const parsed = JSON.parse(stripJsonComments(snap.raw)) as {
+        env?: Record<string, { d1_databases?: Array<{ database_id?: string; database_name?: string }> }>;
+      };
       const dbEntry = parsed?.env?.[options.target]?.d1_databases?.[0];
       if (!dbEntry || dbEntry.database_id !== expectedId) {
         issues.push({
@@ -146,31 +285,81 @@ export function validateInitializationOptions(options: InitDbOptions): {
           message: `wrangler.jsonc env.${options.target}.d1_databases[0].database_id does not match "${expectedId}".`,
         });
       }
+      const stEntry = parsed?.env?.staging?.d1_databases?.[0];
+      const prEntry = parsed?.env?.production?.d1_databases?.[0];
+      if (stEntry?.database_id && prEntry?.database_id && stEntry.database_id === prEntry.database_id) {
+        issues.push({
+          code: 'SHARED_STAGING_PRODUCTION_RESOURCES',
+          message: 'Staging and production D1 database_id values collide in wrangler.jsonc.',
+        });
+      }
+    } catch (err) {
+      issues.push({
+        code: err instanceof D1EvidenceError ? err.code : 'INVALID_WRANGLER_CONFIG',
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
 
-    if (options.executeRemote) {
+    const enforceExecutionGates = Boolean(options.executeRemote || options.requireExecutionGates);
+    if (enforceExecutionGates) {
+      const configuredAccountId = String(runtimeEnv.CLOUDFLARE_ACCOUNT_ID || '').trim();
+      if (configuredAccountId && configuredAccountId !== VERIFIED_CLOUDFLARE_ACCOUNT_ID) {
+        issues.push({
+          code: 'ACCOUNT_IDENTITY_MISMATCH',
+          message: `CLOUDFLARE_ACCOUNT_ID ("${configuredAccountId}") does not match verified account "${VERIFIED_CLOUDFLARE_ACCOUNT_ID}".`,
+        });
+      }
       if (runtimeEnv.OWNER_REMOTE_INIT_APPROVED !== 'true') {
         issues.push({
           code: 'REMOTE_INIT_NOT_APPROVED',
           message: `Remote ${options.target} initialization refused without OWNER_REMOTE_INIT_APPROVED=true.`,
         });
       }
-      if (runtimeEnv.CONFIRM_EXPLICIT_REMOTE_INIT !== 'true') {
+      if (options.executeRemote && runtimeEnv.CONFIRM_EXPLICIT_REMOTE_INIT !== 'true') {
         issues.push({
           code: 'REMOTE_INIT_UNCONFIRMED',
           message: `Remote ${options.target} initialization refused without CONFIRM_EXPLICIT_REMOTE_INIT=true.`,
         });
       }
-      if (options.target === 'production' && runtimeEnv.STAGING_MIGRATION_VERIFIED !== 'true') {
-        issues.push({
-          code: 'STAGING_VERIFICATION_REQUIRED_BEFORE_PRODUCTION',
-          message: 'Production remote initialization requires STAGING_MIGRATION_VERIFIED=true.',
-        });
+      if (options.target === 'production') {
+        const migrationsDir =
+          options.migrationsDir ?? path.resolve(scriptDir, '../migrations');
+        const chainResult = readDrizzleMigrationChainStrict(migrationsDir);
+        if (!chainResult.ok) {
+          issues.push(chainResult.issue);
+        } else {
+          migrationChain = chainResult.migrations;
+          const evidenceResult = verifyProductionD1WritePreconditions({
+            operation: 'd1_production_init',
+            chainMigrations: chainResult.migrations,
+            env: runtimeEnv,
+            authKeystoreFile: options.authKeystoreFile ?? null,
+            ownerRosterFile: options.ownerRosterFile ?? null,
+            stagingEvidenceFile: options.stagingEvidenceFile ?? null,
+            backupReadinessFile: options.backupReadinessFile ?? null,
+            productionAuthFile: options.productionAuthFile ?? null,
+            antiReplayStateFile: options.antiReplayStateFile ?? null,
+            ...(options.nowUtc ? { nowUtc: options.nowUtc } : {}),
+          });
+          if (!evidenceResult.ok) {
+            for (const evIssue of evidenceResult.issues) {
+              issues.push({ code: evIssue.code, message: evIssue.message });
+            }
+          } else {
+            verifiedContext = evidenceResult.verified;
+          }
+        }
       }
     }
   }
 
-  return { ok: issues.length === 0, issues };
+  return {
+    ok: issues.length === 0,
+    issues,
+    verifiedContext,
+    wranglerSnapshot,
+    migrationChain,
+  };
 }
 
 export async function buildInitializationSql(options: {
@@ -401,12 +590,19 @@ function parseCliArgs(argv: string[]): InitDbOptions & { json: boolean } {
     target: 'local',
     dryRun: false,
     executeRemote: false,
+    requireExecutionGates: false,
     persistTo: null,
     syntheticVerification: false,
     devFixtures: false,
     seedTestAdmin: false,
     publishPricing: false,
     enableAi: false,
+    authKeystoreFile: null,
+    ownerRosterFile: null,
+    stagingEvidenceFile: null,
+    backupReadinessFile: null,
+    productionAuthFile: null,
+    antiReplayStateFile: null,
     json: false,
   };
 
@@ -424,9 +620,23 @@ function parseCliArgs(argv: string[]): InitDbOptions & { json: boolean } {
       opts.persistTo = path.resolve(argv[++i]!);
     } else if (token.startsWith('--persist-to=')) {
       opts.persistTo = path.resolve(token.slice('--persist-to='.length).trim());
+    } else if (token === '--auth-keystore' && argv[i + 1]) {
+      opts.authKeystoreFile = argv[++i];
+    } else if (token === '--owner-roster' && argv[i + 1]) {
+      opts.ownerRosterFile = argv[++i];
+    } else if (token === '--staging-evidence' && argv[i + 1]) {
+      opts.stagingEvidenceFile = argv[++i];
+    } else if (token === '--backup-readiness-evidence' && argv[i + 1]) {
+      opts.backupReadinessFile = argv[++i];
+    } else if (token === '--production-auth' && argv[i + 1]) {
+      opts.productionAuthFile = argv[++i];
+    } else if (token === '--anti-replay-state' && argv[i + 1]) {
+      opts.antiReplayStateFile = argv[++i];
     } else if (token === '--dry-run') {
       opts.dryRun = true;
       explicitDryRun = true;
+    } else if (token === '--require-execution-gates') {
+      opts.requireExecutionGates = true;
     } else if (token === '--execute-remote') {
       opts.executeRemote = true;
     } else if (token === '--synthetic-verification') {
@@ -479,6 +689,24 @@ export async function runDatabaseInitialization(options: InitDbOptions) {
   });
 
   if (options.dryRun) {
+    if (options.target === 'production' && options.requireExecutionGates && check.verifiedContext) {
+      try {
+        check.verifiedContext.reverifyAndConsume(false);
+      } catch (err) {
+        return {
+          ok: false,
+          executed: false,
+          dryRun: true,
+          target: options.target,
+          issues: [
+            {
+              code: err instanceof D1EvidenceError ? err.code : 'TOCTOU_OR_REPLAY_FAILED',
+              message: err instanceof Error ? err.message : String(err),
+            },
+          ],
+        };
+      }
+    }
     return {
       ok: true,
       executed: false,
@@ -491,6 +719,82 @@ export async function runDatabaseInitialization(options: InitDbOptions) {
       pricingPublishedCount: 0,
       aiBackendEnabled: 0,
     };
+  }
+
+  if (typeof options.beforeExecuteHook === 'function') {
+    await options.beforeExecuteHook();
+  }
+
+  // Immediate pre-execution TOCTOU integrity & anti-replay enforcement
+  if (check.wranglerSnapshot) {
+    const postWrangler = readCanonicalRegularFileStrict(
+      check.wranglerSnapshot.path,
+      'worker wrangler configuration'
+    );
+    if (postWrangler.sha256 !== check.wranglerSnapshot.sha256) {
+      return {
+        ok: false,
+        executed: false,
+        dryRun: false,
+        target: options.target,
+        issues: [
+          {
+            code: 'CONFIG_SWAPPED_AFTER_VALIDATION',
+            message: 'wrangler.jsonc changed on disk after validation (TOCTOU blocked).',
+          },
+        ],
+      };
+    }
+  }
+  for (const m of check.migrationChain ?? []) {
+    const postMigration = readCanonicalRegularFileStrict(m.path, `migration ${m.fileName}`);
+    if (postMigration.sha256 !== m.sha256) {
+      return {
+        ok: false,
+        executed: false,
+        dryRun: false,
+        target: options.target,
+        issues: [
+          {
+            code: 'MIGRATION_SWAPPED_AFTER_VALIDATION',
+            message: `Migration ${m.fileName} changed on disk after validation (TOCTOU blocked).`,
+          },
+        ],
+      };
+    }
+  }
+
+  if (options.target === 'production' && options.executeRemote) {
+    if (!check.verifiedContext) {
+      return {
+        ok: false,
+        executed: false,
+        dryRun: false,
+        target: options.target,
+        issues: [
+          {
+            code: 'PRODUCTION_AUTHORIZATION_REQUIRED',
+            message: 'Production remote initialization requires verified Ed25519 Owner authorization and evidence.',
+          },
+        ],
+      };
+    }
+    try {
+      check.verifiedContext.reverifyAndConsume(true);
+    } catch (err) {
+      return {
+        ok: false,
+        executed: false,
+        dryRun: false,
+        target: options.target,
+        issues: [
+          {
+            code: err instanceof D1EvidenceError ? err.code : 'TOCTOU_OR_REPLAY_FAILED',
+            message: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      };
+    }
   }
 
   const tempSqlPath = path.join(os.tmpdir(), `suvra-init-${options.target}-${process.pid}-${Date.now()}.sql`);
@@ -507,10 +811,21 @@ export async function runDatabaseInitialization(options: InitDbOptions) {
     }
     wranglerArgs.push(`--file=${tempSqlPath}`);
 
-    const result = spawnSync('bun', wranglerArgs, {
-      cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
-      stdio: 'inherit',
-    });
+    const cwd = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const invocation = {
+      command: 'bun',
+      args: wranglerArgs,
+      cwd,
+      env: { ...process.env, ...(options.env ?? {}) },
+    };
+    const result = options.executor
+      ? await options.executor(invocation)
+      : spawnSync(invocation.command, invocation.args, {
+          cwd: invocation.cwd,
+          env: invocation.env,
+          stdio: 'inherit',
+        });
+
     if (result.status !== 0) {
       return {
         ok: false,
@@ -525,6 +840,8 @@ export async function runDatabaseInitialization(options: InitDbOptions) {
       dryRun: false,
       target: options.target,
       remote: Boolean(options.executeRemote),
+      authorizationId: check.verifiedContext?.authorizationId,
+      approvedByOwnerId: check.verifiedContext?.approvedByOwnerId,
       statementCount: sql.split(/;\s*\n/).filter((s) => s.trim().length > 0).length,
     };
   } finally {

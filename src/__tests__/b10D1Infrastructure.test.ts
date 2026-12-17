@@ -319,12 +319,22 @@ describe('B10-B.1 Cloudflare D1 Infrastructure Configuration, Isolation, Guarded
     expect(prodPlan.ownerCommands).toContain('--env production --remote');
     expect(executorCalls).toBe(0);
 
-    // F. Mocked remote execution succeeds ONLY when ALL production gates pass (including staging evidence file)
+    // F. Boolean overrides and unsigned JSON fail closed; signed Ed25519 production evidence succeeds with anti-replay
+    const {
+      generateEd25519KeyPair,
+      sha256CanonicalJson,
+      signD1BackupReadinessEvidence,
+      signD1ProductionAuthorization,
+      signD1StagingVerificationEvidence,
+      signTrustedCurrentAdminRoster,
+      writeAtomicRestrictedFile,
+    } = await import('../../scripts/lib/d1ProductionEvidence.mjs');
+
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-d1-migrate-ev-'));
     try {
-      const stagingEvidencePath = path.join(tmpDir, 'staging-verified.json');
+      const unsignedStagingPath = path.join(tmpDir, 'unsigned-staging.json');
       fs.writeFileSync(
-        stagingEvidencePath,
+        unsignedStagingPath,
         JSON.stringify({
           ok: true,
           target: 'staging',
@@ -334,16 +344,220 @@ describe('B10-B.1 Cloudflare D1 Infrastructure Configuration, Isolation, Guarded
         })
       );
 
+      // Boolean flags + unsigned JSON must NEVER authorize production execution
+      const booleanBypassRes = await executeGuardedD1Migration({
+        repoRoot: REPO_ROOT,
+        target: 'production',
+        databaseId: EXPECTED_D1_ENVIRONMENTS.production.databaseId,
+        stagingEvidenceFile: unsignedStagingPath,
+        env: {
+          OWNER_REMOTE_MIGRATION_APPROVED: 'true',
+          CONFIRM_EXPLICIT_REMOTE_MIGRATION: 'true',
+          STAGING_MIGRATION_VERIFIED: 'true',
+          PRODUCTION_BACKUP_READINESS_VERIFIED: 'true',
+        },
+        dryRun: false,
+        executor: countingExecutor,
+      });
+      expect(booleanBypassRes.ok).toBe(false);
+      expect(booleanBypassRes.executed).toBe(false);
+      expect(
+        (booleanBypassRes.issues ?? []).some(
+          (i: { code: string }) => i.code === 'LEGACY_BOOLEAN_OVERRIDE_FORBIDDEN'
+        )
+      ).toBe(true);
+      expect(executorCalls).toBe(0);
+
+      // Valid signed Ed25519 evidence bundle succeeds and records anti-replay state
+      const nowIso = new Date().toISOString();
+      const expiresIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+      const rosterKey = generateEd25519KeyPair();
+      const stagingKey = generateEd25519KeyPair();
+      const backupKey = generateEd25519KeyPair();
+      const authKey = generateEd25519KeyPair();
+
+      const keystorePath = path.join(tmpDir, 'verify-only-keystore.json');
+      writeAtomicRestrictedFile(
+        keystorePath,
+        JSON.stringify({
+          version: '1.0.0',
+          keys: [
+            {
+              authorizationKeyId: 'roster-prod-v1',
+              algorithm: 'ed25519',
+              publicKeyPem: rosterKey.publicKeyPem,
+              environment: 'production',
+              purpose: 'reconciliation_authorization',
+              status: 'active',
+              createdAt: nowIso,
+            },
+            {
+              authorizationKeyId: 'staging-verif-v1',
+              algorithm: 'ed25519',
+              publicKeyPem: stagingKey.publicKeyPem,
+              environment: 'staging',
+              purpose: 'application_recovery_evidence',
+              status: 'active',
+              createdAt: nowIso,
+            },
+            {
+              authorizationKeyId: 'backup-prod-v1',
+              algorithm: 'ed25519',
+              publicKeyPem: backupKey.publicKeyPem,
+              environment: 'production',
+              purpose: 'application_recovery_evidence',
+              status: 'active',
+              createdAt: nowIso,
+            },
+            {
+              authorizationKeyId: 'd1-auth-prod-v1',
+              algorithm: 'ed25519',
+              publicKeyPem: authKey.publicKeyPem,
+              environment: 'production',
+              purpose: 'reopening_authorization',
+              status: 'active',
+              createdAt: nowIso,
+            },
+          ],
+        }),
+        0o600
+      );
+
+      const chain = inspectMigrationChain({ migrationsDir: path.join(WORKER_DIR, 'migrations') });
+      const migrationHashes = chain.migrations.map(
+        (m: { idx: number; fileName: string; sha256: string }) => ({
+          idx: m.idx,
+          fileName: m.fileName,
+          sha256: m.sha256,
+        })
+      );
+
+      const rosterDoc = signTrustedCurrentAdminRoster(
+        {
+          rosterFormatVersion: '1.0.0',
+          rosterId: 'roster-2026-12-15-v1',
+          rosterRevision: 1,
+          targetEnvironment: 'production',
+          issuedAtUtc: nowIso,
+          expiresAtUtc: expiresIso,
+          admins: [
+            {
+              id: 'owner-ravi-01',
+              email: 'thedreamjob11@gmail.com',
+              role: 'owner',
+              isActive: true,
+              revoked: false,
+              environment: 'production',
+              explicitRecoveryAuthorized: true,
+            },
+          ],
+        },
+        {
+          authorizationKeyId: 'roster-prod-v1',
+          privateKeyPem: rosterKey.privateKeyPem,
+          environment: 'production',
+        }
+      );
+
+      const stagingPayload = {
+        evidenceFormatVersion: '1.0.0',
+        evidenceId: 'staging-d1-verif-01',
+        accountId: '98f006bee4385d7eb9111708b291723f',
+        targetEnvironment: 'staging',
+        databaseName: 'suvra-d1-staging',
+        databaseId: '03a93673-b1ba-4b0e-8c64-c45e8660e2ac',
+        migrationsCount: 6,
+        appliedCount: 6,
+        migrationHashes,
+        schemaTableCount: 22,
+        ok: true,
+        verifiedAtUtc: nowIso,
+        expiresAtUtc: expiresIso,
+      };
+      const stagingDoc = signD1StagingVerificationEvidence(stagingPayload, {
+        authorizationKeyId: 'staging-verif-v1',
+        privateKeyPem: stagingKey.privateKeyPem,
+        environment: 'staging',
+      });
+
+      const backupPayload = {
+        evidenceFormatVersion: '1.0.0',
+        evidenceId: 'prod-backup-ready-01',
+        accountId: '98f006bee4385d7eb9111708b291723f',
+        targetEnvironment: 'production',
+        databaseName: 'suvra-d1-production',
+        databaseId: '5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff',
+        backupId: 'bkp-prod-pre-mig-01',
+        backupManifestSha256: 'a'.repeat(64),
+        preChangeExportSha256: 'b'.repeat(64),
+        assuranceLevel: 'fully_recoverable',
+        isolatedRestoreVerified: true,
+        allRecoveryChecksPassed: true,
+        verifiedAtUtc: nowIso,
+        expiresAtUtc: expiresIso,
+      };
+      const backupDoc = signD1BackupReadinessEvidence(backupPayload, {
+        authorizationKeyId: 'backup-prod-v1',
+        privateKeyPem: backupKey.privateKeyPem,
+        environment: 'production',
+      });
+
+      const prodAuthDoc = signD1ProductionAuthorization(
+        {
+          authorizationFormatVersion: '1.0.0',
+          authorizationId: 'auth-d1-prod-mig-01',
+          operation: 'd1_production_migration',
+          revision: 1,
+          nonce: 'nonce-prod-migration-0123456789abcdef',
+          accountId: '98f006bee4385d7eb9111708b291723f',
+          targetEnvironment: 'production',
+          databaseName: 'suvra-d1-production',
+          databaseId: '5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff',
+          explicitProductionWriteApproved: true,
+          migrationHashes,
+          stagingVerificationEvidenceId: stagingPayload.evidenceId,
+          stagingVerificationDigestSha256: sha256CanonicalJson(stagingPayload),
+          backupReadinessEvidenceId: backupPayload.evidenceId,
+          backupReadinessDigestSha256: sha256CanonicalJson(backupPayload),
+          ownerRosterId: 'roster-2026-12-15-v1',
+          approvedByOwnerId: 'owner-ravi-01',
+          approvedByOwnerEmail: 'thedreamjob11@gmail.com',
+          issuedAtUtc: nowIso,
+          expiresAtUtc: expiresIso,
+        },
+        {
+          authorizationKeyId: 'd1-auth-prod-v1',
+          privateKeyPem: authKey.privateKeyPem,
+          environment: 'production',
+        }
+      );
+
+      const rosterPath = path.join(tmpDir, 'owner-roster.json');
+      const stagingEvidencePath = path.join(tmpDir, 'staging-verified.json');
+      const backupPath = path.join(tmpDir, 'backup-readiness.json');
+      const prodAuthPath = path.join(tmpDir, 'prod-mig-auth.json');
+      const antiReplayPath = path.join(tmpDir, 'anti-replay.json');
+
+      writeAtomicRestrictedFile(rosterPath, JSON.stringify(rosterDoc), 0o600);
+      writeAtomicRestrictedFile(stagingEvidencePath, JSON.stringify(stagingDoc), 0o600);
+      writeAtomicRestrictedFile(backupPath, JSON.stringify(backupDoc), 0o600);
+      writeAtomicRestrictedFile(prodAuthPath, JSON.stringify(prodAuthDoc), 0o600);
+
       const capturedInvocations: Array<{ args: string[] }> = [];
       const prodMockExec = await executeGuardedD1Migration({
         repoRoot: REPO_ROOT,
         target: 'production',
         databaseId: EXPECTED_D1_ENVIRONMENTS.production.databaseId,
+        authKeystoreFile: keystorePath,
+        ownerRosterFile: rosterPath,
         stagingEvidenceFile: stagingEvidencePath,
+        backupReadinessFile: backupPath,
+        productionAuthFile: prodAuthPath,
+        antiReplayStateFile: antiReplayPath,
         env: {
           OWNER_REMOTE_MIGRATION_APPROVED: 'true',
           CONFIRM_EXPLICIT_REMOTE_MIGRATION: 'true',
-          PRODUCTION_BACKUP_READINESS_VERIFIED: 'true',
+          CLOUDFLARE_ACCOUNT_ID: '98f006bee4385d7eb9111708b291723f',
         },
         dryRun: false,
         executor: (inv: { args: string[] }) => {
@@ -358,6 +572,7 @@ describe('B10-B.1 Cloudflare D1 Infrastructure Configuration, Isolation, Guarded
       expect(capturedInvocations[0]?.args).toContain('production');
       expect(capturedInvocations[0]?.args).toContain('--remote');
       expect(capturedInvocations[0]?.args).not.toContain('--local');
+      expect(fs.existsSync(antiReplayPath)).toBe(true);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

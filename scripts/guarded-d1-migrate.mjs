@@ -4,6 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  D1EvidenceError,
+  VERIFIED_CLOUDFLARE_ACCOUNT_ID,
+  verifyProductionD1WritePreconditions,
+} from './lib/d1ProductionEvidence.mjs';
+import {
   LOCAL_SENTINEL_D1_ID,
   stripJsonComments,
 } from './validate-production-release.mjs';
@@ -249,12 +254,18 @@ export function buildOwnerMigrationCommands({ target, databaseName, databaseId }
   if (safeTarget === 'production') {
     lines.push(
       '',
-      '# 3. Pre-change production backup / snapshot check (required before modifying production)',
+      '# 3. Pre-change production backup / snapshot export & recovery verification (required before modifying production)',
       `bun x --cwd workers/suvra-api wrangler d1 export ${databaseName} --env production --remote --output /tmp/pre-migration-${databaseName}.sql`,
       '',
-      '# 4. Apply migrations 0000-0005 to production ONLY after staging verification + backup readiness + Owner approval',
-      'OWNER_REMOTE_MIGRATION_APPROVED=true CONFIRM_EXPLICIT_REMOTE_MIGRATION=true STAGING_MIGRATION_VERIFIED=true PRODUCTION_BACKUP_READINESS_VERIFIED=true \\',
-      `  node scripts/guarded-d1-migrate.mjs --target production --database-id ${databaseId} --execute-remote`,
+      '# 4. Apply migrations 0000-0005 to production ONLY with Ed25519-signed Owner authorization, trusted roster, staging verification, backup readiness, and anti-replay state',
+      'OWNER_REMOTE_MIGRATION_APPROVED=true CONFIRM_EXPLICIT_REMOTE_MIGRATION=true \\',
+      `  node scripts/guarded-d1-migrate.mjs --target production --database-id ${databaseId} \\`,
+      '    --auth-keystore <verify-only-ed25519-keystore.json> \\',
+      '    --owner-roster <signed-owner-roster.json> \\',
+      '    --staging-evidence <signed-staging-verification.json> \\',
+      '    --backup-readiness-evidence <signed-backup-readiness.json> \\',
+      '    --production-auth <signed-d1-migration-auth.json> \\',
+      '    --anti-replay-state <anti-replay-journal.json> --execute-remote',
       '',
       '# 5. Verify remote tables and d1_migrations bookkeeping immediately after apply',
       `bun x --cwd workers/suvra-api wrangler d1 execute ${databaseName} --env production --remote --command "SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';"`,
@@ -279,8 +290,9 @@ export function buildOwnerMigrationCommands({ target, databaseName, databaseId }
 /**
  * Guarded D1 migration orchestrator.
  * Refuses execution with zero executor calls unless target, database_id, isolation,
- * migration chain integrity, Owner authorization, staging-before-production, and backup
- * readiness checks all pass. Never falls back silently to local or default databases.
+ * migration chain integrity, Ed25519-signed Owner authorization, trusted Owner roster,
+ * signed staging verification, signed backup/recovery readiness, anti-replay, and
+ * TOCTOU integrity checks all pass. Never accepts boolean flags or unsigned JSON for production.
  * @param {{
  *   repoRoot?: string,
  *   target?: string,
@@ -289,12 +301,18 @@ export function buildOwnerMigrationCommands({ target, databaseName, databaseId }
  *   env?: Record<string, string | undefined>,
  *   appliedMigrations?: string[],
  *   appliedMigrationsFile?: string | null,
+ *   authKeystoreFile?: string | null,
+ *   ownerRosterFile?: string | null,
  *   stagingEvidenceFile?: string | null,
+ *   backupReadinessFile?: string | null,
+ *   productionAuthFile?: string | null,
+ *   antiReplayStateFile?: string | null,
+ *   nowUtc?: string,
  *   dryRun?: boolean,
  *   requireExecutionGates?: boolean,
  *   json?: boolean,
  *   executor?: (invocation: { command: string, args: string[], cwd: string, env: Record<string, string | undefined> }) => string,
- *   beforeExecuteHook?: (() => void) | null,
+ *   beforeExecuteHook?: (() => void | Promise<void>) | null,
  * }} [options]
  */
 export async function executeGuardedD1Migration({
@@ -305,7 +323,13 @@ export async function executeGuardedD1Migration({
   env = process.env,
   appliedMigrations = [],
   appliedMigrationsFile = null,
+  authKeystoreFile = null,
+  ownerRosterFile = null,
   stagingEvidenceFile = null,
+  backupReadinessFile = null,
+  productionAuthFile = null,
+  antiReplayStateFile = null,
+  nowUtc = undefined,
   dryRun = true,
   requireExecutionGates = false,
   json = false,
@@ -549,43 +573,19 @@ export async function executeGuardedD1Migration({
   const enforceExecutionGates = !dryRun || requireExecutionGates;
   const ownerApproved = String(env.OWNER_REMOTE_MIGRATION_APPROVED || '').trim() === 'true';
   const explicitConfirm = String(env.CONFIRM_EXPLICIT_REMOTE_MIGRATION || '').trim() === 'true';
+  const configuredAccountId = String(env.CLOUDFLARE_ACCOUNT_ID || '').trim();
 
-  let stagingVerified = String(env.STAGING_MIGRATION_VERIFIED || '').trim() === 'true';
-  if (stagingEvidenceFile) {
-    try {
-      const evSnap = readCanonicalRegularFile(stagingEvidenceFile, 'staging verification evidence');
-      const ev = JSON.parse(evSnap.raw);
-      if (
-        ev?.target === 'staging' &&
-        ev?.databaseId === EXPECTED_D1_ENVIRONMENTS.staging.databaseId &&
-        ev?.ok === true &&
-        Number(ev?.appliedCount) >= chainReport.migrations.length
-      ) {
-        stagingVerified = true;
-      } else {
-        addIssue(
-          issues,
-          'INVALID_STAGING_VERIFICATION_EVIDENCE',
-          'staging_before_production',
-          'Supplied staging verification evidence does not confirm all staging migrations succeeded on suvra-d1-staging.',
-          'Execute and verify staging D1 migrations first.'
-        );
-      }
-    } catch (err) {
+  let signedEvidenceResult = null;
+  if (enforceExecutionGates) {
+    if (configuredAccountId && configuredAccountId !== VERIFIED_CLOUDFLARE_ACCOUNT_ID) {
       addIssue(
         issues,
-        'INVALID_STAGING_VERIFICATION_EVIDENCE',
-        'staging_before_production',
-        err instanceof Error ? err.message : String(err),
-        'Supply valid staging verification JSON.'
+        'ACCOUNT_IDENTITY_MISMATCH',
+        'account_identity',
+        `CLOUDFLARE_ACCOUNT_ID ("${configuredAccountId}") does not match verified account "${VERIFIED_CLOUDFLARE_ACCOUNT_ID}".`,
+        `Use exact Cloudflare Account ID ${VERIFIED_CLOUDFLARE_ACCOUNT_ID}.`
       );
     }
-  }
-
-  const backupReadinessVerified =
-    String(env.PRODUCTION_BACKUP_READINESS_VERIFIED || '').trim() === 'true';
-
-  if (enforceExecutionGates) {
     if (!ownerApproved) {
       addIssue(
         issues,
@@ -604,25 +604,36 @@ export async function executeGuardedD1Migration({
         'Explicitly set CONFIRM_EXPLICIT_REMOTE_MIGRATION=true during Owner execution.'
       );
     }
-    if (target === 'production' && !stagingVerified) {
-      addIssue(
-        issues,
-        'STAGING_VERIFICATION_REQUIRED_BEFORE_PRODUCTION',
-        'staging_before_production',
-        'Production D1 migrations cannot proceed without verified staging migration completion evidence (STAGING_MIGRATION_VERIFIED=true or --staging-verified-evidence).',
-        'Run and verify suvra-d1-staging migrations first.'
-      );
-    }
-    if (target === 'production' && !backupReadinessVerified) {
-      addIssue(
-        issues,
-        'BACKUP_READINESS_REQUIRED_BEFORE_PRODUCTION',
-        'backup_readiness',
-        'Production D1 migrations require backup/recovery readiness confirmation (PRODUCTION_BACKUP_READINESS_VERIFIED=true) prior to remote schema changes.',
-        'Verify pre-change production snapshot/export capability and backup gates before modifying suvra-d1-production.'
-      );
+    if (target === 'production') {
+      signedEvidenceResult = verifyProductionD1WritePreconditions({
+        operation: 'd1_production_migration',
+        chainMigrations: chainReport.migrations,
+        env,
+        authKeystoreFile,
+        ownerRosterFile,
+        stagingEvidenceFile,
+        backupReadinessFile,
+        productionAuthFile,
+        antiReplayStateFile,
+        nowUtc,
+      });
+      if (!signedEvidenceResult.ok) {
+        for (const evIssue of signedEvidenceResult.issues) {
+          addIssue(
+            issues,
+            evIssue.code,
+            evIssue.check,
+            evIssue.message,
+            evIssue.remediation
+          );
+        }
+      }
     }
   }
+
+  const signedProductionVerified = Boolean(
+    target === 'production' && enforceExecutionGates && signedEvidenceResult?.ok && signedEvidenceResult.verified
+  );
 
   if (issues.length > 0) {
     return {
@@ -643,8 +654,10 @@ export async function executeGuardedD1Migration({
       gates: {
         ownerMigrationAuthorized: ownerApproved,
         explicitConfirmation: explicitConfirm,
-        stagingVerified: target === 'staging' ? undefined : stagingVerified,
-        backupReadinessVerified: target === 'staging' ? undefined : backupReadinessVerified,
+        stagingVerified: target === 'staging' ? undefined : signedProductionVerified,
+        backupReadinessVerified: target === 'staging' ? undefined : signedProductionVerified,
+        signedProductionAuthorizationVerified:
+          target === 'staging' ? undefined : signedProductionVerified,
       },
       ownerCommands: buildOwnerMigrationCommands({
         target,
@@ -693,6 +706,32 @@ export async function executeGuardedD1Migration({
           {
             code: 'MIGRATION_SWAPPED_AFTER_VALIDATION',
             check: 'toctou_guard',
+            severity: 'blocker',
+            message: msg,
+          },
+        ],
+      };
+    }
+  }
+
+  if (target === 'production' && enforceExecutionGates && signedEvidenceResult?.verified) {
+    try {
+      signedEvidenceResult.verified.reverifyAndConsume(!dryRun);
+    } catch (err) {
+      const code = err instanceof D1EvidenceError ? err.code : 'EVIDENCE_TOCTOU_OR_REPLAY_FAILED';
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        executed: false,
+        dryRun,
+        target,
+        databaseName: expectedEnv.databaseName,
+        databaseId: expectedEnv.databaseId,
+        blockedReason: msg,
+        issues: [
+          {
+            code,
+            check: 'toctou_and_anti_replay',
             severity: 'blocker',
             message: msg,
           },
@@ -755,8 +794,12 @@ export async function executeGuardedD1Migration({
     gates: {
       ownerMigrationAuthorized: ownerApproved,
       explicitConfirmation: explicitConfirm,
-      stagingVerified: target === 'staging' ? undefined : stagingVerified,
-      backupReadinessVerified: target === 'staging' ? undefined : backupReadinessVerified,
+      stagingVerified: target === 'staging' ? undefined : signedProductionVerified,
+      backupReadinessVerified: target === 'staging' ? undefined : signedProductionVerified,
+      signedProductionAuthorizationVerified:
+        target === 'staging' ? undefined : signedProductionVerified,
+      authorizationId: signedEvidenceResult?.verified?.authorizationId,
+      approvedByOwnerId: signedEvidenceResult?.verified?.approvedByOwnerId,
     },
     invocation: {
       command: invocation.command,
@@ -779,7 +822,12 @@ function parseCliArgs(argv) {
     databaseId: '',
     wranglerConfigFile: undefined,
     appliedMigrationsFile: null,
+    authKeystoreFile: null,
+    ownerRosterFile: null,
     stagingEvidenceFile: null,
+    backupReadinessFile: null,
+    productionAuthFile: null,
+    antiReplayStateFile: null,
     dryRun: true,
     requireExecutionGates: false,
     json: false,
@@ -794,8 +842,21 @@ function parseCliArgs(argv) {
       opts.wranglerConfigFile = argv[++i];
     } else if (token === '--applied-migrations-json' && argv[i + 1]) {
       opts.appliedMigrationsFile = argv[++i];
-    } else if (token === '--staging-verified-evidence' && argv[i + 1]) {
+    } else if (token === '--auth-keystore' && argv[i + 1]) {
+      opts.authKeystoreFile = argv[++i];
+    } else if (token === '--owner-roster' && argv[i + 1]) {
+      opts.ownerRosterFile = argv[++i];
+    } else if (
+      (token === '--staging-evidence' || token === '--staging-verified-evidence') &&
+      argv[i + 1]
+    ) {
       opts.stagingEvidenceFile = argv[++i];
+    } else if (token === '--backup-readiness-evidence' && argv[i + 1]) {
+      opts.backupReadinessFile = argv[++i];
+    } else if (token === '--production-auth' && argv[i + 1]) {
+      opts.productionAuthFile = argv[++i];
+    } else if (token === '--anti-replay-state' && argv[i + 1]) {
+      opts.antiReplayStateFile = argv[++i];
     } else if (token === '--dry-run') {
       opts.dryRun = true;
     } else if (token === '--require-execution-gates') {

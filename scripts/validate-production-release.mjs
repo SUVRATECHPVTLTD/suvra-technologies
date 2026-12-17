@@ -832,6 +832,17 @@ export function validateRepositoryBaseline({ repoRoot = process.cwd() } = {}) {
           'Keep ENABLE_ASSISTANT_AI="false" and ASSISTANT_PROVIDER_MODE="disabled".'
         );
       }
+      const rateLimiters = Array.isArray(targetEnv.ratelimits) ? targetEnv.ratelimits : [];
+      const rateLimiter = rateLimiters.find((rl) => rl && rl.name === 'RATE_LIMITER');
+      if (!rateLimiter || !rateLimiter.namespace_id || !rateLimiter.simple?.limit || !rateLimiter.simple?.period) {
+        addIssue(
+          issues,
+          'MISSING_RATE_LIMITER_BINDING',
+          'repo_baseline',
+          `Worker env.${envName} must declare distributed Cloudflare ratelimits binding "RATE_LIMITER" so staging/production requests do not fail closed with 500 CONFIG_ERROR.`,
+          `Configure ratelimits entry with name: "RATE_LIMITER" under env.${envName} in workers/suvra-api/wrangler.jsonc.`
+        );
+      }
     }
   }
 
@@ -864,30 +875,62 @@ export function validateRepositoryBaseline({ repoRoot = process.cwd() } = {}) {
  *   target?: string;
  *   service?: 'api' | 'public' | 'admin';
  *   env?: Record<string, unknown>;
+ *   apiEnv?: Record<string, unknown> | null;
  *   peerEnv?: Record<string, unknown> | null;
  *   requirePeerEnv?: boolean;
  *   requireAccountIdentity?: boolean;
  *   wranglerConfig?: Record<string, unknown> | null;
  *   checkDeployRefusal?: boolean;
  *   previewDisabledHosting?: boolean;
+ *   requireBootstrapTransitionVerified?: boolean;
  *   repoRoot?: string;
  * }} [options]
+ */
+const BACKEND_ONLY_SECRET_KEYS = new Set([
+  'TURNSTILE_SECRET_KEY',
+  'IP_HASH_SALT',
+  'MEDIA_SIGNING_SECRET',
+  'CLOUDFLARE_ACCESS_AUD',
+  'D1_DATABASE_ID',
+  'ADMIN_OWNER_EMAILS',
+  'ADMIN_EDITOR_EMAILS',
+  'NOTIFICATION_SIGNING_SECRET',
+]);
+
+/**
+ * Validate release readiness configuration for local, preview, staging, or production targets.
+ *
+ * @param {object} [options]
+ * @param {string} [options.target]
+ * @param {string} [options.service]
+ * @param {Record<string, unknown>} [options.env]
+ * @param {Record<string, unknown> | null} [options.apiEnv]
+ * @param {Record<string, unknown> | null} [options.peerEnv]
+ * @param {boolean} [options.requirePeerEnv]
+ * @param {boolean} [options.requireAccountIdentity]
+ * @param {Record<string, any> | null} [options.wranglerConfig]
+ * @param {boolean} [options.checkDeployRefusal]
+ * @param {boolean} [options.previewDisabledHosting]
+ * @param {boolean} [options.requireBootstrapTransitionVerified]
+ * @param {string} [options.repoRoot]
  */
 export function validateReleaseConfiguration({
   target = 'local',
   service = 'api',
   env = {},
+  apiEnv = null,
   peerEnv = null,
   requirePeerEnv = false,
   requireAccountIdentity = false,
   wranglerConfig = null,
   checkDeployRefusal = false,
   previewDisabledHosting = false,
+  requireBootstrapTransitionVerified = false,
   repoRoot = process.cwd(),
 } = {}) {
   const issues = [];
   const warnings = [];
-  const capabilities = buildCapabilityStatusMatrix(repoRoot, env);
+  const capabilities = buildCapabilityStatusMatrix(repoRoot, { ...(apiEnv || {}), ...env });
 
   if (target === 'local') {
     const repoResult = validateRepositoryBaseline({ repoRoot });
@@ -992,11 +1035,28 @@ export function validateReleaseConfiguration({
     };
   }
 
-  // Merge Wrangler env vars (lower precedence) under explicit env/secret values when evaluating combined behavior,
-  // while still explicitly validating Wrangler env bindings and detecting conflicts.
+  // When backend API env is supplied separately (--api-env-file), enforce strict boundary:
+  // frontend env files for `public` and `admin` must never carry backend secrets or private DB identifiers.
+  if (apiEnv && (service === 'public' || service === 'admin')) {
+    for (const [k, v] of Object.entries(env)) {
+      if (BACKEND_ONLY_SECRET_KEYS.has(k) && String(v ?? '').trim() !== '') {
+        addIssue(
+          issues,
+          'FRONTEND_ENV_BACKEND_SECRET_LEAK',
+          'secret_boundary',
+          `Frontend ${service} env file must never contain backend secret or private backend key "${k}". Keep backend secrets strictly in workers/suvra-api/.dev.vars.${target} / Wrangler secrets and supply --api-env-file.`,
+          `Remove ${k} from frontend env file and pass backend evidence via --api-env-file.`
+        );
+      }
+    }
+  }
+
+  // Merge Wrangler env vars (lowest precedence), optional split backend API env (middle precedence),
+  // and explicit target env/overrides (highest precedence) while still validating Wrangler parity.
   const wranglerEnvBlock = wranglerConfig?.env?.[target];
   const mergedEnv = {
     ...(wranglerEnvBlock?.vars && typeof wranglerEnvBlock.vars === 'object' ? wranglerEnvBlock.vars : {}),
+    ...(apiEnv && typeof apiEnv === 'object' ? apiEnv : {}),
     ...env,
   };
   const workersDevDeferralApproved = mergedEnv.OWNER_WORKERS_DEV_DEFERRAL_APPROVED === 'true';
@@ -1336,11 +1396,38 @@ export function validateReleaseConfiguration({
     'ADMIN_OWNER_EMAILS',
     'TURNSTILE_ALLOWED_HOSTNAMES',
     'TURNSTILE_SECRET_KEY',
-    'VITE_TURNSTILE_SITE_KEY',
     'IP_HASH_SALT',
   ];
+  if (service === 'public' || !apiEnv) {
+    if (service === 'public') {
+      mandatoryKeys.push('VITE_TURNSTILE_SITE_KEY');
+    } else if (service === 'api') {
+      // Preserve single-file validation compatibility while allowing clean .dev.vars.<env> API deploys without Vite build vars
+      const apiOnlyKeysOnlyMode =
+        Object.prototype.hasOwnProperty.call(env, 'APP_ENV') &&
+        !Object.prototype.hasOwnProperty.call(env, 'VITE_TURNSTILE_SITE_KEY') &&
+        !Object.prototype.hasOwnProperty.call(env, 'VITE_SITE_URL') &&
+        Boolean(wranglerConfig);
+      if (!apiOnlyKeysOnlyMode) {
+        mandatoryKeys.push('VITE_TURNSTILE_SITE_KEY');
+      }
+    } else if (!apiEnv) {
+      mandatoryKeys.push('VITE_TURNSTILE_SITE_KEY');
+    }
+  }
   if (target === 'production') {
-    mandatoryKeys.push('SITE_URL', 'VITE_SITE_URL');
+    if (service === 'public' || !apiEnv) {
+      const apiOnlyProdMode =
+        service === 'api' &&
+        Object.prototype.hasOwnProperty.call(env, 'APP_ENV') &&
+        !Object.prototype.hasOwnProperty.call(env, 'VITE_SITE_URL') &&
+        Boolean(wranglerConfig);
+      if (!apiOnlyProdMode) {
+        mandatoryKeys.push('SITE_URL', 'VITE_SITE_URL');
+      }
+    } else if (apiEnv) {
+      mandatoryKeys.push('SITE_URL');
+    }
   }
 
   for (const key of mandatoryKeys) {
@@ -1956,7 +2043,52 @@ export function validateReleaseConfiguration({
     );
   }
 
-  // Check 15: Remote deployment refusal guard
+  // Check 15: Remote deployment refusal guard & inert-bootstrap operational transition verification
+  const enforceTransitionGate =
+    target === 'staging' &&
+    (requireBootstrapTransitionVerified || mergedEnv.VERIFY_BOOTSTRAP_TRANSITION === 'true');
+  if (enforceTransitionGate) {
+    if (String(mergedEnv.STAGING_ACCESS_PROTECTION_VERIFIED ?? '').trim() !== 'true') {
+      addIssue(
+        issues,
+        'STAGING_ACCESS_NOT_VERIFIED',
+        'bootstrap_transition_gate',
+        'Cannot transition staging Worker from inert bootstrap to operational deployment: STAGING_ACCESS_PROTECTION_VERIFIED must equal "true" after attaching Zero Trust policy Suvra-Owner-Only to suvra-admin-staging and suvra-api-staging/api/admin/*.',
+        'Attach Cloudflare Access (Suvra-Owner-Only), verify protection, and set STAGING_ACCESS_PROTECTION_VERIFIED=true.'
+      );
+    }
+    if (String(mergedEnv.STAGING_SECRETS_VERIFIED ?? '').trim() !== 'true') {
+      addIssue(
+        issues,
+        'STAGING_SECRETS_NOT_VERIFIED',
+        'bootstrap_transition_gate',
+        'Cannot transition staging Worker from inert bootstrap to operational deployment: STAGING_SECRETS_VERIFIED must equal "true" after configuring required staging Worker secrets (TURNSTILE_SECRET_KEY, IP_HASH_SALT, CLOUDFLARE_ACCESS_AUD, CLOUDFLARE_ACCESS_TEAM_DOMAIN, ADMIN_OWNER_EMAILS).',
+        'Configure all staging Worker secrets and set STAGING_SECRETS_VERIFIED=true.'
+      );
+    }
+    if (
+      String(mergedEnv.CLOUDFLARE_ACCESS_TEAM_DOMAIN ?? '').trim() !==
+      VERIFIED_OWNER_CLOUD_RESOURCES.accessTeamDomain
+    ) {
+      addIssue(
+        issues,
+        'STAGING_ACCESS_NOT_VERIFIED',
+        'bootstrap_transition_gate',
+        `Staging operational transition requires CLOUDFLARE_ACCESS_TEAM_DOMAIN="${VERIFIED_OWNER_CLOUD_RESOURCES.accessTeamDomain}".`,
+        `Set CLOUDFLARE_ACCESS_TEAM_DOMAIN=${VERIFIED_OWNER_CLOUD_RESOURCES.accessTeamDomain}.`
+      );
+    }
+    if (String(mergedEnv.IP_HASH_SALT ?? '').trim().length < 16) {
+      addIssue(
+        issues,
+        'STAGING_SECRETS_NOT_VERIFIED',
+        'bootstrap_transition_gate',
+        'Staging operational transition requires non-empty IP_HASH_SALT (>= 16 chars).',
+        'Configure staging IP_HASH_SALT secret and set STAGING_SECRETS_VERIFIED=true.'
+      );
+    }
+  }
+
   const remoteApproved = mergedEnv.OWNER_REMOTE_ACTIVATION_APPROVED === 'true';
   if (checkDeployRefusal && !remoteApproved) {
     addIssue(
@@ -2028,12 +2160,14 @@ function parseCliArgs(argv) {
     target: 'local',
     service: 'api',
     envFile: null,
+    apiEnvFile: null,
     peerEnvFile: null,
     wranglerConfigFile: null,
     checkDeployRefusal: false,
     requirePeerEnv: false,
     requireAccountIdentity: false,
     previewDisabledHosting: false,
+    requireBootstrapTransitionVerified: false,
     json: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -2044,6 +2178,8 @@ function parseCliArgs(argv) {
       args.service = argv[++i];
     } else if (token === '--env-file' && argv[i + 1]) {
       args.envFile = argv[++i];
+    } else if (token === '--api-env-file' && argv[i + 1]) {
+      args.apiEnvFile = argv[++i];
     } else if (token === '--peer-env-file' && argv[i + 1]) {
       args.peerEnvFile = argv[++i];
     } else if (token === '--wrangler-config' && argv[i + 1]) {
@@ -2056,6 +2192,8 @@ function parseCliArgs(argv) {
       args.requireAccountIdentity = true;
     } else if (token === '--preview-disabled-hosting') {
       args.previewDisabledHosting = true;
+    } else if (token === '--verify-bootstrap-transition') {
+      args.requireBootstrapTransitionVerified = true;
     } else if (token === '--json') {
       args.json = true;
     }
@@ -2066,6 +2204,7 @@ function parseCliArgs(argv) {
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const cli = parseCliArgs(process.argv.slice(2));
   const env = cli.envFile ? parseEnvText(fs.readFileSync(cli.envFile, 'utf8')) : { ...process.env };
+  const apiEnv = cli.apiEnvFile ? parseEnvText(fs.readFileSync(cli.apiEnvFile, 'utf8')) : null;
   const peerEnv = cli.peerEnvFile ? parseEnvText(fs.readFileSync(cli.peerEnvFile, 'utf8')) : null;
   const wranglerConfig = cli.wranglerConfigFile
     ? JSON.parse(stripJsonComments(fs.readFileSync(cli.wranglerConfigFile, 'utf8')))
@@ -2074,12 +2213,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
     target: cli.target,
     service: cli.service,
     env,
+    apiEnv,
     peerEnv,
     requirePeerEnv: cli.requirePeerEnv || cli.target === 'production',
     requireAccountIdentity: cli.requireAccountIdentity,
     wranglerConfig,
     checkDeployRefusal: cli.checkDeployRefusal || (cli.target !== 'local' && cli.target !== 'preview'),
     previewDisabledHosting: cli.previewDisabledHosting,
+    requireBootstrapTransitionVerified: cli.requireBootstrapTransitionVerified,
   });
 
   if (cli.json) {

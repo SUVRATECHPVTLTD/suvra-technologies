@@ -40,7 +40,7 @@ Remote migrations are **never** run automatically on Git push, CI, or local test
 3. Local sentinel (`00000000-...`) and staging/production collisions are absent.
 4. Migration journal (`migrations/meta/_journal.json`) and SHA-256 file digests pass TOCTOU verification.
 5. `OWNER_REMOTE_MIGRATION_APPROVED=true` and `CONFIRM_EXPLICIT_REMOTE_MIGRATION=true` are explicitly present.
-6. Production additionally requires staging completion evidence (`STAGING_MIGRATION_VERIFIED=true` or `--staging-verified-evidence`) and pre-change backup readiness (`PRODUCTION_BACKUP_READINESS_VERIFIED=true`).
+6. Production additionally requires a verify-only Ed25519 keystore (`--auth-keystore`), fresh signed B10-R2 Owner roster (`--owner-roster`), signed staging verification evidence bound to `suvra-d1-staging` + exact migration hashes (`--staging-evidence`), signed backup/recovery readiness evidence (`--backup-readiness-evidence`), operation-specific `d1_production_migration` authorization (`--production-auth`), anti-replay ledger (`--anti-replay-state`), and pre-execution TOCTOU integrity verification. Boolean overrides (`STAGING_MIGRATION_VERIFIED=true`, `PRODUCTION_BACKUP_READINESS_VERIFIED=true`) and unsigned JSON are rejected.
 
 ### Exact Read-Only Inspection & Production Cutover Commands
 
@@ -63,10 +63,15 @@ node scripts/guarded-d1-migrate.mjs --target production --database-id 5cb0baf1-8
 bun x --cwd workers/suvra-api wrangler d1 export suvra-d1-production --env production --remote \
   --output /tmp/pre-migration-suvra-d1-production.sql
 
-# 3. Apply migrations 0000-0005 ONLY after staging verification + backup readiness + Owner sign-off
+# 3. Apply migrations 0000-0005 ONLY with Ed25519-signed Owner auth, trusted roster, staging verification, backup readiness & anti-replay
 OWNER_REMOTE_MIGRATION_APPROVED=true CONFIRM_EXPLICIT_REMOTE_MIGRATION=true \
-STAGING_MIGRATION_VERIFIED=true PRODUCTION_BACKUP_READINESS_VERIFIED=true \
-  node scripts/guarded-d1-migrate.mjs --target production --database-id 5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff --execute-remote
+  node scripts/guarded-d1-migrate.mjs --target production --database-id 5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff \
+    --auth-keystore <verify-only-ed25519-keystore.json> \
+    --owner-roster <signed-owner-roster.json> \
+    --staging-evidence <signed-staging-verification.json> \
+    --backup-readiness-evidence <signed-backup-readiness.json> \
+    --production-auth <signed-d1-migration-auth.json> \
+    --anti-replay-state <anti-replay-journal.json> --execute-remote
 ```
 
 ---
@@ -76,7 +81,8 @@ STAGING_MIGRATION_VERIFIED=true PRODUCTION_BACKUP_READINESS_VERIFIED=true \
 1. **Local Development** (`--env local`): Initializes local disposable Miniflare state (`--persist-to`) cleanly. Never targets remote databases.
 2. **Staging Verification** (`--env staging --database-id 03a93673-b1ba-4b0e-8c64-c45e8660e2ac`): **Already executed remotely by Owner (`74` init queries, clean `0` enquiries/admins, `14` unpublished INR pricing rows, `ai_backend_enabled = 0`)**. Optional `--synthetic-verification` exists solely for non-prod audit verification and is strictly banned on production.
 3. **Production Clean Baseline Only** (`--env production --database-id 5cb0baf1-8fa7-4b5c-b48f-acc6c8286eff`):
-   - **Fail-closed bans**: Rejects `--synthetic-verification`, `--dev-fixtures`, `--seed-test-admin`, `--publish-pricing`, and `--enable-ai`.
+   - **Fail-closed bans**: Rejects `--synthetic-verification`, `--dev-fixtures`, `--seed-test-admin`, `--publish-pricing`, and `--enable-ai`, as well as boolean overrides (`STAGING_MIGRATION_VERIFIED=true`) or unsigned JSON.
+   - **Cryptographic Gate (`--execute-remote`)**: Requires `OWNER_REMOTE_INIT_APPROVED=true`, `CONFIRM_EXPLICIT_REMOTE_INIT=true`, verify-only Ed25519 keystore, signed Owner roster, signed staging verification, signed backup/recovery readiness, distinct operation-specific `d1_production_init` authorization (`--production-auth`), anti-replay protection (`--anti-replay-state`), and pre-execution TOCTOU checks.
    - Initializes strictly: `14` `pricing_configs` (`pricing_status = 'unpublished'`, `is_published = 0`, INR `en-IN`), `assistant_config` (`id = 'default'`, `ai_backend_enabled = 0`), `assistant_circuit_breaker` (`closed`), `storage_usage_counters` (`public_cms` & `private_attachments` at `0` bytes), verified baseline insights/blueprints (`is_concept = 1`), and grounding FAQs.
    - Leaves `enquiries`, `enquiry_notifications`, and `admin_identities` at `0` rows (Owner Access identities are registered via verified Zero Trust auth rather than seeded test accounts).
 

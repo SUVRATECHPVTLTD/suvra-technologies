@@ -16,7 +16,11 @@ import {
   FOUNDER_PAGE_SEO,
   buildFounderPageJsonLd,
 } from './founderSchema.ts';
-import { getAllKnownPublicRoutes, isNonIndexablePreviewOrigin } from './seoRoutes.ts';
+import {
+  getAllKnownPublicRoutes,
+  isApprovedPublicOrigin,
+  isNonIndexablePreviewOrigin,
+} from './seoRoutes.ts';
 import { BRAND_ASSETS, SITE_CONFIG } from './site.ts';
 import type { LegalPolicySlug } from '../types/legal.ts';
 
@@ -754,6 +758,8 @@ export function injectPrerenderedRouteHtml(
     siteUrl: string;
     allowIndexing: boolean;
     gscVerification?: string;
+    customDomainMigrationApproved?: boolean;
+    approvedCustomOrigin?: string;
   }
 ): { html: string; meta: PrerenderRouteMeta; effectiveNoIndex: boolean } {
   const meta = resolvePrerenderRouteMeta(route);
@@ -761,7 +767,10 @@ export function injectPrerenderedRouteHtml(
   const isProdIndexableOrigin =
     Boolean(cleanSiteUrl) &&
     options.allowIndexing &&
-    !isNonIndexablePreviewOrigin(cleanSiteUrl);
+    isApprovedPublicOrigin(cleanSiteUrl, {
+      customDomainMigrationApproved: options.customDomainMigrationApproved,
+      approvedCustomOrigin: options.approvedCustomOrigin,
+    });
 
   const effectiveNoIndex = meta.forceNoIndex || !isProdIndexableOrigin;
   const robotsValue = effectiveNoIndex ? 'noindex, nofollow' : 'index, follow';

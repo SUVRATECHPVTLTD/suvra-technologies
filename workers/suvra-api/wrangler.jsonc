@@ -89,12 +89,25 @@
         }
       ],
       "r2_buckets": [],
+      "ratelimits": [
+        {
+          "name": "RATE_LIMITER",
+          "namespace_id": "1001",
+          "simple": {
+            "limit": 60,
+            "period": 60
+          }
+        }
+      ],
       "vars": {
         "APP_ENV": "staging",
         "APP_NAME": "suvra-api",
         "APP_VERSION": "0.10.0-b10",
-        "ALLOWED_ORIGINS": "",
-        "ADMIN_ALLOWED_ORIGINS": "",
+        "ALLOWED_ORIGINS": "https://suvra-staging.suvratech.workers.dev",
+        "ADMIN_ALLOWED_ORIGINS": "https://suvra-admin-staging.suvratech.workers.dev",
+        "CLOUDFLARE_ACCESS_TEAM_DOMAIN": "https://suvratech.cloudflareaccess.com",
+        "TURNSTILE_ALLOWED_HOSTNAMES": "suvra-staging.suvratech.workers.dev",
+        "ENQUIRY_RETENTION_DAYS": "365",
         "ENABLE_ASSISTANT_AI": "false",
         "ASSISTANT_PROVIDER_MODE": "disabled",
         "ASSISTANT_AI_MODEL": "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
@@ -146,12 +159,24 @@
         }
       ],
       "r2_buckets": [],
+      "ratelimits": [
+        {
+          "name": "RATE_LIMITER",
+          "namespace_id": "2001",
+          "simple": {
+            "limit": 60,
+            "period": 60
+          }
+        }
+      ],
       "vars": {
         "APP_ENV": "production",
         "APP_NAME": "suvra-api",
         "APP_VERSION": "0.10.0-b10",
         "ALLOWED_ORIGINS": "",
         "ADMIN_ALLOWED_ORIGINS": "",
+        "CLOUDFLARE_ACCESS_TEAM_DOMAIN": "https://suvratech.cloudflareaccess.com",
+        "ENQUIRY_RETENTION_DAYS": "365",
         "ENABLE_ASSISTANT_AI": "false",
         "ASSISTANT_PROVIDER_MODE": "disabled",
         "ASSISTANT_AI_MODEL": "@cf/meta/llama-3.1-8b-instruct-fp8-fast",

@@ -71,8 +71,8 @@ export async function handleAdminGatewayRequest(
 
     const forwardHeaders = new Headers(request.headers);
     const gatewayEnv = (env.ADMIN_GATEWAY_ENV || '').trim().toLowerCase();
-    if (gatewayEnv === 'staging' || gatewayEnv === 'production') {
-      // Defense-in-depth: strip any local dev header before forwarding to the remote API service binding.
+    if (gatewayEnv !== 'local') {
+      // Defense-in-depth fail-closed: strip any local dev header whenever ADMIN_GATEWAY_ENV is non-local or unset.
       forwardHeaders.delete('x-dev-auth-email');
     }
 
@@ -108,6 +108,11 @@ export async function handleAdminGatewayRequest(
   const assetHeaders = new Headers(assetResponse.headers);
   assetHeaders.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
   assetHeaders.set('X-Content-Type-Options', 'nosniff');
+  assetHeaders.set('Referrer-Policy', 'no-referrer');
+  const contentType = (assetHeaders.get('Content-Type') || '').toLowerCase();
+  if (contentType.includes('text/html') || !assetHeaders.has('Cache-Control')) {
+    assetHeaders.set('Cache-Control', 'no-store');
+  }
   if (!assetHeaders.has('X-Frame-Options')) {
     assetHeaders.set('X-Frame-Options', 'DENY');
   }

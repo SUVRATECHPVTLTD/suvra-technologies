@@ -6,9 +6,13 @@ import {
 import { INDUSTRIES_DATA } from '../data/industries.ts';
 import { getIndexableLegalPolicies, LEGAL_POLICY_LIST } from '../data/legalPolicies.ts';
 import { SERVICES_DATA } from '../data/services.ts';
-import { isNonIndexablePreviewOrigin } from './site.ts';
+import {
+  isApprovedPublicOrigin,
+  isNonIndexablePreviewOrigin,
+  type PublicOriginApprovalOptions,
+} from './site.ts';
 
-export { isNonIndexablePreviewOrigin };
+export { isApprovedPublicOrigin, isNonIndexablePreviewOrigin, type PublicOriginApprovalOptions };
 
 export interface SitemapRouteEntry {
   path: string;
@@ -79,9 +83,14 @@ export function getAllKnownPublicRoutes(): string[] {
   return Array.from(combined);
 }
 
-export function buildRobotsTxt(siteOrigin: string, allowIndexing: boolean): string {
+export function buildRobotsTxt(
+  siteOrigin: string,
+  allowIndexing: boolean,
+  originOptions?: PublicOriginApprovalOptions
+): string {
   const cleanOrigin = siteOrigin.replace(/\/$/, '');
-  const canIndex = allowIndexing && Boolean(cleanOrigin) && !isNonIndexablePreviewOrigin(cleanOrigin);
+  const canIndex =
+    allowIndexing && Boolean(cleanOrigin) && isApprovedPublicOrigin(cleanOrigin, originOptions);
 
   if (!canIndex) {
     return [

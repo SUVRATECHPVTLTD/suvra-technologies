@@ -225,7 +225,9 @@ jobs:
         run: bun run --cwd workers/suvra-api cf-typegen
 
       - name: Worker TypeScript typecheck
-        run: bun run --cwd workers/suvra-api typecheck
+        run: |
+          bun run --cwd workers/suvra-api typecheck
+          bun x tsc -p workers/bootstrap/tsconfig.json --noEmit
 
       - name: Verify local D1 migrations (0000-0005) and seed script work idempotently in isolated --persist-to directory
         run: |
@@ -254,11 +256,12 @@ jobs:
           bun --cwd=workers/suvra-api audit --prod --audit-level=moderate
           bun --cwd=workers/suvra-api audit || echo "::notice::Reported advisories exist only in upstream dev tooling (drizzle-kit/wrangler/miniflare) and are not bundled into the Worker runtime."
 
-      - name: Verify Wrangler bundle dry-run for default, staging, and production envs (no deploy)
+      - name: Verify Wrangler bundle dry-run for default, staging, production, and inert staging bootstrap
         run: |
           bun x --cwd workers/suvra-api wrangler deploy --dry-run --env="" --outdir dist-check
           bun x --cwd workers/suvra-api wrangler deploy --dry-run --env staging --outdir dist-check-staging
           bun x --cwd workers/suvra-api wrangler deploy --dry-run --env production --outdir dist-check-prod
+          bun run bootstrap:staging:dry-run
           rm -rf workers/suvra-api/dist-check workers/suvra-api/dist-check-staging workers/suvra-api/dist-check-prod
 
   verify-backups:

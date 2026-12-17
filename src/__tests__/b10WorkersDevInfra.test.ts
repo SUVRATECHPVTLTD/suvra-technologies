@@ -554,4 +554,204 @@ describe('B10-B.4 Secure workers.dev Infrastructure, Staging Isolation & Same-Or
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test('5. Enforces RATE_LIMITER binding, remote staging non-secret vars, fail-closed unset gateway stripping, and clean split --api-env-file secret boundaries', async () => {
+    const apiWrangler = JSON.parse(
+      stripJsonComments(
+        fs.readFileSync(path.join(REPO_ROOT, 'workers/suvra-api/wrangler.jsonc'), 'utf8')
+      )
+    ) as {
+      env: {
+        staging: {
+          ratelimits?: Array<{ name: string; namespace_id: string; simple?: { limit: number; period: number } }>;
+          vars: Record<string, string>;
+        };
+        production: {
+          ratelimits?: Array<{ name: string; namespace_id: string; simple?: { limit: number; period: number } }>;
+          vars: Record<string, string>;
+        };
+      };
+    };
+
+    // A. Wrangler declares distributed RATE_LIMITER bindings & remote staging non-secret vars
+    expect(apiWrangler.env.staging.ratelimits?.[0]).toEqual({
+      name: 'RATE_LIMITER',
+      namespace_id: '1001',
+      simple: { limit: 60, period: 60 },
+    });
+    expect(apiWrangler.env.production.ratelimits?.[0]).toEqual({
+      name: 'RATE_LIMITER',
+      namespace_id: '2001',
+      simple: { limit: 60, period: 60 },
+    });
+    expect(apiWrangler.env.staging.vars.ALLOWED_ORIGINS).toBe('https://suvra-staging.suvratech.workers.dev');
+    expect(apiWrangler.env.staging.vars.ADMIN_ALLOWED_ORIGINS).toBe(
+      'https://suvra-admin-staging.suvratech.workers.dev'
+    );
+    expect(apiWrangler.env.staging.vars.CLOUDFLARE_ACCESS_TEAM_DOMAIN).toBe(
+      'https://suvratech.cloudflareaccess.com'
+    );
+    expect(apiWrangler.env.staging.vars.TURNSTILE_ALLOWED_HOSTNAMES).toBe('suvra-staging.suvratech.workers.dev');
+    expect(apiWrangler.env.staging.vars.ENQUIRY_RETENTION_DAYS).toBe('365');
+    expect<unknown>(apiWrangler.env.staging.vars.TURNSTILE_SECRET_KEY).toBe(undefined);
+    expect<unknown>(apiWrangler.env.staging.vars.IP_HASH_SALT).toBe(undefined);
+
+    // B. Admin gateway fails closed even if ADMIN_GATEWAY_ENV is unset
+    let seenDevHeader: string | null = 'not-checked';
+    await handleAdminGatewayRequest(
+      new Request('https://suvra-admin-staging.suvratech.workers.dev/api/admin/me', {
+        headers: { 'X-Dev-Auth-Email': 'spoof@example.com' },
+      }),
+      {
+        API: {
+          fetch: async (input) => {
+            const req = input instanceof Request ? input : new Request(String(input));
+            seenDevHeader = req.headers.get('X-Dev-Auth-Email');
+            return new Response('{}', { status: 401 });
+          },
+        },
+        ASSETS: {
+          fetch: async () => new Response('ok', { status: 200 }),
+        },
+      }
+    );
+    expect<unknown>(seenDevHeader).toBe(null);
+
+    // C. Split frontend/API env files work cleanly via --api-env-file without putting secrets in frontend .env files
+    const publicWrangler = JSON.parse(
+      stripJsonComments(fs.readFileSync(path.join(REPO_ROOT, 'wrangler.jsonc'), 'utf8'))
+    );
+    const adminWrangler = JSON.parse(
+      stripJsonComments(fs.readFileSync(path.join(REPO_ROOT, 'apps/admin/wrangler.jsonc'), 'utf8'))
+    );
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'suvra-split-env-'));
+    try {
+      const apiDevVarsPath = path.join(tmp, '.dev.vars.staging');
+      const publicEnvPath = path.join(tmp, '.env.staging');
+      const adminEnvPath = path.join(tmp, 'admin.env.staging');
+
+      const apiOnlyEnv = {
+        APP_ENV: 'staging',
+        APP_NAME: 'suvra-api',
+        APP_VERSION: '0.10.0-b10',
+        CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+        D1_DATABASE_ID: STAGING_DB_ID,
+        ALLOWED_ORIGINS: 'https://suvra-staging.suvratech.workers.dev',
+        ADMIN_ALLOWED_ORIGINS: 'https://suvra-admin-staging.suvratech.workers.dev',
+        CLOUDFLARE_ACCESS_AUD: 'aud-staging-workers-dev-1234567890',
+        CLOUDFLARE_ACCESS_TEAM_DOMAIN: 'https://suvratech.cloudflareaccess.com',
+        ADMIN_OWNER_EMAILS: 'thedreamjob11@gmail.com',
+        TURNSTILE_ALLOWED_HOSTNAMES: 'suvra-staging.suvratech.workers.dev',
+        TURNSTILE_SECRET_KEY: '0x4AAAAAAStagingTurnstileSecretSample',
+        IP_HASH_SALT: 'staging-workers-dev-salt-entropy-over-16',
+        ENFORCE_TURNSTILE: 'true',
+        ENABLE_DEV_TURNSTILE_BYPASS: 'false',
+        ENFORCE_ZERO_TRUST: 'true',
+        DEV_AUTH_BYPASS: 'false',
+        MEDIA_SCREENING_MODE: 'fail_closed_unconfigured',
+        MEDIA_STORAGE_TIER_POLICY: 'standard_only',
+        ENABLE_MEDIA_STORAGE: 'false',
+        ENABLE_ASSISTANT_AI: 'false',
+        ASSISTANT_PROVIDER_MODE: 'disabled',
+        ASSISTANT_MAX_DAILY_REQUESTS: '500',
+        ASSISTANT_MAX_DAILY_NEURONS: '8000',
+        OWNER_WORKERS_DEV_DEFERRAL_APPROVED: 'true',
+        OWNER_REMOTE_ACTIVATION_APPROVED: 'true',
+        STAGING_ACCESS_PROTECTION_VERIFIED: 'true',
+        STAGING_SECRETS_VERIFIED: 'true',
+      };
+      const publicOnlyEnv = {
+        SITE_URL: 'https://suvra-staging.suvratech.workers.dev',
+        VITE_SITE_URL: 'https://suvra-staging.suvratech.workers.dev',
+        ALLOW_INDEXING: 'false',
+        VITE_ALLOW_INDEXING: 'false',
+        VITE_API_BASE_URL: 'https://suvra-api-staging.suvratech.workers.dev',
+        VITE_TURNSTILE_SITE_KEY: '0x4AAAAAAStagingTurnstileSiteSample',
+        VITE_ENABLE_ASSISTANT_AI: 'false',
+      };
+      const adminOnlyEnv = {
+        VITE_API_BASE_URL: '',
+        VITE_ENABLE_LOCAL_DEV_AUTH: 'false',
+        VITE_ADMIN_BUILD_PROFILE: 'production',
+      };
+
+      fs.writeFileSync(apiDevVarsPath, makeEnvText(apiOnlyEnv));
+      fs.writeFileSync(publicEnvPath, makeEnvText(publicOnlyEnv));
+      fs.writeFileSync(adminEnvPath, makeEnvText(adminOnlyEnv));
+
+      // API validates cleanly without needing Vite build vars
+      const apiOnlyVal = validateReleaseConfiguration({
+        target: 'staging',
+        service: 'api',
+        env: apiOnlyEnv,
+        wranglerConfig: apiWrangler,
+        requireAccountIdentity: true,
+        checkDeployRefusal: true,
+        requireBootstrapTransitionVerified: true,
+        repoRoot: REPO_ROOT,
+      });
+      expect(apiOnlyVal.ok).toBe(true);
+
+      // Public + Admin executeGuardedDeploy succeed using split --api-env-file
+      const publicSplitRes = await executeGuardedDeploy({
+        repoRoot: REPO_ROOT,
+        target: 'staging',
+        service: 'public',
+        envFile: publicEnvPath,
+        apiEnvFile: apiDevVarsPath,
+        dryRun: true,
+        requireBootstrapTransitionVerified: true,
+        executor: () => 'mock-ok',
+      });
+      expect(publicSplitRes.ok).toBe(true);
+      expect(publicSplitRes.executed).toBe(true);
+
+      const adminSplitRes = await executeGuardedDeploy({
+        repoRoot: REPO_ROOT,
+        target: 'staging',
+        service: 'admin',
+        envFile: adminEnvPath,
+        apiEnvFile: apiDevVarsPath,
+        dryRun: true,
+        requireBootstrapTransitionVerified: true,
+        executor: () => 'mock-ok',
+      });
+      expect(adminSplitRes.ok).toBe(true);
+      expect(adminSplitRes.executed).toBe(true);
+
+      // Putting a backend secret into frontend public .env.staging fails closed with zero executor calls!
+      const leakedPublicVal = validateReleaseConfiguration({
+        target: 'staging',
+        service: 'public',
+        env: { ...publicOnlyEnv, TURNSTILE_SECRET_KEY: '0x4AAAAAALeakedSecret' },
+        apiEnv: apiOnlyEnv,
+        wranglerConfig: publicWrangler,
+        requireAccountIdentity: true,
+        checkDeployRefusal: true,
+        repoRoot: REPO_ROOT,
+      });
+      expect(leakedPublicVal.ok).toBe(false);
+      expect(
+        leakedPublicVal.issues.some((i: { code: string }) => i.code === 'FRONTEND_ENV_BACKEND_SECRET_LEAK')
+      ).toBe(true);
+
+      const leakedAdminVal = validateReleaseConfiguration({
+        target: 'staging',
+        service: 'admin',
+        env: { ...adminOnlyEnv, IP_HASH_SALT: 'leaked-salt-in-admin-frontend' },
+        apiEnv: apiOnlyEnv,
+        wranglerConfig: adminWrangler,
+        requireAccountIdentity: true,
+        checkDeployRefusal: true,
+        repoRoot: REPO_ROOT,
+      });
+      expect(leakedAdminVal.ok).toBe(false);
+      expect(
+        leakedAdminVal.issues.some((i: { code: string }) => i.code === 'FRONTEND_ENV_BACKEND_SECRET_LEAK')
+      ).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

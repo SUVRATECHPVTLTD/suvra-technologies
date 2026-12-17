@@ -61,12 +61,15 @@ function defaultExecutor(invocation) {
  * @param {string} [options.target]
  * @param {string} [options.service]
  * @param {string | null} [options.envFile]
+ * @param {string | null} [options.apiEnvFile]
  * @param {string | null} [options.peerEnvFile]
  * @param {string | null} [options.wranglerConfigFile]
  * @param {Record<string, unknown> | null} [options.envOverrides]
+ * @param {Record<string, unknown> | null} [options.apiEnvOverrides]
  * @param {Record<string, unknown> | null} [options.peerEnvOverrides]
  * @param {boolean} [options.dryRun]
  * @param {boolean} [options.previewDisabledHosting]
+ * @param {boolean} [options.requireBootstrapTransitionVerified]
  * @param {boolean} [options.json]
  * @param {((invocation: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; configPath: string }) => unknown) | null} [options.executor]
  * @param {(() => unknown | Promise<unknown>) | null} [options.beforeExecuteHook]
@@ -78,7 +81,7 @@ function defaultExecutor(invocation) {
  *   service?: string;
  *   hostingClass?: string;
  *   blockedReason?: string;
- *   invocation?: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; configPath: string; configSha256: string; envSha256: string };
+ *   invocation?: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; configPath: string; configSha256: string; envSha256: string; apiEnvSha256?: string | null };
  *   validation?: Record<string, unknown>;
  *   issues: Array<{ code: string; check: string; severity: string; message: string }>;
  *   output?: unknown;
@@ -90,12 +93,15 @@ export async function executeGuardedDeploy({
   target = 'staging',
   service = 'api',
   envFile = null,
+  apiEnvFile = null,
   peerEnvFile = null,
   wranglerConfigFile = undefined,
   envOverrides = null,
+  apiEnvOverrides = null,
   peerEnvOverrides = null,
   dryRun = true,
   previewDisabledHosting = false,
+  requireBootstrapTransitionVerified = undefined,
   json = false,
   executor = defaultExecutor,
   beforeExecuteHook = null,
@@ -194,6 +200,29 @@ export async function executeGuardedDeploy({
     env = { ...env, ...envOverrides };
   }
 
+  let apiSnap = null;
+  let apiEnv = apiEnvOverrides ? { ...apiEnvOverrides } : null;
+  if (apiEnvFile) {
+    try {
+      apiSnap = readCanonicalRegularFile(apiEnvFile, 'backend API environment file');
+      apiEnv = { ...parseEnvText(apiSnap.raw), ...(apiEnvOverrides || {}) };
+    } catch (err) {
+      return {
+        ok: false,
+        executed: false,
+        blockedReason: err instanceof Error ? err.message : String(err),
+        issues: [
+          {
+            code: err && typeof err === 'object' && 'code' in err ? String(err.code) : 'MISSING_API_ENV_FILE',
+            check: 'api_env_file',
+            severity: 'blocker',
+            message: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      };
+    }
+  }
+
   let peerSnap = null;
   let peerEnv = peerEnvOverrides ? { ...peerEnvOverrides } : null;
   if (peerEnvFile) {
@@ -218,16 +247,22 @@ export async function executeGuardedDeploy({
   }
 
   const isPreviewHosting = target === 'preview' && previewDisabledHosting && service === 'public';
+  const shouldVerifyBootstrapTransition =
+    typeof requireBootstrapTransitionVerified === 'boolean'
+      ? requireBootstrapTransitionVerified
+      : !isPreviewHosting && target === 'staging' && !dryRun;
   const validation = validateReleaseConfiguration({
     target,
     service,
     env,
+    apiEnv,
     peerEnv,
     requirePeerEnv: target === 'production',
     requireAccountIdentity: !isPreviewHosting,
     wranglerConfig,
     checkDeployRefusal: !isPreviewHosting,
     previewDisabledHosting: isPreviewHosting,
+    requireBootstrapTransitionVerified: shouldVerifyBootstrapTransition,
     repoRoot: resolvedRoot,
   });
 
@@ -263,6 +298,18 @@ export async function executeGuardedDeploy({
     const postEnv = readCanonicalRegularFile(envSnap.path, 'target environment file');
     if (postEnv.sha256 !== envSnap.sha256) {
       const msg = 'Environment file changed on disk between validation and deploy invocation (TOCTOU blocked).';
+      return {
+        ok: false,
+        executed: false,
+        blockedReason: msg,
+        issues: [{ code: 'CONFIG_SWAPPED_AFTER_VALIDATION', check: 'toctou_guard', severity: 'blocker', message: msg }],
+      };
+    }
+  }
+  if (apiSnap) {
+    const postApi = readCanonicalRegularFile(apiSnap.path, 'backend API environment file');
+    if (postApi.sha256 !== apiSnap.sha256) {
+      const msg = 'Backend API environment file changed on disk between validation and deploy invocation (TOCTOU blocked).';
       return {
         ok: false,
         executed: false,
@@ -411,7 +458,11 @@ export async function executeGuardedDeploy({
   }
 
   // Never spawn an actual non-dry-run remote deploy without explicit runtime confirmation token
-  if (!dryRun && env.CONFIRM_EXPLICIT_REMOTE_DEPLOY !== 'true' && executor === defaultExecutor) {
+  const effectiveConfirmRemote =
+    env.CONFIRM_EXPLICIT_REMOTE_DEPLOY === 'true' ||
+    apiEnv?.CONFIRM_EXPLICIT_REMOTE_DEPLOY === 'true' ||
+    process.env.CONFIRM_EXPLICIT_REMOTE_DEPLOY === 'true';
+  if (!dryRun && !effectiveConfirmRemote && executor === defaultExecutor) {
     if (dryRunOutDir) fs.rmSync(dryRunOutDir, { recursive: true, force: true });
     return {
       ok: false,
@@ -464,11 +515,13 @@ function parseCliArgs(argv) {
     target: 'staging',
     service: 'api',
     envFile: null,
+    apiEnvFile: null,
     peerEnvFile: null,
     wranglerConfigFile: undefined,
     dryRun: true,
     executeLive: false,
     previewDisabledHosting: false,
+    requireBootstrapTransitionVerified: undefined,
     json: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -479,6 +532,8 @@ function parseCliArgs(argv) {
       opts.service = argv[++i];
     } else if (token === '--env-file' && argv[i + 1]) {
       opts.envFile = argv[++i];
+    } else if (token === '--api-env-file' && argv[i + 1]) {
+      opts.apiEnvFile = argv[++i];
     } else if (token === '--peer-env-file' && argv[i + 1]) {
       opts.peerEnvFile = argv[++i];
     } else if (token === '--wrangler-config' && argv[i + 1]) {
@@ -490,6 +545,8 @@ function parseCliArgs(argv) {
       opts.dryRun = false;
     } else if (token === '--preview-disabled-hosting') {
       opts.previewDisabledHosting = true;
+    } else if (token === '--verify-bootstrap-transition') {
+      opts.requireBootstrapTransitionVerified = true;
     } else if (token === '--json') {
       opts.json = true;
     } else {
