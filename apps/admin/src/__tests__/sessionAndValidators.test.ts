@@ -10,6 +10,7 @@ import {
   getActiveAdminAbortSignal,
   getActiveSessionGeneration,
   getInMemoryDevAuthEmail,
+  isLocalDevAuthBuildAllowed,
   isLoopbackBrowserOrigin,
   LOCAL_DEV_AUTH_UI_ENABLED,
   registerSessionInvalidationHandler,
@@ -83,6 +84,27 @@ describe('Admin URL & relative path validators', () => {
     expect(isLoopbackBrowserOrigin('admin.suvratech.workers.dev')).toBe(false);
     expect(isLoopbackBrowserOrigin('192.168.1.10')).toBe(false);
     expect(LOCAL_DEV_AUTH_UI_ENABLED).toBe(false);
+    // Regression for newer Bun CI where bun test injects DEV=true and MODE='test'
+    expect(isLocalDevAuthBuildAllowed({ DEV: true, MODE: 'test' })).toBe(false);
+    expect(isLocalDevAuthBuildAllowed({ DEV: true, MODE: 'staging' })).toBe(false);
+    expect(isLocalDevAuthBuildAllowed({ DEV: true, MODE: 'production' })).toBe(false);
+    expect(isLocalDevAuthBuildAllowed({ DEV: true })).toBe(false);
+    expect(isLocalDevAuthBuildAllowed({ DEV: true, MODE: 'development' })).toBe(true);
+    expect(
+      isLocalDevAuthBuildAllowed({
+        DEV: true,
+        MODE: 'development',
+        VITE_LOCAL_DEV_UNTRUSTED_HOST: 'true',
+      })
+    ).toBe(false);
+    expect(
+      isLocalDevAuthBuildAllowed({
+        DEV: false,
+        MODE: 'e2e',
+        VITE_ADMIN_BUILD_PROFILE: 'e2e',
+        VITE_ENABLE_LOCAL_DEV_AUTH: 'true',
+      })
+    ).toBe(true);
   });
 });
 

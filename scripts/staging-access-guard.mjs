@@ -9,6 +9,7 @@ export const VERIFIED_ACCOUNT_ID = VERIFIED_OWNER_CLOUD_RESOURCES.cloudflareAcco
 export const VERIFIED_OWNER_POLICY_ID = VERIFIED_OWNER_CLOUD_RESOURCES.accessReusablePolicyId;
 export const VERIFIED_OWNER_POLICY_NAME = VERIFIED_OWNER_CLOUD_RESOURCES.accessReusablePolicyName;
 export const STAGING_ADMIN_APP_NAME = 'Suvra Staging Admin';
+export const STAGING_API_ADMIN_APP_NAME = 'Suvra Staging API Admin Paths';
 export const STAGING_ADMIN_WORKER_NAME = 'suvra-admin-staging';
 export const STAGING_API_WORKER_NAME = 'suvra-api-staging';
 export const STAGING_API_HOST = 'suvra-api-staging.suvratech.workers.dev';
@@ -38,7 +39,22 @@ export const PROTECTED_STAGING_ADMIN_SAMPLE_PATHS = Object.freeze([
   '/api/admin/pricing/tier-001/approve',
 ]);
 
-// Server-managed fields returned by GET /access/apps that must not be mutated in PUT payloads.
+const WORKER_DESTINATION_TYPES = new Set([
+  'worker',
+  'preview_worker',
+  'all_workers',
+  'all_preview_workers',
+]);
+
+const SUPPORTED_DESTINATION_TYPES = new Set([
+  'public',
+  'worker',
+  'preview_worker',
+  'all_workers',
+  'all_preview_workers',
+]);
+
+// Server-managed fields returned by GET /access/apps that must not be mutated in PUT/POST payloads.
 const READ_ONLY_APP_FIELDS = new Set([
   'id',
   'uid',
@@ -93,26 +109,15 @@ function stableNormalize(value) {
   return value;
 }
 
-export function computeCanonicalAppStateSha256(app) {
-  const canonical = JSON.stringify(stableNormalize({
-    id: app?.id ?? null,
-    name: app?.name ?? null,
-    aud: app?.aud ?? null,
-    type: app?.type ?? null,
-    domain: app?.domain ?? null,
-    destinations: app?.destinations ?? null,
-    self_hosted_domains: app?.self_hosted_domains ?? null,
-    policies: app?.policies ?? null,
-    session_duration: app?.session_duration ?? null,
-  }));
-  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+function stableKey(value) {
+  return JSON.stringify(stableNormalize(value));
 }
 
 function sanitizeDestination(dest) {
   if (!dest || typeof dest !== 'object') return dest;
   const out = {};
-  for (const key of Object.keys(dest)) {
-    out[key] = dest[key];
+  for (const key of Object.keys(dest).sort()) {
+    if (dest[key] !== undefined) out[key] = stableNormalize(dest[key]);
   }
   return out;
 }
@@ -121,12 +126,71 @@ function sanitizePolicyRef(policy) {
   if (typeof policy === 'string') return { id: policy };
   if (!policy || typeof policy !== 'object') return policy;
   const out = {};
-  if (policy.id) out.id = String(policy.id);
+  if (policy.id !== undefined && policy.id !== null) out.id = String(policy.id);
   if (policy.precedence !== undefined) out.precedence = policy.precedence;
-  if (policy.name) out.name = String(policy.name);
-  if (policy.decision) out.decision = String(policy.decision);
+  if (policy.name !== undefined && policy.name !== null) out.name = String(policy.name);
+  if (policy.decision !== undefined && policy.decision !== null) out.decision = String(policy.decision);
   if (policy.reusable !== undefined) out.reusable = Boolean(policy.reusable);
+  // Preserve inline (non-reusable) policy rule arrays so inline drift changes the state hash.
+  if (out.reusable !== true) {
+    if (Array.isArray(policy.include)) out.include = stableNormalize(policy.include);
+    if (Array.isArray(policy.exclude)) out.exclude = stableNormalize(policy.exclude);
+    if (Array.isArray(policy.require)) out.require = stableNormalize(policy.require);
+  }
   return out;
+}
+
+function getEffectiveDestinations(app) {
+  if (Array.isArray(app?.destinations) && app.destinations.length > 0) {
+    return app.destinations.map(sanitizeDestination);
+  }
+  if (Array.isArray(app?.self_hosted_domains) && app.self_hosted_domains.length > 0) {
+    return app.self_hosted_domains.map((uri) => sanitizeDestination({ type: 'public', uri: String(uri) }));
+  }
+  if (typeof app?.domain === 'string' && app.domain.trim()) {
+    return [sanitizeDestination({ type: 'public', uri: app.domain.trim() })];
+  }
+  return [];
+}
+
+/**
+ * Single canonical state projection shared by --inspect, --plan, and --snapshot-file.
+ * Guarantees byte-identical SHA-256 hashes whether passed a raw Cloudflare API object,
+ * a sanitized inspection record, or a round-tripped JSON snapshot.
+ */
+export function canonicalizeAppState(app) {
+  const destinations = getEffectiveDestinations(app).sort((a, b) =>
+    stableKey(a).localeCompare(stableKey(b))
+  );
+  const policies = (Array.isArray(app?.policies) ? app.policies.map(sanitizePolicyRef) : []).sort(
+    (a, b) => {
+      const pa = Number.isInteger(a?.precedence) ? a.precedence : Number.MAX_SAFE_INTEGER;
+      const pb = Number.isInteger(b?.precedence) ? b.precedence : Number.MAX_SAFE_INTEGER;
+      if (pa !== pb) return pa - pb;
+      return String(a?.id ?? '').localeCompare(String(b?.id ?? ''));
+    }
+  );
+  const selfHostedDomains =
+    Array.isArray(app?.self_hosted_domains) && app.self_hosted_domains.length > 0
+      ? [...app.self_hosted_domains].map((d) => String(d).trim()).sort()
+      : null;
+
+  return stableNormalize({
+    id: app?.id ? String(app.id) : null,
+    name: app?.name ? String(app.name) : null,
+    aud: app?.aud ? String(app.aud) : null,
+    type: app?.type ? String(app.type) : null,
+    domain: app?.domain ? String(app.domain).trim() : null,
+    session_duration: app?.session_duration ? String(app.session_duration) : null,
+    destinations,
+    self_hosted_domains: selfHostedDomains,
+    policies,
+  });
+}
+
+export function computeCanonicalAppStateSha256(app) {
+  const canonical = JSON.stringify(canonicalizeAppState(app));
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
 function buildPolicyWriteRef(policy, fallbackPrecedence) {
@@ -186,24 +250,11 @@ export function classifyAccessApiError({ endpoint, status, errorCodes = [], mess
   };
 }
 
-function getEffectiveDestinations(app) {
-  if (Array.isArray(app?.destinations) && app.destinations.length > 0) {
-    return app.destinations.map(sanitizeDestination);
-  }
-  if (Array.isArray(app?.self_hosted_domains) && app.self_hosted_domains.length > 0) {
-    return app.self_hosted_domains.map((uri) => ({ type: 'public', uri: String(uri) }));
-  }
-  if (typeof app?.domain === 'string' && app.domain.trim()) {
-    return [{ type: 'public', uri: app.domain.trim() }];
-  }
-  return [];
-}
-
 function destinationMatchesUrl(dest, host, pathname) {
   if (!dest || typeof dest !== 'object') return false;
-  if (dest.type === 'worker' || dest.type === 'preview_worker' || dest.type === 'all_workers') {
+  if (WORKER_DESTINATION_TYPES.has(dest.type)) {
     const label = String(dest.worker_name ?? dest.name ?? dest.worker_id ?? '').toLowerCase();
-    return dest.type === 'all_workers' || label === STAGING_API_WORKER_NAME;
+    return dest.type === 'all_workers' || dest.type === 'all_preview_workers' || label === STAGING_API_WORKER_NAME;
   }
   if (dest.type !== 'public' || typeof dest.uri !== 'string') return false;
   const rawUri = dest.uri.trim().replace(/^https?:\/\//i, '');
@@ -242,6 +293,166 @@ function isApiWorkerWideDestination(dest) {
 
 function isValidAccountId(accountId) {
   return typeof accountId === 'string' && accountId.trim() === VERIFIED_ACCOUNT_ID;
+}
+
+/**
+ * Validate a proposed PUT/POST /accounts/{account_id}/access/apps payload against the
+ * current official Cloudflare Zero Trust Access Applications schema.
+ *
+ * @param {Record<string, any>} payload
+ */
+export function validateAccessUpdatePayload(payload) {
+  const issues = [];
+  const warnings = [];
+
+  if (!payload || typeof payload !== 'object') {
+    return {
+      ok: false,
+      destinationTypes: [],
+      mixedDestinationTypes: false,
+      issues: [
+        {
+          code: 'INVALID_ACCESS_PAYLOAD',
+          message: 'Access application payload must be a JSON object.',
+          remediation: 'Provide a valid Access application request body.',
+        },
+      ],
+      warnings,
+    };
+  }
+
+  for (const field of READ_ONLY_APP_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(payload, field)) {
+      issues.push({
+        code: 'READ_ONLY_FIELD_IN_WRITE_PAYLOAD',
+        message: `Server-managed read-only field "${field}" must not be sent in Access app write payloads.`,
+        remediation: `Remove "${field}" from requestBody while preserving it in read-only assertions.`,
+      });
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(payload, 'self_hosted_domains')) {
+    issues.push({
+      code: 'DEPRECATED_SELF_HOSTED_DOMAINS_FIELD',
+      message: 'Deprecated field "self_hosted_domains" must not be sent; use the unified "destinations" array.',
+      remediation: 'Replace "self_hosted_domains" with destinations[] entries using type="public" and uri.',
+    });
+  }
+
+  if (typeof payload.name !== 'string' || !payload.name.trim()) {
+    issues.push({
+      code: 'INVALID_APP_NAME',
+      message: 'Access application "name" must be a non-empty string.',
+      remediation: 'Preserve the existing Access application name.',
+    });
+  }
+
+  if (payload.type !== 'self_hosted') {
+    issues.push({
+      code: 'INVALID_APP_TYPE',
+      message: `Access application "type" must be "self_hosted" (received "${String(payload.type)}").`,
+      remediation: 'Use type: "self_hosted".',
+    });
+  }
+
+  const destinations = Array.isArray(payload.destinations) ? payload.destinations : [];
+  if (destinations.length === 0) {
+    issues.push({
+      code: 'EMPTY_DESTINATIONS',
+      message: 'Access application "destinations" array must contain at least one destination.',
+      remediation: 'Include valid destination objects in destinations[].',
+    });
+  }
+
+  const seenTypes = new Set();
+  for (let i = 0; i < destinations.length; i += 1) {
+    const dest = destinations[i];
+    if (!dest || typeof dest !== 'object' || !SUPPORTED_DESTINATION_TYPES.has(dest.type)) {
+      issues.push({
+        code: 'INVALID_DESTINATION_TYPE',
+        message: `destinations[${i}] has unsupported type "${String(dest?.type)}".`,
+        remediation: 'Use a supported Cloudflare destination type (public, worker, preview_worker, all_workers, all_preview_workers).',
+      });
+      continue;
+    }
+    seenTypes.add(dest.type);
+
+    if (dest.type === 'public') {
+      if (typeof dest.uri !== 'string' || !dest.uri.trim()) {
+        issues.push({
+          code: 'MISSING_PUBLIC_DESTINATION_URI',
+          message: `destinations[${i}] (type="public") requires a non-empty "uri" string.`,
+          remediation: 'Set uri to the hostname or hostname/path (e.g. suvra-api-staging.suvratech.workers.dev/api/admin/*).',
+        });
+      }
+      if (Object.prototype.hasOwnProperty.call(dest, 'worker_id')) {
+        issues.push({
+          code: 'CROSS_TYPE_DESTINATION_FIELD',
+          message: `destinations[${i}] (type="public") must not include worker-only field "worker_id".`,
+          remediation: 'Keep public and worker destination fields strictly separated.',
+        });
+      }
+    } else if (dest.type === 'worker' || dest.type === 'preview_worker') {
+      if (typeof dest.worker_id !== 'string' || !dest.worker_id.trim()) {
+        issues.push({
+          code: 'MISSING_WORKER_DESTINATION_ID',
+          message: `destinations[${i}] (type="${dest.type}") requires a non-empty "worker_id".`,
+          remediation: 'Preserve the verified worker_id returned by Cloudflare Access.',
+        });
+      }
+      if (Object.prototype.hasOwnProperty.call(dest, 'uri')) {
+        issues.push({
+          code: 'CROSS_TYPE_DESTINATION_FIELD',
+          message: `destinations[${i}] (type="${dest.type}") must not include public-only field "uri".`,
+          remediation: 'Use type="public" with "uri" in a separate Access application for path-scoped API protection.',
+        });
+      }
+    }
+  }
+
+  const destinationTypes = [...seenTypes].sort();
+  const hasPublic = seenTypes.has('public');
+  const hasWorker = [...seenTypes].some((t) => WORKER_DESTINATION_TYPES.has(t));
+  const mixedDestinationTypes = hasPublic && hasWorker;
+
+  if (mixedDestinationTypes) {
+    issues.push({
+      code: 'MIXED_DESTINATION_TYPES_BLOCKED',
+      message:
+        `Proposed destinations[] mixes incompatible Cloudflare destination paradigms (${destinationTypes.join(', ')}). ` +
+        'Official Cloudflare Access schema treats direct Worker destinations (worker_id) and public URI destinations (uri) as distinct paradigms that cannot be assumed valid in one self_hosted app update.',
+      remediation:
+        `Leave "${STAGING_ADMIN_APP_NAME}" (id, aud, Worker destination, and Owner-only policy) untouched and create a separate self_hosted Access app using strictly type="public" URIs for /api/admin and /api/admin/* with reusable policy ${VERIFIED_OWNER_POLICY_NAME} (${VERIFIED_OWNER_POLICY_ID}).`,
+    });
+  }
+
+  const policies = Array.isArray(payload.policies) ? payload.policies : [];
+  if (policies.length === 0) {
+    issues.push({
+      code: 'EMPTY_POLICIES',
+      message: 'Access application "policies" must include at least one policy reference.',
+      remediation: `Attach reusable policy ${VERIFIED_OWNER_POLICY_NAME} (${VERIFIED_OWNER_POLICY_ID}).`,
+    });
+  } else {
+    for (let i = 0; i < policies.length; i += 1) {
+      const p = policies[i];
+      if (!p || typeof p.id !== 'string' || !p.id.trim() || !Number.isInteger(p.precedence) || p.precedence < 1) {
+        issues.push({
+          code: 'INVALID_POLICY_REFERENCE',
+          message: `policies[${i}] must contain a non-empty string "id" and integer "precedence" >= 1.`,
+          remediation: 'Format each policy entry as { id: "<uuid>", precedence: <positive integer> }.',
+        });
+      }
+    }
+  }
+
+  return {
+    ok: issues.length === 0,
+    destinationTypes,
+    mixedDestinationTypes,
+    issues,
+    warnings,
+  };
 }
 
 /**
@@ -372,12 +583,15 @@ export async function inspectStagingAccessRemote({
     }
   }
 
-  const sanitizedApps = apps.map((app) => ({
-    ...app,
-    destinations: getEffectiveDestinations(app),
-    policies: Array.isArray(app?.policies) ? app.policies.map(sanitizePolicyRef) : [],
-    canonicalStateSha256: computeCanonicalAppStateSha256(app),
-  }));
+  const sanitizedApps = apps.map((app) => {
+    const canonicalStateSha256 = computeCanonicalAppStateSha256(app);
+    return {
+      ...app,
+      destinations: getEffectiveDestinations(app),
+      policies: Array.isArray(app?.policies) ? app.policies.map(sanitizePolicyRef) : [],
+      canonicalStateSha256,
+    };
+  });
 
   const sanitizedPolicies = policies.map((policy) => ({
     id: String(policy?.id ?? ''),
@@ -415,7 +629,8 @@ export async function inspectStagingAccessRemote({
 
 /**
  * Build a fail-closed dry-run plan preserving Suvra Staging Admin, its existing Worker
- * destination, Owner-only policy, and AUD while adding path-specific /api/admin destinations.
+ * destination, Owner-only policy, and AUD while planning path-specific /api/admin protection.
+ * Validates the proposed payload against the official Cloudflare Access Applications schema.
  *
  * @param {object} [options]
  * @param {Array<Record<string, any>>} [options.remoteApps]
@@ -516,8 +731,8 @@ export function buildStagingAccessPlan({
     });
   }
 
-  const existingWorkerDestinations = existingDestinations.filter(
-    (d) => d?.type === 'worker' || d?.type === 'preview_worker' || d?.type === 'all_workers'
+  const existingWorkerDestinations = existingDestinations.filter((d) =>
+    WORKER_DESTINATION_TYPES.has(d?.type)
   );
   const existingWideApiDestinations = existingDestinations.filter(isApiWorkerWideDestination);
   if (existingWideApiDestinations.length > 0) {
@@ -532,7 +747,9 @@ export function buildStagingAccessPlan({
   }
 
   const existingPolicies = Array.isArray(targetApp.policies) ? targetApp.policies : [];
-  const hasOwnerPolicyAttached = existingPolicies.some((p) => (typeof p === 'string' ? p : p?.id) === VERIFIED_OWNER_POLICY_ID);
+  const hasOwnerPolicyAttached = existingPolicies.some(
+    (p) => (typeof p === 'string' ? p : p?.id) === VERIFIED_OWNER_POLICY_ID
+  );
   if (!hasOwnerPolicyAttached) {
     issues.push({
       code: 'OWNER_POLICY_NOT_ATTACHED',
@@ -555,7 +772,6 @@ export function buildStagingAccessPlan({
   const destinationsToAdd = plannedAdditions.filter((d) => !existingPublicUris.has(d.uri.toLowerCase()));
   const finalDestinations = [...existingDestinations, ...destinationsToAdd];
 
-  // Verify all sample admin paths are covered and NO public API paths are matched.
   const uncoveredAdminPaths = PROTECTED_STAGING_ADMIN_SAMPLE_PATHS.filter(
     (p) => !finalDestinations.some((d) => destinationMatchesUrl(d, STAGING_API_HOST, p))
   );
@@ -594,6 +810,40 @@ export function buildStagingAccessPlan({
   putBody.destinations = finalDestinations;
   putBody.policies = finalPolicies;
 
+  const schemaValidation = validateAccessUpdatePayload(putBody);
+  issues.push(...schemaValidation.issues);
+  warnings.push(...schemaValidation.warnings);
+
+  // Build separate homogeneous type="public" dry-run plan recommended when existing app uses type="worker".
+  const separateAppRequestBody = {
+    name: STAGING_API_ADMIN_APP_NAME,
+    type: 'self_hosted',
+    session_duration: targetApp.session_duration || '24h',
+    app_launcher_visible: false,
+    destinations: [...plannedAdditions],
+    policies: [{ id: VERIFIED_OWNER_POLICY_ID, precedence: 1 }],
+  };
+  const separateAppSchemaValidation = validateAccessUpdatePayload(separateAppRequestBody);
+
+  const recommendedSeparateAppPlan = schemaValidation.mixedDestinationTypes
+    ? {
+        operation: 'CREATE_SEPARATE_PUBLIC_PATH_ACCESS_APP_DRY_RUN',
+        method: 'POST',
+        endpoint: `${CLOUDFLARE_API_BASE}/accounts/${VERIFIED_ACCOUNT_ID}/access/apps`,
+        leavesExistingAppUntouched: {
+          appId: targetApp.id,
+          appName: targetApp.name,
+          aud: targetApp.aud,
+          ownerPolicyId: VERIFIED_OWNER_POLICY_ID,
+          existingDestinations,
+        },
+        audAlignmentNote:
+          'A separate Access application issues its own distinct AUD. Before enabling direct browser access to suvra-api-staging/api/admin*, verify how CLOUDFLARE_ACCESS_AUD on suvra-api-staging validates tokens (Admin gateway Service Binding requests continue carrying the Suvra Staging Admin AUD unless configured otherwise).',
+        schemaValidation: separateAppSchemaValidation,
+        requestBody: separateAppRequestBody,
+      }
+    : null;
+
   if (targetApp.self_hosted_domains) {
     warnings.push(
       'Remote app returned legacy self_hosted_domains; proposed PUT payload uses the current official destinations array and omits deprecated self_hosted_domains.'
@@ -623,7 +873,9 @@ export function buildStagingAccessPlan({
       method: 'PUT',
       endpoint: `${CLOUDFLARE_API_BASE}/accounts/${VERIFIED_ACCOUNT_ID}/access/apps/${targetApp.id}`,
       schemaNote:
-        'Uses current Cloudflare Zero Trust Access Applications schema: unified destinations[] array (type="public" with explicit path URIs for API scoping; preserves existing Worker destination verbatim).',
+        'Validated against current Cloudflare Zero Trust Access Applications schema: unified destinations[] array (type="public" with explicit path URIs for API scoping; mixed worker+public in one app is blocked fail-closed).',
+      schemaValidation,
+      recommendedSeparateAppPlan,
       preserved: {
         appId: targetApp.id,
         appName: targetApp.name,
@@ -784,6 +1036,11 @@ function formatTextReport(result) {
       lines.push(`  preserveAppId=${result.plan.preserved.appId} preservePolicyId=${result.plan.preserved.ownerPolicyId}`);
       lines.push(`  expectedRemoteStateSha256=${result.plan.expectedRemoteStateSha256}`);
       lines.push(`  destinationsAdded=${result.plan.destinationsAdded.map((d) => d.uri).join(', ') || '(none)'}`);
+      if (result.plan.recommendedSeparateAppPlan) {
+        lines.push(
+          `  recommendedSeparateApp=${result.plan.recommendedSeparateAppPlan.method} ${result.plan.recommendedSeparateAppPlan.endpoint} (${result.plan.recommendedSeparateAppPlan.requestBody.name})`
+        );
+      }
     }
   }
   for (const w of result.warnings || []) {

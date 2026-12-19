@@ -80,15 +80,25 @@ export function isLoopbackBrowserOrigin(hostname?: string): boolean {
   return isLoopbackHostname(host);
 }
 
+export function isLocalDevAuthBuildAllowed(env: Record<string, unknown>): boolean {
+  return (
+    env.VITE_LOCAL_DEV_UNTRUSTED_HOST !== 'true' &&
+    ((env.DEV === true && env.MODE === 'development') ||
+      (env.MODE === 'e2e' &&
+        env.VITE_ADMIN_BUILD_PROFILE === 'e2e' &&
+        env.VITE_ENABLE_LOCAL_DEV_AUTH === 'true'))
+  );
+}
+
 const BUILD_ALLOWS_LOCAL_DEV_AUTH: boolean =
   import.meta.env.VITE_LOCAL_DEV_UNTRUSTED_HOST !== 'true' &&
-  ((import.meta.env.DEV === true && import.meta.env.MODE !== 'production') ||
+  ((import.meta.env.DEV === true && import.meta.env.MODE === 'development') ||
     (import.meta.env.MODE === 'e2e' &&
       import.meta.env.VITE_ADMIN_BUILD_PROFILE === 'e2e' &&
       import.meta.env.VITE_ENABLE_LOCAL_DEV_AUTH === 'true'));
 
 export const LOCAL_DEV_AUTH_UI_ENABLED: boolean =
-  BUILD_ALLOWS_LOCAL_DEV_AUTH && isLoopbackBrowserOrigin();
+  BUILD_ALLOWS_LOCAL_DEV_AUTH && typeof window !== 'undefined' && isLoopbackBrowserOrigin();
 
 let inMemoryDevAuthEmail: string | undefined;
 
