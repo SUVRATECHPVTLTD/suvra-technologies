@@ -15,6 +15,8 @@
     "env:verify": "node scripts/materialize-env-templates.mjs --mode verify",
     "validate:release": "node scripts/validate-production-release.mjs",
     "bootstrap:staging:dry-run": "OWNER_STAGING_BOOTSTRAP_APPROVED=true CLOUDFLARE_ACCOUNT_ID=98f006bee4385d7eb9111708b291723f node scripts/guarded-staging-bootstrap.mjs --target staging --all-staging --dry-run",
+    "access:staging:inspect": "node scripts/staging-access-guard.mjs --inspect",
+    "access:staging:plan": "node scripts/staging-access-guard.mjs --plan",
     "deploy:preview:dry-run": "node scripts/guarded-deploy.mjs --target preview --service public --preview-disabled-hosting --dry-run --json",
     "deploy:staging": "node scripts/guarded-deploy.mjs --target staging --service public --env-file .env.staging --dry-run",
     "deploy:production": "node scripts/guarded-deploy.mjs --target production --service public --env-file .env.production --peer-env-file .env.staging --dry-run"
