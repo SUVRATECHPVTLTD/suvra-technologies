@@ -541,9 +541,10 @@ describe('B10-R2.2 Mandatory Current Owner Authorization (All 10 Scenarios + CLI
 
       // Missing --trusted-current-roster blocks activation in CLI
       const cliNoRosterOut = execFileSync(
-        'bun',
+        process.execPath,
         [
-          'run',
+          '--import',
+          'tsx',
           'tools/backup/src/cli.ts',
           'restore',
           '--backup-id',
@@ -576,9 +577,10 @@ describe('B10-R2.2 Mandatory Current Owner Authorization (All 10 Scenarios + CLI
       // Unsigned array JSON passed to --trusted-current-roster fails CLI with UNAUTHENTICATED_CURRENT_ROSTER_REJECTED
       assert.throws(() => {
         execFileSync(
-          'bun',
+          process.execPath,
           [
-            'run',
+            '--import',
+            'tsx',
             'tools/backup/src/cli.ts',
             'restore',
             '--backup-id',
@@ -625,9 +627,10 @@ describe('B10-R2.2 Mandatory Current Owner Authorization (All 10 Scenarios + CLI
         { mode: 0o600 }
       );
       const cliOkOut = execFileSync(
-        'bun',
+        process.execPath,
         [
-          'run',
+          '--import',
+          'tsx',
           'tools/backup/src/cli.ts',
           'restore',
           '--backup-id',

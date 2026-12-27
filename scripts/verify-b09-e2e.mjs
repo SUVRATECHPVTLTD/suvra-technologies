@@ -73,7 +73,7 @@ async function stopChildProcess(proc) {
 
 function runCli(args, envOverrides = {}, expectFailure = false) {
   try {
-    const stdout = execFileSync('bun', ['run', CLI_ENTRY, ...args], {
+    const stdout = execFileSync(process.execPath, ['--import', 'tsx', CLI_ENTRY, ...args], {
       cwd: REPO_ROOT,
       env: { ...process.env, ...envOverrides },
       encoding: 'utf8',
@@ -98,7 +98,7 @@ function runCli(args, envOverrides = {}, expectFailure = false) {
 }
 
 function runBunInline(scriptCode, envOverrides = {}) {
-  return execFileSync('bun', ['-e', scriptCode], {
+  return execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', scriptCode], {
     cwd: REPO_ROOT,
     env: { ...process.env, ...envOverrides },
     encoding: 'utf8',
@@ -607,7 +607,7 @@ async function main() {
     logPass(16, 'Interrupted run recorded incomplete cleanly without harming existing verified recovery points');
 
     // Scenario 17: Simulation mode HTTP protocol test (D1 export poll + R2 paginated list + OCI retries)
-    execFileSync('bun', ['test', 'tools/backup/tests/remoteProtocolSimulation.test.ts'], {
+    execFileSync(process.execPath, ['--import', 'tsx', '--test', 'tools/backup/tests/remoteProtocolSimulation.test.ts'], {
       cwd: REPO_ROOT,
       stdio: 'pipe',
     });

@@ -6,11 +6,11 @@
   "description": "Isolated encrypted backup, verification, cost-control, and safe disaster recovery tooling for Suvra Technologies (Phase B09).",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "bun test tests",
-    "cli": "bun run src/cli.ts",
-    "validate-config": "bun run src/cli.ts validate-config",
-    "preflight": "bun run src/cli.ts preflight",
-    "status": "bun run src/cli.ts status"
+    "test": "cd ../.. && node --import tsx --test tools/backup/tests/*.test.ts",
+    "cli": "node --import tsx src/cli.ts",
+    "validate-config": "node --import tsx src/cli.ts validate-config",
+    "preflight": "node --import tsx src/cli.ts preflight",
+    "status": "node --import tsx src/cli.ts status"
   },
   "dependencies": {},
   "devDependencies": {}

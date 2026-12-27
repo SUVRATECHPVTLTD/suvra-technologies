@@ -709,7 +709,7 @@ describe('B10-R2.6 / R2.7 / R2.8 — Authenticated Usage Evidence, Execution Cos
         ];
         const runCli = (args: string[], allowFail = false) => {
           try {
-            return execFileSync('bun', ['tools/backup/src/cli.ts', ...args], {
+            return execFileSync(process.execPath, ['--import', 'tsx', 'tools/backup/src/cli.ts', ...args], {
               cwd: process.cwd(),
               env: cliEnv,
               encoding: 'utf8',

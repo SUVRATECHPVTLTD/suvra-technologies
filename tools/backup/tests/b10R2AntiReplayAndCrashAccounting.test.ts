@@ -279,7 +279,7 @@ describe('B10-R2.4 & B10-R2.5 — Durable Anti-Replay & Crash-Safe Pre-Dispatch 
         authKey
       );
       const subTarget = path.join(tmp, 'restore-subproc');
-      const runnerScript = path.join(tmp, 'run-subproc-restore.ts');
+      const runnerScript = path.join(tmp, 'run-subproc-restore.mts');
       const ledgerPath = path.join(tmp, 'ledger-sub.json');
       const rosterPath = path.join(tmp, 'roster-sub.json');
       fs.writeFileSync(ledgerPath, JSON.stringify(signedLedgerSub));
@@ -321,7 +321,7 @@ try {
   throw e;
 }`
       );
-      const subRes = spawnSync('bun', ['run', runnerScript], { encoding: 'utf8' });
+      const subRes = spawnSync(process.execPath, ['--import', 'tsx', runnerScript], { encoding: 'utf8' });
       assert.equal(subRes.signal, 'SIGKILL');
       assert.equal(fs.existsSync(path.join(subTarget, 'restore-verification.json')), false);
 
@@ -676,7 +676,7 @@ try {
       // Phase A: Real SIGKILL mid-OCI-upload in child process -> all dispatched requests BEFORE SIGKILL must survive!
       const crashStateDir = path.join(tmp, 'crash-state');
       const crashKsPath = path.join(tmp, 'crash-bkp-ks.json');
-      const crashScript = path.join(tmp, 'crash-runner.ts');
+      const crashScript = path.join(tmp, 'crash-runner.mts');
       fs.writeFileSync(
         crashScript,
         `import { loadAndValidateBackupConfig } from ${JSON.stringify(path.resolve(process.cwd(), 'tools/backup/src/config.ts'))};
@@ -719,7 +719,7 @@ await runBackupPipeline({
 
       sigkillTriggerActive = true;
       let childStderr = '';
-      const child = spawn('bun', ['run', crashScript], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, ['--import', 'tsx', crashScript], { stdio: ['ignore', 'pipe', 'pipe'] });
       child.stderr?.on('data', (d) => {
         childStderr += d.toString('utf8');
       });

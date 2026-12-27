@@ -313,10 +313,10 @@ jobs:
         run: bun x tsc -p tools/backup/tsconfig.json --noEmit
 
       - name: Backup unit, integration, R2 26-control security & HTTP protocol simulation tests
-        run: bun test tools/backup/tests
+        run: node --import tsx --test tools/backup/tests/*.test.ts
 
       - name: Validate sanitized default backup configuration via CLI
-        run: bun run tools/backup/src/cli.ts validate-config --json
+        run: node --import tsx tools/backup/src/cli.ts validate-config --json
 
       - name: Execute 34-scenario B09-R2 isolated E2E verification suite (including isolated Worker recovery)
         run: node scripts/verify-b09-e2e.mjs
