@@ -49,7 +49,7 @@ const ENABLE_CMS_API = readEnvFlag('VITE_ENABLE_CMS_API') === 'true';
 const ENABLE_PRICING_API = readEnvFlag('VITE_ENABLE_PRICING_API') === 'true';
 const ENABLE_MEDIA_API = readEnvFlag('VITE_ENABLE_MEDIA_API') === 'true';
 const TURNSTILE_SITE_KEY = readEnvFlag('VITE_TURNSTILE_SITE_KEY');
-const PRIVACY_NOTICE_VERSION = readEnvFlag('VITE_PRIVACY_NOTICE_VERSION') || 'b04-local-test-v1';
+const PRIVACY_NOTICE_VERSION = readEnvFlag('VITE_PRIVACY_NOTICE_VERSION');
 
 export interface EnquirySubmissionResponse {
   mode: 'preview-draft' | 'submitted';
@@ -979,6 +979,26 @@ export const suvraApi = {
       };
     }
 
+    const activePrivacyNoticeVersion = (
+      payload.privacyNoticeVersion || PRIVACY_NOTICE_VERSION
+    ).trim();
+    if (!activePrivacyNoticeVersion) {
+      return {
+        ok: false,
+        source: 'local-fixture',
+        code: 'MISSING_PRIVACY_NOTICE_VERSION',
+        data: {
+          mode: 'preview-draft',
+          referenceCode: '',
+          timestampIso: new Date().toISOString(),
+          notice:
+            'Remote enquiry submission is disabled because VITE_PRIVACY_NOTICE_VERSION is not configured.',
+        },
+        message:
+          'Remote enquiry submission is unavailable because VITE_PRIVACY_NOTICE_VERSION is not configured.',
+      };
+    }
+
     const endpoint = options?.endpoint === 'contact' ? 'contact' : 'enquiries';
     const idempotencyKey = options?.idempotencyKey?.trim() || crypto.randomUUID();
 
@@ -996,7 +1016,7 @@ export const suvraApi = {
       enquiryNoticeAcknowledged: payload.enquiryNoticeAcknowledged ?? payload.consent,
       processingConsent: payload.processingConsent ?? payload.consent,
       marketingConsent: payload.marketingConsent === true,
-      privacyNoticeVersion: payload.privacyNoticeVersion || PRIVACY_NOTICE_VERSION,
+      privacyNoticeVersion: activePrivacyNoticeVersion,
       ...(payload.turnstileToken ? { turnstileToken: payload.turnstileToken } : {}),
     };
 

@@ -783,7 +783,11 @@ export function MultiStepEnquiryForm({
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 text-xs text-[var(--text-secondary)] space-y-2 leading-relaxed">
                 <div className="flex items-center gap-2 font-medium text-[var(--text-primary)]">
                   <ShieldCheck className="w-4 h-4 text-[#2563EB] dark:text-[#06B6D4]" aria-hidden="true" />
-                  <span>Enquiry Privacy Notice ({privacyNoticeVersion})</span>
+                  <span>
+                    {privacyNoticeVersion
+                      ? `Enquiry Privacy Notice (${privacyNoticeVersion})`
+                      : 'Enquiry Privacy Notice'}
+                  </span>
                 </div>
                 <p>
                   Suvra Technologies (Ramdyalu, Muzaffarpur, Bihar, India) collects your contact and project details solely to review your enquiry, evaluate technical feasibility, and respond to your request.

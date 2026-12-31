@@ -2023,6 +2023,18 @@ export function validateReleaseConfiguration({
         'Keep ENABLE_ENQUIRY_INTAKE=false and VITE_ENABLE_ENQUIRY_API=false until legal sign-off.'
       );
     }
+    if (mergedEnv.VITE_ENABLE_ENQUIRY_API === 'true') {
+      const viteNoticeVersion = String(mergedEnv.VITE_PRIVACY_NOTICE_VERSION ?? '').trim();
+      if (!viteNoticeVersion || /(?:draft|local-test)/i.test(viteNoticeVersion)) {
+        addIssue(
+          issues,
+          'UNAPPROVED_FEATURE_DEPENDENCY',
+          'enquiry_gate',
+          'VITE_ENABLE_ENQUIRY_API=true requires a non-empty, non-draft VITE_PRIVACY_NOTICE_VERSION.',
+          'Leave VITE_PRIVACY_NOTICE_VERSION empty while disabled, or set an approved version before enabling VITE_ENABLE_ENQUIRY_API.'
+        );
+      }
+    }
   }
   if ((mergedEnv.ENABLE_PRICING_PUBLICATION === 'true' || mergedEnv.VITE_ENABLE_PRICING_API === 'true') && mergedEnv.OWNER_PRICING_APPROVED !== 'true') {
     addIssue(

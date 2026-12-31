@@ -134,6 +134,7 @@ async function run() {
           ...cleanEnv,
           VITE_API_BASE_URL: B04_WORKER_URL,
           VITE_ENABLE_ENQUIRY_API: 'true',
+          VITE_PRIVACY_NOTICE_VERSION: 'b04-local-test-v1',
           VITE_ALLOW_INDEXING: 'false',
         },
       });
